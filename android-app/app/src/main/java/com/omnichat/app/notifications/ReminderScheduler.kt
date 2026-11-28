@@ -1,0 +1,70 @@
+package com.omnichat.app.notifications
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import com.omnichat.app.data.local.entity.FollowUpReminderEntity
+
+/**
+ * Schedules local follow-up reminder alarms without requiring exact-alarm special access.
+ */
+object ReminderScheduler {
+    const val CHANNEL_ID = "omnichat_followup_reminders"
+    const val EXTRA_REMINDER_ID = "extra_reminder_id"
+    const val EXTRA_CONTACT_NAME = "extra_contact_name"
+    const val EXTRA_NOTE = "extra_note"
+
+    fun ensureChannel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val existing = manager.getNotificationChannel(CHANNEL_ID)
+        if (existing == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Follow-up Reminders",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Local reminders scheduled by you for OMNICHAT conversations."
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun scheduleReminder(context: Context, reminder: FollowUpReminderEntity) {
+        ensureChannel(context)
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
+        val pendingIntent = buildPendingIntent(context, reminder.id, reminder.contactName, reminder.note)
+        alarmManager.setAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            reminder.dueAtMillis,
+            pendingIntent
+        )
+    }
+
+    fun cancelReminder(context: Context, reminderId: String) {
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
+        val pendingIntent = buildPendingIntent(context, reminderId, "", "")
+        alarmManager.cancel(pendingIntent)
+    }
+
+    private fun buildPendingIntent(
+        context: Context,
+        reminderId: String,
+        contactName: String,
+        note: String
+    ): PendingIntent {
+        val intent = Intent(context.applicationContext, ReminderBroadcastReceiver::class.java).apply {
+            putExtra(EXTRA_REMINDER_ID, reminderId)
+            putExtra(EXTRA_CONTACT_NAME, contactName)
+            putExtra(EXTRA_NOTE, note)
+        }
+        return PendingIntent.getBroadcast(
+            context.applicationContext,
+            reminderId.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+}

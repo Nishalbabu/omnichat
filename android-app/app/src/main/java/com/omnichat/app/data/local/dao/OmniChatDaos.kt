@@ -1,0 +1,167 @@
+package com.omnichat.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.omnichat.app.data.local.entity.ContactEntity
+import com.omnichat.app.data.local.entity.ConversationEntity
+import com.omnichat.app.data.local.entity.FollowUpReminderEntity
+import com.omnichat.app.data.local.entity.MessageEntity
+import com.omnichat.app.data.local.entity.PlatformAccountEntity
+import com.omnichat.app.data.local.entity.SavedMessageEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ConversationDao {
+    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY isPinned DESC, sortTimestampMillis DESC")
+    fun observeActiveConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY sortTimestampMillis DESC")
+    fun observeArchivedConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ConversationEntity?
+
+    @Query("SELECT * FROM conversations WHERE notificationKey = :notificationKey LIMIT 1")
+    suspend fun findByNotificationKey(notificationKey: String): ConversationEntity?
+
+    @Query("SELECT COUNT(*) FROM conversations")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(conversation: ConversationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(conversations: List<ConversationEntity>)
+
+    @Query("UPDATE conversations SET isPinned = :isPinned WHERE id = :id")
+    suspend fun updatePin(id: String, isPinned: Boolean)
+
+    @Query("UPDATE conversations SET isArchived = :isArchived WHERE id = :id")
+    suspend fun updateArchived(id: String, isArchived: Boolean)
+
+    @Query("UPDATE conversations SET unreadCount = 0 WHERE id = :id")
+    suspend fun markRead(id: String)
+
+    @Query("DELETE FROM conversations WHERE originName = :originName")
+    suspend fun deleteByOrigin(originName: String)
+
+    @Query("DELETE FROM conversations")
+    suspend fun deleteAll()
+}
+
+data class MessageSearchHit(
+    val messageId: String,
+    val conversationId: String,
+    val contactName: String,
+    val platformName: String,
+    val text: String,
+    val timestampLabel: String,
+    val originName: String
+)
+
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY sortTimestampMillis ASC")
+    fun observeMessagesForConversation(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query(
+        """
+        SELECT m.id AS messageId,
+               m.conversationId AS conversationId,
+               c.contactName AS contactName,
+               c.platformName AS platformName,
+               m.text AS text,
+               m.timestampLabel AS timestampLabel,
+               m.originName AS originName
+        FROM messages m
+        INNER JOIN conversations c ON c.id = m.conversationId
+        WHERE m.text LIKE '%' || :query || '%' OR c.contactName LIKE '%' || :query || '%'
+        ORDER BY m.sortTimestampMillis DESC
+        LIMIT 50
+        """
+    )
+    suspend fun searchMessages(query: String): List<MessageSearchHit>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(message: MessageEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(messages: List<MessageEntity>)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE conversationId = :conversationId AND text = :text AND sortTimestampMillis = :timestampMillis)")
+    suspend fun existsDuplicate(conversationId: String, text: String, timestampMillis: Long): Boolean
+
+    @Query("DELETE FROM messages WHERE originName = :originName")
+    suspend fun deleteByOrigin(originName: String)
+
+    @Query("DELETE FROM messages")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface ContactDao {
+    @Query("SELECT * FROM contacts ORDER BY displayName ASC")
+    fun observeAll(): Flow<List<ContactEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(contact: ContactEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(contacts: List<ContactEntity>)
+
+    @Query("DELETE FROM contacts")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface PlatformAccountDao {
+    @Query("SELECT * FROM platform_accounts ORDER BY platformName ASC")
+    fun observeAll(): Flow<List<PlatformAccountEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(accounts: List<PlatformAccountEntity>)
+
+    @Query("UPDATE platform_accounts SET status = :status, encryptedTokenBlob = :encryptedTokenBlob WHERE id = :id")
+    suspend fun updateAccountConnection(id: String, status: String, encryptedTokenBlob: String?)
+
+    @Query("DELETE FROM platform_accounts")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface SavedMessageDao {
+    @Query("SELECT * FROM saved_messages ORDER BY savedAtMillis DESC")
+    fun observeAll(): Flow<List<SavedMessageEntity>>
+
+    @Query("SELECT messageId FROM saved_messages")
+    fun observeSavedIds(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(savedMessage: SavedMessageEntity)
+
+    @Query("DELETE FROM saved_messages WHERE messageId = :messageId")
+    suspend fun unsave(messageId: String)
+
+    @Query("DELETE FROM saved_messages")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface FollowUpReminderDao {
+    @Query("SELECT * FROM follow_up_reminders ORDER BY isCompleted ASC, dueAtMillis ASC")
+    fun observeAll(): Flow<List<FollowUpReminderEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(reminder: FollowUpReminderEntity)
+
+    @Query("UPDATE follow_up_reminders SET isCompleted = :completed WHERE id = :id")
+    suspend fun markCompleted(id: String, completed: Boolean)
+
+    @Query("DELETE FROM follow_up_reminders WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM follow_up_reminders")
+    suspend fun deleteAll()
+}

@@ -1,0 +1,124 @@
+package com.omnichat.app.data.local.entity
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * Room table storing unified conversations locally on-device.
+ */
+@Entity(tableName = "conversations")
+data class ConversationEntity(
+    @PrimaryKey val id: String,
+    val contactName: String,
+    val avatarInitials: String,
+    val lastMessage: String,
+    val timestampLabel: String,
+    val sortTimestampMillis: Long,
+    val unreadCount: Int,
+    val platformName: String,
+    val categoryName: String,
+    val isPinned: Boolean,
+    val isArchived: Boolean,
+    val originName: String,
+    val notificationKey: String? = null
+)
+
+/**
+ * Room table storing individual messages linked to [ConversationEntity] via foreign key.
+ */
+@Entity(
+    tableName = "messages",
+    foreignKeys = [
+        ForeignKey(
+            entity = ConversationEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["conversationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("conversationId")]
+)
+data class MessageEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val text: String,
+    val timestampLabel: String,
+    val sortTimestampMillis: Long,
+    val isOutgoing: Boolean,
+    val originName: String
+)
+
+/**
+ * Room table storing unified contacts across supported platforms.
+ */
+@Entity(tableName = "contacts")
+data class ContactEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val platformName: String,
+    val handleOrIdentifier: String,
+    val notes: String
+)
+
+/**
+ * Room table storing connected/configured platform account metadata (never plaintext passwords).
+ */
+@Entity(tableName = "platform_accounts")
+data class PlatformAccountEntity(
+    @PrimaryKey val id: String,
+    val platformName: String,
+    val accountLabel: String,
+    val status: String,
+    val capabilityTier: String,
+    val encryptedTokenBlob: String? = null
+)
+
+/**
+ * Room table storing user-bookmarked messages (Task 10.2).
+ */
+@Entity(
+    tableName = "saved_messages",
+    foreignKeys = [
+        ForeignKey(
+            entity = MessageEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["messageId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("messageId"), Index("conversationId")]
+)
+data class SavedMessageEntity(
+    @PrimaryKey val messageId: String,
+    val conversationId: String,
+    val contactName: String,
+    val platformName: String,
+    val messageText: String,
+    val savedAtMillis: Long
+)
+
+/**
+ * Room table storing follow-up conversation reminders (Task 10.3).
+ */
+@Entity(
+    tableName = "follow_up_reminders",
+    foreignKeys = [
+        ForeignKey(
+            entity = ConversationEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["conversationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("conversationId")]
+)
+data class FollowUpReminderEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val contactName: String,
+    val note: String,
+    val dueAtMillis: Long,
+    val isCompleted: Boolean
+)
