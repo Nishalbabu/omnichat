@@ -6,12 +6,11 @@ import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.integration.PlatformCapabilityCatalog
 import com.omnichat.app.ui.chat.ChatMessage
-import com.omnichat.app.ui.chat.SampleChatMessages
+import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
-import com.omnichat.app.ui.inbox.SampleInboxData
 
 /**
  * Pure mappers between Room entities and UI/domain models.
@@ -22,7 +21,7 @@ fun ConversationEntity.toUiModel(): ConversationItem {
     val category = ConversationCategory.entries.firstOrNull { it.name == categoryName }
         ?: ConversationCategory.PERSONAL
     val origin = DataOriginLabel.entries.firstOrNull { it.name == originName }
-        ?: DataOriginLabel.SAMPLE
+        ?: DataOriginLabel.INTEGRATION
 
     return ConversationItem(
         id = id,
@@ -60,7 +59,9 @@ fun ConversationItem.toEntity(
 
 fun MessageEntity.toUiModel(): ChatMessage {
     val origin = DataOriginLabel.entries.firstOrNull { it.name == originName }
-        ?: DataOriginLabel.SAMPLE
+        ?: DataOriginLabel.INTEGRATION
+    val deliveryStatus = MessageDeliveryStatus.entries.firstOrNull { it.name == deliveryStatusName }
+        ?: MessageDeliveryStatus.NONE
     return ChatMessage(
         id = id,
         conversationId = conversationId,
@@ -68,7 +69,9 @@ fun MessageEntity.toUiModel(): ChatMessage {
         timestamp = timestampLabel,
         sortTimestampMillis = sortTimestampMillis,
         isOutgoing = isOutgoing,
-        origin = origin
+        origin = origin,
+        deliveryStatus = deliveryStatus,
+        errorReason = errorReason
     )
 }
 
@@ -79,29 +82,20 @@ fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     timestampLabel = timestamp,
     sortTimestampMillis = sortTimestampMillis,
     isOutgoing = isOutgoing,
-    originName = origin.name
+    originName = origin.name,
+    deliveryStatusName = deliveryStatus.name,
+    errorReason = errorReason
 )
 
 /**
- * Builds deterministic initial sample entities for first-time database creation.
+ * Provides default Telegram account metadata without seeding fake conversations.
  */
 object SampleDatabaseSeed {
-    fun conversationEntities(): List<ConversationEntity> =
-        SampleInboxData.conversations.map { it.toEntity() }
+    fun conversationEntities(): List<ConversationEntity> = emptyList()
 
-    fun messageEntities(): List<MessageEntity> =
-        SampleChatMessages.initialMessages.map { it.toEntity() }
+    fun messageEntities(): List<MessageEntity> = emptyList()
 
-    fun contactEntities(): List<ContactEntity> =
-        SampleInboxData.conversations.map { conv ->
-            ContactEntity(
-                id = "contact_${conv.id}",
-                displayName = conv.contactName,
-                platformName = conv.platform.name,
-                handleOrIdentifier = "${conv.platform.shortTag.lowercase()}_sample_${conv.id}",
-                notes = "Sample contact (${conv.category.name.lowercase()})"
-            )
-        }
+    fun contactEntities(): List<ContactEntity> = emptyList()
 
     fun platformAccountEntities(): List<PlatformAccountEntity> =
         PlatformCapabilityCatalog.all.map { info ->

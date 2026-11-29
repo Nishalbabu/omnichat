@@ -22,9 +22,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,14 +50,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Top header displaying the OMNICHAT title, unread summary, and quick utility actions.
+ * Top header displaying the Telegram inbox title, connection/unread summary, sync trigger, and quick tools.
  */
 @Composable
 fun InboxTopBar(
     unreadTotal: Int,
-    notificationAccessEnabled: Boolean,
+    connectionLabel: String,
+    isSyncing: Boolean,
     onUnifiedSearchClick: () -> Unit,
-    onNotificationsClick: () -> Unit,
+    onSyncClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -74,7 +77,11 @@ fun InboxTopBar(
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = if (unreadTotal > 0) "$unreadTotal unread • All conversations. One place." else "All caught up • One place",
+                text = if (unreadTotal > 0) {
+                    "$unreadTotal unread • Telegram ($connectionLabel)"
+                } else {
+                    "All caught up • Telegram ($connectionLabel)"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -85,7 +92,7 @@ fun InboxTopBar(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TopBarActionButton(
                 onClick = onUnifiedSearchClick,
-                contentDescription = "Unified message search"
+                contentDescription = "Search Telegram messages"
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
@@ -95,24 +102,27 @@ fun InboxTopBar(
                 )
             }
             TopBarActionButton(
-                onClick = onNotificationsClick,
-                contentDescription = "Notification access",
-                highlighted = notificationAccessEnabled
+                onClick = onSyncClick,
+                contentDescription = "Sync Telegram chats",
+                highlighted = isSyncing
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Notifications,
-                    contentDescription = null,
-                    tint = if (notificationAccessEnabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.size(19.dp)
-                )
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
             TopBarActionButton(
                 onClick = onSettingsClick,
-                contentDescription = "Settings and accounts"
+                contentDescription = "Settings and Telegram account"
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Settings,
@@ -201,7 +211,7 @@ fun InboxSearchBar(
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Filter conversations by contact, message, or platform",
+                        text = "Filter Telegram chats by name or message",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -246,8 +256,7 @@ fun InboxSearchBar(
 }
 
 /**
- * Horizontal filter chip strip for All, Unread, Personal, Groups, and Work
- * showing derived item counts per chip.
+ * Horizontal filter chip strip for All, Unread, Direct, Groups, and Channels.
  */
 @Composable
 fun InboxFilterRow(
@@ -273,62 +282,26 @@ fun InboxFilterRow(
     }
 }
 
-/**
- * Secondary platform filter chip strip (Task 10.5).
- */
-@Composable
-fun PlatformFilterRow(
-    selectedPlatform: MessagingPlatform?,
-    onPlatformSelected: (MessagingPlatform?) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        item(key = "all_platforms") {
-            FilterPill(
-                label = "All platforms",
-                selected = selectedPlatform == null,
-                useSecondaryAccent = true,
-                onClick = { onPlatformSelected(null) }
-            )
-        }
-        items(MessagingPlatform.entries, key = { it.name }) { platform ->
-            FilterPill(
-                label = platform.displayName,
-                selected = selectedPlatform == platform,
-                useSecondaryAccent = true,
-                onClick = {
-                    onPlatformSelected(if (selectedPlatform == platform) null else platform)
-                }
-            )
-        }
-    }
-}
-
 @Composable
 private fun FilterPill(
     label: String,
     selected: Boolean,
-    useSecondaryAccent: Boolean = false,
     onClick: () -> Unit
 ) {
-    val containerColor = when {
-        selected && useSecondaryAccent -> MaterialTheme.colorScheme.secondaryContainer
-        selected -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surface
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
     }
-    val contentColor = when {
-        selected && useSecondaryAccent -> MaterialTheme.colorScheme.onSecondaryContainer
-        selected -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val borderColor = when {
-        selected && useSecondaryAccent -> MaterialTheme.colorScheme.secondary
-        selected -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.outlineVariant
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
     }
 
     Surface(
@@ -349,14 +322,15 @@ private fun FilterPill(
 }
 
 /**
- * Informative empty state distinguishing an empty inbox from empty search/filter results.
+ * Empty state cleanly guiding the user to sync or reset active inbox filters.
  */
 @Composable
 fun EmptyInboxState(
     isInboxCompletelyEmpty: Boolean,
     selectedFilter: InboxFilter,
-    selectedPlatform: MessagingPlatform?,
     searchQuery: String,
+    isSyncing: Boolean,
+    onSyncClick: () -> Unit,
     onClearSearch: () -> Unit,
     onResetFilters: () -> Unit,
     modifier: Modifier = Modifier
@@ -367,8 +341,8 @@ fun EmptyInboxState(
 
     when {
         isInboxCompletelyEmpty -> {
-            title = "Your inbox is empty"
-            subtitle = "No conversations stored locally. Enable Notification Access or restore sample chats in Settings."
+            title = "No Telegram chats synced yet"
+            subtitle = "Tap below to fetch your latest Telegram chats, groups, and channels via TDLib."
         }
         trimmedQuery.isNotEmpty() -> {
             title = "No search matches"
@@ -376,12 +350,11 @@ fun EmptyInboxState(
         }
         selectedFilter == InboxFilter.UNREAD -> {
             title = "No unread conversations"
-            subtitle = "You have read every conversation in this view."
+            subtitle = "You have read every conversation in this folder."
         }
         else -> {
-            val platformPart = selectedPlatform?.let { " on ${it.displayName}" }.orEmpty()
             title = "No matching conversations"
-            subtitle = "No ${selectedFilter.label.lowercase()} conversations$platformPart right now."
+            subtitle = "No ${selectedFilter.label.lowercase()} chats synced right now."
         }
     }
 
@@ -411,9 +384,15 @@ fun EmptyInboxState(
                 textAlign = TextAlign.Center
             )
 
-            if (!isInboxCompletelyEmpty &&
-                (trimmedQuery.isNotEmpty() || selectedFilter != InboxFilter.ALL || selectedPlatform != null)
-            ) {
+            if (isInboxCompletelyEmpty) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = onSyncClick,
+                    enabled = !isSyncing
+                ) {
+                    Text(if (isSyncing) "Syncing Telegram..." else "Sync Telegram Chats")
+                }
+            } else if (trimmedQuery.isNotEmpty() || selectedFilter != InboxFilter.ALL) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (trimmedQuery.isNotEmpty()) {
@@ -421,9 +400,9 @@ fun EmptyInboxState(
                             Text("Clear search")
                         }
                     }
-                    if (selectedFilter != InboxFilter.ALL || selectedPlatform != null) {
+                    if (selectedFilter != InboxFilter.ALL) {
                         TextButton(onClick = onResetFilters) {
-                            Text("Reset filters")
+                            Text("Reset filter")
                         }
                     }
                 }

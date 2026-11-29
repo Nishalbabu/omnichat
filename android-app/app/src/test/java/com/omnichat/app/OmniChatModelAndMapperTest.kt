@@ -5,58 +5,81 @@ import com.omnichat.app.data.local.toEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.integration.CapabilityTier
 import com.omnichat.app.integration.PlatformCapabilityCatalog
+import com.omnichat.app.ui.chat.ChatMessage
+import com.omnichat.app.ui.chat.MessageDeliveryStatus
+import com.omnichat.app.ui.inbox.ConversationCategory
+import com.omnichat.app.ui.inbox.ConversationItem
+import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
-import com.omnichat.app.ui.inbox.SampleInboxData
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Unit tests verifying Room entity/UI mappers, seed integrity,
- * and honest platform capability metadata.
+ * Unit tests verifying Room entity/UI mappers, empty-seed Telegram-first startup,
+ * and Telegram TDLib capability metadata.
  */
 class OmniChatModelAndMapperTest {
 
     @Test
-    fun conversationEntityAndUiModelRoundTripPreservesFields() {
-        val original = SampleInboxData.conversations.first()
-        val entity = original.toEntity(isArchived = true, notificationKey = "org.telegram.messenger::aarav")
+    fun conversationAndMessageEntitiesRoundTripPreservingTelegramFields() {
+        val original = ConversationItem(
+            id = "tg_42",
+            contactName = "Aarav Mehta",
+            avatarInitials = "AM",
+            lastMessage = "Ready",
+            timestamp = "10:15",
+            sortTimestampMillis = 1764319920000L,
+            unreadCount = 3,
+            platform = MessagingPlatform.TELEGRAM,
+            category = ConversationCategory.PERSONAL,
+            isPinned = true,
+            origin = DataOriginLabel.INTEGRATION
+        )
+        val entity = original.toEntity(isArchived = true)
         val roundTripped = entity.toUiModel()
 
         assertEquals(original.id, roundTripped.id)
         assertEquals(original.contactName, roundTripped.contactName)
-        assertEquals(original.platform, roundTripped.platform)
-        assertEquals(original.category, roundTripped.category)
-        assertEquals(original.isPinned, roundTripped.isPinned)
-        assertEquals(original.origin, roundTripped.origin)
+        assertEquals(MessagingPlatform.TELEGRAM, roundTripped.platform)
+        assertEquals(ConversationCategory.PERSONAL, roundTripped.category)
+        assertEquals(DataOriginLabel.INTEGRATION, roundTripped.origin)
         assertTrue(entity.isArchived)
+
+        val msg = ChatMessage(
+            id = "tg_msg_42_100",
+            conversationId = "tg_42",
+            text = "Hello",
+            timestamp = "10:15",
+            sortTimestampMillis = 1764319920000L,
+            isOutgoing = true,
+            origin = DataOriginLabel.INTEGRATION,
+            deliveryStatus = MessageDeliveryStatus.READ
+        )
+        val roundTrippedMsg = msg.toEntity().toUiModel()
+        assertEquals(MessageDeliveryStatus.READ, roundTrippedMsg.deliveryStatus)
     }
 
     @Test
-    fun seedContainsMatchingConversationsContactsMessagesAndAccounts() {
-        val convs = SampleDatabaseSeed.conversationEntities()
-        val msgs = SampleDatabaseSeed.messageEntities()
-        val contacts = SampleDatabaseSeed.contactEntities()
+    fun databaseSeedContainsNoFakeConversationsAndRegistersTelegramOnly() {
+        assertTrue(SampleDatabaseSeed.conversationEntities().isEmpty())
+        assertTrue(SampleDatabaseSeed.messageEntities().isEmpty())
+        assertTrue(SampleDatabaseSeed.contactEntities().isEmpty())
+
         val accounts = SampleDatabaseSeed.platformAccountEntities()
-
-        assertEquals(SampleInboxData.conversations.size, convs.size)
-        assertEquals(SampleInboxData.conversations.size, contacts.size)
-        assertEquals(MessagingPlatform.entries.size, accounts.size)
-        val convIds = convs.map { it.id }.toSet()
-        assertTrue(msgs.all { it.conversationId in convIds })
+        assertEquals(1, accounts.size)
+        assertEquals(MessagingPlatform.TELEGRAM.name, accounts.single().platformName)
     }
 
     @Test
-    fun platformCapabilityCatalogMarksPersonalMetaAndDiscordAsNotificationOnly() {
+    fun platformCapabilityCatalogMarksTelegramTdLibFullApiWithAttachments() {
         val telegram = PlatformCapabilityCatalog.forPlatform(MessagingPlatform.TELEGRAM)
-        val whatsapp = PlatformCapabilityCatalog.forPlatform(MessagingPlatform.WHATSAPP)
-        val discord = PlatformCapabilityCatalog.forPlatform(MessagingPlatform.DISCORD)
 
         assertEquals(CapabilityTier.FULL_API_PLANNED, telegram.tier)
-        assertEquals(CapabilityTier.NOTIFICATION_AND_REMOTE_REPLY, whatsapp.tier)
-        assertEquals(CapabilityTier.NOTIFICATION_AND_REMOTE_REPLY, discord.tier)
-        assertFalse(whatsapp.supportsDirectApiSync)
-        assertFalse(discord.supportsApiSend)
+        assertTrue(telegram.supportsDirectApiSync)
+        assertTrue(telegram.supportsApiSend)
+        assertTrue(telegram.supportsAttachmentsApi)
+        assertTrue(telegram.supportsDeliveryStatus)
+        assertTrue(telegram.supportsReadReceipts)
     }
 }

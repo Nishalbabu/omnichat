@@ -47,6 +47,12 @@ interface ConversationDao {
     @Query("DELETE FROM conversations WHERE originName = :originName")
     suspend fun deleteByOrigin(originName: String)
 
+    @Query("DELETE FROM conversations WHERE originName = :originName AND platformName = :platformName")
+    suspend fun deleteByOriginAndPlatform(originName: String, platformName: String)
+
+    @Query("DELETE FROM conversations WHERE originName != 'INTEGRATION' OR platformName != 'TELEGRAM'")
+    suspend fun purgeLegacyNonTelegram()
+
     @Query("DELETE FROM conversations")
     suspend fun deleteAll()
 }
@@ -65,6 +71,33 @@ data class MessageSearchHit(
 interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY sortTimestampMillis ASC")
     fun observeMessagesForConversation(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): MessageEntity?
+
+    @Query(
+        "UPDATE messages SET deliveryStatusName = :deliveryStatusName, errorReason = :errorReason WHERE id = :id"
+    )
+    suspend fun updateDeliveryStatus(id: String, deliveryStatusName: String, errorReason: String?)
+
+    @Query("DELETE FROM messages WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query(
+        """
+        DELETE FROM messages
+        WHERE id LIKE 'out_%'
+        AND conversationId = :conversationId
+        AND isOutgoing = 1
+        AND text = :text
+        AND ABS(sortTimestampMillis - :timestampMillis) < 120000
+        """
+    )
+    suspend fun deleteMatchingOptimisticOutgoing(
+        conversationId: String,
+        text: String,
+        timestampMillis: Long
+    )
 
     @Query(
         """
@@ -93,8 +126,23 @@ interface MessageDao {
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE conversationId = :conversationId AND text = :text AND sortTimestampMillis = :timestampMillis)")
     suspend fun existsDuplicate(conversationId: String, text: String, timestampMillis: Long): Boolean
 
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND isOutgoing = 1 AND deliveryStatusName = 'SENT'")
+    suspend fun getSentOutgoingMessages(conversationId: String): List<MessageEntity>
+
+    @Query("DELETE FROM messages WHERE originName != 'INTEGRATION' OR conversationId NOT IN (SELECT id FROM conversations WHERE platformName = 'TELEGRAM')")
+    suspend fun purgeLegacyNonTelegram()
+
     @Query("DELETE FROM messages WHERE originName = :originName")
     suspend fun deleteByOrigin(originName: String)
+
+    @Query(
+        """
+        DELETE FROM messages
+        WHERE originName = :originName
+        AND conversationId IN (SELECT id FROM conversations WHERE platformName = :platformName)
+        """
+    )
+    suspend fun deleteByOriginAndPlatform(originName: String, platformName: String)
 
     @Query("DELETE FROM messages")
     suspend fun deleteAll()
@@ -111,6 +159,9 @@ interface ContactDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(contacts: List<ContactEntity>)
 
+    @Query("DELETE FROM contacts WHERE platformName != 'TELEGRAM'")
+    suspend fun purgeLegacyNonTelegram()
+
     @Query("DELETE FROM contacts")
     suspend fun deleteAll()
 }
@@ -125,6 +176,9 @@ interface PlatformAccountDao {
 
     @Query("UPDATE platform_accounts SET status = :status, encryptedTokenBlob = :encryptedTokenBlob WHERE id = :id")
     suspend fun updateAccountConnection(id: String, status: String, encryptedTokenBlob: String?)
+
+    @Query("DELETE FROM platform_accounts WHERE platformName != 'TELEGRAM'")
+    suspend fun purgeLegacyNonTelegram()
 
     @Query("DELETE FROM platform_accounts")
     suspend fun deleteAll()

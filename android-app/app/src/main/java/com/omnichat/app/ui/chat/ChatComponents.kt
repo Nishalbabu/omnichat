@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,11 +28,16 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,15 +55,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.omnichat.app.integration.ThreadCapabilities
+import com.omnichat.app.integration.ThreadCapabilityResolver
 import com.omnichat.app.ui.inbox.ContactAvatar
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
+import com.omnichat.app.ui.inbox.MessagingPlatform
 import com.omnichat.app.ui.inbox.PinToggleButton
 import com.omnichat.app.ui.inbox.PlatformTag
 
@@ -166,76 +177,111 @@ fun ChatTopBar(
 }
 
 /**
- * Transparent mode banner distinguishing sample/local chats from live RemoteInput notification replies.
+ * Transparent Telegram TDLib connection & capability banner shown inside the chat view.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LocalModeNoticeBanner(
+    platform: MessagingPlatform,
     origin: DataOriginLabel,
-    canQuickReply: Boolean,
+    canQuickReply: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val message = when {
-        origin == DataOriginLabel.NOTIFICATION && canQuickReply ->
-            "Notification thread with active RemoteInput quick-reply support."
-        origin == DataOriginLabel.NOTIFICATION ->
-            "Captured from Android notifications. Live reply action expired or unsupported; new replies save locally."
-        else ->
-            "Local preview mode — messages sent here stay on this device and are not sent to external apps."
+    val capabilities = remember(platform, origin, canQuickReply) {
+        ThreadCapabilityResolver.resolve(platform, origin, canQuickReply)
+    }
+    val message = if (origin == DataOriginLabel.INTEGRATION) {
+        "Connected via official Telegram TDLib — messages, replies, and media sync directly with Telegram."
+    } else {
+        "Local draft preview — connect to Telegram to sync and send externally."
     }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Info,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ThreadCapabilityPill("Read: ${capabilities.readLabel}")
+                ThreadCapabilityPill("Reply: ${capabilities.replyLabel}")
+                ThreadCapabilityPill("Status: ${capabilities.statusLabel}")
+                ThreadCapabilityPill("Attach: ${capabilities.attachmentLabel}")
+            }
         }
     }
 }
 
+@Composable
+private fun ThreadCapabilityPill(text: String) {
+    Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
 /**
- * Incoming or outgoing chat message bubble supporting save/unsave bookmarking.
+ * Incoming or outgoing Telegram message bubble supporting bookmarking, reply quoting,
+ * honest Sent/Read states, and failure error/retry controls.
  */
 @Composable
 fun MessageBubble(
     message: ChatMessage,
     isSaved: Boolean,
     onToggleSave: () -> Unit,
+    onReplyClick: (() -> Unit)? = null,
+    onRetryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val isFailed = message.deliveryStatus == MessageDeliveryStatus.FAILED
     val alignment = if (message.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
-    val containerColor = if (message.isOutgoing) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
+    val containerColor = when {
+        isFailed -> MaterialTheme.colorScheme.errorContainer
+        message.isOutgoing -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
     }
-    val textColor = if (message.isOutgoing) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    val textColor = when {
+        isFailed -> MaterialTheme.colorScheme.onErrorContainer
+        message.isOutgoing -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
     }
-    val borderColor = if (message.isOutgoing) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
+    val borderColor = when {
+        isFailed -> MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+        message.isOutgoing -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.outlineVariant
     }
     val bubbleShape = if (message.isOutgoing) {
         RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp)
@@ -265,6 +311,17 @@ fun MessageBubble(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onReplyClick != null) {
+                        Text(
+                            text = "Reply",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .clickable(onClick = onReplyClick)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
                     Icon(
                         imageVector = Icons.Rounded.Star,
                         contentDescription = if (isSaved) "Unsave message" else "Save message",
@@ -279,21 +336,167 @@ fun MessageBubble(
                             .clickable(onClick = onToggleSave)
                     )
                     Text(
-                        text = message.origin.badgeText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "•",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
                         text = message.timestamp,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (message.deliveryStatus != MessageDeliveryStatus.NONE) {
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        DeliveryStatusBadge(status = message.deliveryStatus)
+                    }
                 }
+                if (isFailed) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .then(
+                                if (onRetryClick != null) {
+                                    Modifier.clickable(onClick = onRetryClick)
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Retry send",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append(message.errorReason ?: "Send failed")
+                                    if (onRetryClick != null) {
+                                        append(" • Tap to retry")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeliveryStatusBadge(status: MessageDeliveryStatus) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        when (status) {
+            MessageDeliveryStatus.SENDING -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.5.dp
+                )
+            }
+            MessageDeliveryStatus.SENT -> {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Sent",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            MessageDeliveryStatus.READ -> {
+                Row(horizontalArrangement = Arrangement.spacedBy((-5).dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Read",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+            MessageDeliveryStatus.FAILED -> {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = "Failed",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            MessageDeliveryStatus.LOCAL_ONLY, MessageDeliveryStatus.NONE -> Unit
+        }
+        Text(
+            text = status.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = when (status) {
+                MessageDeliveryStatus.FAILED -> MaterialTheme.colorScheme.error
+                MessageDeliveryStatus.READ -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+    }
+}
+
+@Composable
+fun ReplyQuoteBar(
+    replyMessage: ChatMessage,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Replying to message",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = replyMessage.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cancel reply",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -417,13 +620,14 @@ fun MessageComposer(
 }
 
 /**
- * UI-only bottom sheet listing attachment placeholder options (Task 4.5).
+ * Telegram media & file picker sheet backed by TDLib `InputMessagePhoto` and `InputMessageDocument`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachmentPlaceholderSheet(
+    capabilities: ThreadCapabilities,
     onDismiss: () -> Unit,
-    onOptionSelected: (AttachmentPlaceholderOption) -> Unit
+    onOptionSelected: (AttachmentPlaceholderOption) -> Unit = {}
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -437,12 +641,16 @@ fun AttachmentPlaceholderSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Attachment Options (Preview)",
+                text = if (capabilities.canUploadAttachments) "Send Telegram Media" else "Attachments Unavailable",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "UI placeholder only — actual file uploads require a connected integration.",
+                text = if (capabilities.canUploadAttachments) {
+                    "Pick an image or document using Android's system picker to upload via Telegram TDLib."
+                } else {
+                    capabilities.attachmentDisabledReason
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -451,13 +659,19 @@ fun AttachmentPlaceholderSheet(
                 val icon = when (option) {
                     AttachmentPlaceholderOption.IMAGE -> Icons.Rounded.Email
                     AttachmentPlaceholderOption.DOCUMENT -> Icons.AutoMirrored.Rounded.List
-                    AttachmentPlaceholderOption.AUDIO_FILE -> Icons.Rounded.Add
                 }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .alpha(if (capabilities.canUploadAttachments) 1f else 0.55f)
                         .clip(MaterialTheme.shapes.medium)
-                        .clickable { onOptionSelected(option) },
+                        .then(
+                            if (capabilities.canUploadAttachments) {
+                                Modifier.clickable { onOptionSelected(option) }
+                            } else {
+                                Modifier
+                            }
+                        ),
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -470,16 +684,24 @@ fun AttachmentPlaceholderSheet(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = if (capabilities.canUploadAttachments) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = option.title,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = option.subtitle,
+                                text = if (capabilities.canUploadAttachments) {
+                                    option.subtitle
+                                } else {
+                                    capabilities.attachmentDisabledReason
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -487,7 +709,15 @@ fun AttachmentPlaceholderSheet(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

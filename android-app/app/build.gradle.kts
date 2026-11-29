@@ -1,8 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+val secretsFile = rootProject.file("secrets.properties")
+val secretsProps = Properties().apply {
+    if (secretsFile.exists()) {
+        secretsFile.inputStream().use { load(it) }
+    }
+}
+val telegramApiId = secretsProps.getProperty("TELEGRAM_API_ID")?.trim()?.toIntOrNull() ?: 0
+val telegramApiHash = (secretsProps.getProperty("TELEGRAM_API_HASH")?.trim() ?: "")
+    .replace("\"", "")
 
 android {
     namespace = "com.omnichat.app"
@@ -16,6 +28,9 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.2.0"
+
+        buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
+        buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
     }
 
     buildTypes {
@@ -36,6 +51,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -49,6 +65,9 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+
+    implementation(libs.tdlib.android.core)
+    implementation(libs.tdlib.android.ktx)
 
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)

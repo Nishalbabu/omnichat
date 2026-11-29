@@ -9,9 +9,11 @@ Reference notes for every tool and library actively used in **OMNICHAT**.
 
 ## Android & Jetpack Libraries (`gradle/libs.versions.toml`)
 - **Jetpack Compose (BOM `2026.02.01`) + Material 3:** Declarative UI, `LazyColumn`, `ModalBottomSheet`, `NavigationBar`, `Canvas`
-- **Navigation Compose (`2.10.2`):** Route-based navigation across Inbox, Chat, Unified Search, Saved, Reminders, Archive, Notification Access, Capabilities, and Settings
+- **Navigation Compose (`2.10.2`):** Route-based navigation across Telegram Onboarding/Connect, Inbox, Chat, Unified Search, Saved Messages, Reminders, Archive, and Settings
 - **Lifecycle ViewModel Compose (`2.9.4`):** `AndroidViewModel`, `StateFlow`, `LocalLifecycleOwner`
-- **Room (`2.8.5`):** SQLite persistence (`@Entity`, `@Dao`, `@Database`, `Flow`, `suspend`)
+- **Room (`2.8.5`):** SQLite persistence (`@Entity`, `@Dao`, `@Database` `version = 2` with explicit `MIGRATION_1_2`, `Flow`, `suspend`)
 - **Coroutines (`1.10.1`):** Asynchronous database/service operations off the main UI thread
-- **Android SDK Platform Services:** `NotificationListenerService`, `RemoteInput`, `AlarmManager`, `NotificationCompat`, `AndroidKeyStore` (`AES/GCM/NoPadding`)
+- **Telegram TDLib (`io.github.tdlib-android:core` & `ktx` `0.1.3`):** Official TDLib native client (`libtdjni.so`) with Kotlin Coroutines/Flow wrapper for real Telegram messaging, reply quotes (`InputMessageReplyToMessage`), read states (`ViewMessages` / `UpdateChatReadOutbox`), and photo/document uploads (`InputMessagePhoto` / `InputMessageDocument`)
+- **Unified Messaging Layer (`OutgoingMessageRouter`):** `PlatformMessageTransport` abstraction routing Telegram text and attachments with offline failure detection (`ConnectivityManager`) and retry persistence
+- **Android SDK Platform Services:** `ActivityResultContracts` (`GetContent` / `OpenDocument`), `AlarmManager`, `ConnectivityManager`, `NotificationCompat`, `AndroidKeyStore` (`AES/GCM/NoPadding`)
 - **Testing:** `junit:4.13.2`, `kotlinx-coroutines-test:1.10.1`

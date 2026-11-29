@@ -12,21 +12,22 @@ import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.preferences.AppPreferences
-import com.omnichat.app.notifications.ParsedNotificationPayload
-import com.omnichat.app.notifications.NotificationParser
+import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.ui.chat.ChatMessage
-import com.omnichat.app.ui.inbox.ConversationCategory
+import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
+import com.omnichat.app.ui.inbox.MessagingPlatform
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.drinkless.tdlib.TdApi
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Single source of truth coordinating Room local storage, notification ingestion,
- * saved messages, reminders, and privacy deletion controls (Task 5.6).
+ * Single source of truth coordinating Room local storage for Telegram TDLib chats,
+ * saved messages, reminders, and privacy deletion controls.
  */
 class OmniChatRepository(
     private val db: OmniChatDatabase,
@@ -69,22 +70,18 @@ class OmniChatRepository(
     fun observeReminders(): Flow<List<FollowUpReminderEntity>> = reminderDao.observeAll()
 
     suspend fun ensureInitialSeed() {
-        if (!prefs.hasSeededInitialSample && conversationDao.count() == 0) {
-            seedSampleData()
-            prefs.hasSeededInitialSample = true
+        if (!prefs.hasCleanedLegacyMultiPlatform) {
+            messageDao.purgeLegacyNonTelegram()
+            contactDao.purgeLegacyNonTelegram()
+            platformAccountDao.purgeLegacyNonTelegram()
+            conversationDao.purgeLegacyNonTelegram()
+            prefs.hasCleanedLegacyMultiPlatform = true
         }
+        platformAccountDao.upsertAll(SampleDatabaseSeed.platformAccountEntities())
     }
 
     suspend fun restoreSampleData() {
-        seedSampleData()
-        prefs.hasSeededInitialSample = true
-    }
-
-    private suspend fun seedSampleData() {
-        conversationDao.upsertAll(SampleDatabaseSeed.conversationEntities())
-        messageDao.insertAll(SampleDatabaseSeed.messageEntities())
-        contactDao.upsertAll(SampleDatabaseSeed.contactEntities())
-        platformAccountDao.upsertAll(SampleDatabaseSeed.platformAccountEntities())
+        ensureInitialSeed()
     }
 
     suspend fun togglePin(conversationId: String) {
@@ -100,104 +97,198 @@ class OmniChatRepository(
         conversationDao.markRead(conversationId)
     }
 
-    suspend fun sendLocalMessage(
+    suspend fun getConversationById(conversationId: String): ConversationEntity? =
+        conversationDao.getById(conversationId)
+
+    suspend fun getMessageById(messageId: String): MessageEntity? =
+        messageDao.getById(messageId)
+
+    suspend fun recordOutgoingMessage(
         conversationId: String,
         rawText: String,
-        origin: DataOriginLabel = DataOriginLabel.LOCAL_TEST,
-        nowMillis: Long = System.currentTimeMillis()
-    ) {
+        messageOrigin: DataOriginLabel,
+        deliveryStatus: MessageDeliveryStatus,
+        errorReason: String? = null,
+        nowMillis: Long = System.currentTimeMillis(),
+        messageId: String = "out_${conversationId}_$nowMillis",
+        preserveConversationOrigin: Boolean = true
+    ): MessageEntity? {
         val text = rawText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) return null
 
-        val existing = conversationDao.getById(conversationId) ?: return
+        val existing = conversationDao.getById(conversationId) ?: return null
         val formattedTime = timeFormatter.format(Date(nowMillis))
-
         val message = MessageEntity(
-            id = "msg_${conversationId}_$nowMillis",
+            id = messageId,
             conversationId = conversationId,
             text = text,
             timestampLabel = formattedTime,
             sortTimestampMillis = nowMillis,
             isOutgoing = true,
-            originName = origin.name
+            originName = messageOrigin.name,
+            deliveryStatusName = deliveryStatus.name,
+            errorReason = errorReason
         )
         messageDao.insert(message)
 
+        val nextConversationOrigin = if (preserveConversationOrigin) {
+            existing.originName
+        } else {
+            messageOrigin.name
+        }
         conversationDao.upsert(
             existing.copy(
                 lastMessage = text,
                 timestampLabel = formattedTime,
                 sortTimestampMillis = nowMillis,
                 unreadCount = 0,
-                originName = origin.name
+                originName = nextConversationOrigin
+            )
+        )
+        return message
+    }
+
+    suspend fun updateMessageDeliveryStatus(
+        messageId: String,
+        deliveryStatus: MessageDeliveryStatus,
+        errorReason: String? = null
+    ) {
+        messageDao.updateDeliveryStatus(
+            id = messageId,
+            deliveryStatusName = deliveryStatus.name,
+            errorReason = errorReason
+        )
+    }
+
+    suspend fun replaceOptimisticMessage(
+        tempMessageId: String,
+        canonicalMessage: MessageEntity
+    ) {
+        messageDao.deleteById(tempMessageId)
+        messageDao.insert(canonicalMessage)
+    }
+
+    suspend fun sendLocalMessage(
+        conversationId: String,
+        rawText: String,
+        origin: DataOriginLabel = DataOriginLabel.LOCAL_TEST,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        val deliveryStatus = if (origin == DataOriginLabel.SAMPLE || origin == DataOriginLabel.LOCAL_TEST) {
+            MessageDeliveryStatus.LOCAL_ONLY
+        } else {
+            MessageDeliveryStatus.SENT
+        }
+        recordOutgoingMessage(
+            conversationId = conversationId,
+            rawText = rawText,
+            messageOrigin = origin,
+            deliveryStatus = deliveryStatus,
+            nowMillis = nowMillis,
+            messageId = "msg_${conversationId}_$nowMillis",
+            preserveConversationOrigin = origin != DataOriginLabel.LOCAL_TEST
+        )
+    }
+
+    suspend fun upsertTelegramChat(chat: TdApi.Chat, latestMessage: TdApi.Message?) {
+        val convId = TelegramMapper.conversationIdFor(chat.id)
+        val existing = conversationDao.getById(convId)
+        val mapped = TelegramMapper.mapChatToEntity(chat).copy(
+            isPinned = existing?.isPinned ?: false,
+            isArchived = existing?.isArchived ?: false
+        )
+        conversationDao.upsert(mapped)
+
+        if (latestMessage != null) {
+            val mappedMsg = TelegramMapper.mapMessageToEntity(
+                message = latestMessage,
+                lastReadOutboxMessageId = chat.lastReadOutboxMessageId
+            )
+            if (mappedMsg.isOutgoing) {
+                messageDao.deleteMatchingOptimisticOutgoing(
+                    conversationId = mappedMsg.conversationId,
+                    text = mappedMsg.text,
+                    timestampMillis = mappedMsg.sortTimestampMillis
+                )
+            }
+            messageDao.insert(mappedMsg)
+        }
+
+        contactDao.upsert(
+            ContactEntity(
+                id = "contact_$convId",
+                displayName = mapped.contactName,
+                platformName = MessagingPlatform.TELEGRAM.name,
+                handleOrIdentifier = "Telegram ID ${chat.id}",
+                notes = "Synced via Telegram TDLib"
             )
         )
     }
 
-    /**
-     * Stores a permitted Android notification grouped by [ParsedNotificationPayload.groupingKey],
-     * avoiding duplicate entries when Android re-posts updated notifications (Tasks 6.6–6.7).
-     */
-    suspend fun ingestNotification(payload: ParsedNotificationPayload) {
-        val existing = conversationDao.findByNotificationKey(payload.groupingKey)
-        val conversationId = existing?.id ?: "notif_${payload.groupingKey.hashCode()}"
-        val formattedTime = timeFormatter.format(Date(payload.timestampMillis))
-
-        val isDuplicate = messageDao.existsDuplicate(
-            conversationId = conversationId,
-            text = payload.messageBody,
-            timestampMillis = payload.timestampMillis
-        )
-        if (isDuplicate) return
-
-        val updatedConversation = if (existing != null) {
-            existing.copy(
-                lastMessage = payload.messageBody,
-                timestampLabel = formattedTime,
-                sortTimestampMillis = payload.timestampMillis,
-                unreadCount = existing.unreadCount + 1,
-                isArchived = false,
-                originName = DataOriginLabel.NOTIFICATION.name
-            )
-        } else {
-            ConversationEntity(
-                id = conversationId,
-                contactName = payload.senderTitle,
-                avatarInitials = NotificationParser.buildInitials(payload.senderTitle),
-                lastMessage = payload.messageBody,
-                timestampLabel = formattedTime,
-                sortTimestampMillis = payload.timestampMillis,
-                unreadCount = 1,
-                platformName = payload.platform.name,
-                categoryName = ConversationCategory.PERSONAL.name,
-                isPinned = false,
-                isArchived = false,
-                originName = DataOriginLabel.NOTIFICATION.name,
-                notificationKey = payload.groupingKey
+    suspend fun upsertTelegramMessages(
+        messages: List<TdApi.Message>,
+        lastReadOutboxMessageId: Long = 0L
+    ) {
+        if (messages.isEmpty()) return
+        val mapped = messages.map {
+            TelegramMapper.mapMessageToEntity(
+                message = it,
+                lastReadOutboxMessageId = lastReadOutboxMessageId
             )
         }
+        mapped.filter { it.isOutgoing }.forEach { msg ->
+            messageDao.deleteMatchingOptimisticOutgoing(
+                conversationId = msg.conversationId,
+                text = msg.text,
+                timestampMillis = msg.sortTimestampMillis
+            )
+        }
+        messageDao.insertAll(mapped)
+    }
 
-        conversationDao.upsert(updatedConversation)
-        messageDao.insert(
-            MessageEntity(
-                id = "notif_msg_${conversationId}_${payload.timestampMillis}",
-                conversationId = conversationId,
-                text = payload.messageBody,
-                timestampLabel = formattedTime,
-                sortTimestampMillis = payload.timestampMillis,
-                isOutgoing = false,
-                originName = DataOriginLabel.NOTIFICATION.name
+    suspend fun markTelegramOutboxRead(chatId: Long, lastReadOutboxMessageId: Long) {
+        if (lastReadOutboxMessageId <= 0L) return
+        val convId = TelegramMapper.conversationIdFor(chatId)
+        val candidates = messageDao.getSentOutgoingMessages(convId)
+        candidates.forEach { entity ->
+            val tdMsgId = TelegramMapper.extractMessageId(entity.id)
+            if (tdMsgId != null && tdMsgId <= lastReadOutboxMessageId) {
+                messageDao.updateDeliveryStatus(
+                    id = entity.id,
+                    deliveryStatusName = MessageDeliveryStatus.READ.name,
+                    errorReason = null
+                )
+            }
+        }
+    }
+
+    suspend fun updateTelegramAccountStatus(accountLabel: String, status: String) {
+        platformAccountDao.updateAccountConnection(
+            id = "acct_telegram",
+            status = status,
+            encryptedTokenBlob = null
+        )
+        platformAccountDao.upsertAll(
+            listOf(
+                PlatformAccountEntity(
+                    id = "acct_telegram",
+                    platformName = MessagingPlatform.TELEGRAM.name,
+                    accountLabel = accountLabel,
+                    status = status,
+                    capabilityTier = "Telegram TDLib Connected (Full Official API)"
+                )
             )
         )
+    }
 
-        contactDao.upsert(
-            ContactEntity(
-                id = "contact_$conversationId",
-                displayName = payload.senderTitle,
-                platformName = payload.platform.name,
-                handleOrIdentifier = "Notification contact",
-                notes = "Captured via Android Notification Access"
-            )
+    suspend fun clearTelegramIntegrationData() {
+        messageDao.deleteByOriginAndPlatform(
+            originName = DataOriginLabel.INTEGRATION.name,
+            platformName = MessagingPlatform.TELEGRAM.name
+        )
+        conversationDao.deleteByOriginAndPlatform(
+            originName = DataOriginLabel.INTEGRATION.name,
+            platformName = MessagingPlatform.TELEGRAM.name
         )
     }
 
@@ -255,11 +346,6 @@ class OmniChatRepository(
         reminderDao.deleteById(id)
     }
 
-    suspend fun clearNotificationHistory() {
-        messageDao.deleteByOrigin(DataOriginLabel.NOTIFICATION.name)
-        conversationDao.deleteByOrigin(DataOriginLabel.NOTIFICATION.name)
-    }
-
     suspend fun clearAllLocalData() {
         reminderDao.deleteAll()
         savedMessageDao.deleteAll()
@@ -267,7 +353,7 @@ class OmniChatRepository(
         conversationDao.deleteAll()
         contactDao.deleteAll()
         platformAccountDao.deleteAll()
-        prefs.hasSeededInitialSample = true
+        prefs.hasCleanedLegacyMultiPlatform = true
     }
 
     companion object {

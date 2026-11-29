@@ -47,7 +47,9 @@ data class MessageEntity(
     val timestampLabel: String,
     val sortTimestampMillis: Long,
     val isOutgoing: Boolean,
-    val originName: String
+    val originName: String,
+    val deliveryStatusName: String = "NONE",
+    val errorReason: String? = null
 )
 
 /**

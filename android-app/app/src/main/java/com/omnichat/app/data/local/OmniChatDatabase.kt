@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.omnichat.app.data.local.dao.ContactDao
 import com.omnichat.app.data.local.dao.ConversationDao
 import com.omnichat.app.data.local.dao.FollowUpReminderDao
@@ -29,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -41,6 +43,21 @@ abstract class OmniChatDatabase : RoomDatabase() {
     abstract fun followUpReminderDao(): FollowUpReminderDao
 
     companion object {
+        /**
+         * Preserves existing Milestone 05-07 local conversations and captured notifications
+         * when upgrading to Milestone 08 delivery status tracking (Tasks 8.2 & 8.4).
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN deliveryStatusName TEXT NOT NULL DEFAULT 'NONE'"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN errorReason TEXT"
+                )
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -50,7 +67,10 @@ abstract class OmniChatDatabase : RoomDatabase() {
                     context.applicationContext,
                     OmniChatDatabase::class.java,
                     "omnichat.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

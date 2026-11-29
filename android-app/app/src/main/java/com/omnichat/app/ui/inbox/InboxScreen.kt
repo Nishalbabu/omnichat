@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.omnichat.app.ui.theme.OmniChatTheme
 
 /**
- * Main OMNICHAT unified inbox content hosted inside the root navigation scaffold.
+ * Main Telegram inbox content hosted inside the root navigation scaffold.
  */
 @Composable
 fun InboxScreen(
@@ -26,24 +26,24 @@ fun InboxScreen(
     totalUnread: Int,
     searchQuery: String,
     selectedFilter: InboxFilter,
-    selectedPlatform: MessagingPlatform?,
-    notificationAccessEnabled: Boolean,
+    connectionLabel: String,
+    isSyncing: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onFilterSelected: (InboxFilter) -> Unit,
-    onPlatformSelected: (MessagingPlatform?) -> Unit,
     onConversationClick: (ConversationItem) -> Unit,
     onTogglePin: (String) -> Unit,
     onUnifiedSearchClick: () -> Unit,
-    onNotificationsClick: () -> Unit,
+    onSyncClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         InboxTopBar(
             unreadTotal = totalUnread,
-            notificationAccessEnabled = notificationAccessEnabled,
+            connectionLabel = connectionLabel,
+            isSyncing = isSyncing,
             onUnifiedSearchClick = onUnifiedSearchClick,
-            onNotificationsClick = onNotificationsClick,
+            onSyncClick = onSyncClick,
             onSettingsClick = onSettingsClick
         )
 
@@ -56,11 +56,6 @@ fun InboxScreen(
             selectedFilter = selectedFilter,
             filterCounts = filterCounts,
             onFilterSelected = onFilterSelected
-        )
-
-        PlatformFilterRow(
-            selectedPlatform = selectedPlatform,
-            onPlatformSelected = onPlatformSelected
         )
 
         val trimmedQuery = searchQuery.trim()
@@ -78,13 +73,11 @@ fun InboxScreen(
             EmptyInboxState(
                 isInboxCompletelyEmpty = conversations.isEmpty(),
                 selectedFilter = selectedFilter,
-                selectedPlatform = selectedPlatform,
                 searchQuery = searchQuery,
+                isSyncing = isSyncing,
+                onSyncClick = onSyncClick,
                 onClearSearch = { onSearchQueryChange("") },
-                onResetFilters = {
-                    onFilterSelected(InboxFilter.ALL)
-                    onPlatformSelected(null)
-                }
+                onResetFilters = { onFilterSelected(InboxFilter.ALL) }
             )
         } else {
             LazyColumn(
@@ -111,23 +104,34 @@ fun InboxScreen(
 @Composable
 private fun InboxScreenPreview() {
     OmniChatTheme {
-        val sample = SampleInboxData.conversations
+        val sample = listOf(
+            ConversationItem(
+                id = "tg_1",
+                contactName = "Aarav Mehta",
+                avatarInitials = "AM",
+                lastMessage = "See you in 10 minutes!",
+                timestamp = "14:22",
+                sortTimestampMillis = 1764319920000L,
+                unreadCount = 2,
+                category = ConversationCategory.PERSONAL,
+                isPinned = true
+            )
+        )
         InboxScreen(
             conversations = sample,
-            visibleConversations = filterAndSortConversations(sample, InboxFilter.ALL, ""),
+            visibleConversations = sample,
             filterCounts = computeFilterCounts(sample),
-            totalUnread = sample.sumOf { it.unreadCount },
+            totalUnread = 2,
             searchQuery = "",
             selectedFilter = InboxFilter.ALL,
-            selectedPlatform = null,
-            notificationAccessEnabled = false,
+            connectionLabel = "Connected",
+            isSyncing = false,
             onSearchQueryChange = {},
             onFilterSelected = {},
-            onPlatformSelected = {},
             onConversationClick = {},
             onTogglePin = {},
             onUnifiedSearchClick = {},
-            onNotificationsClick = {},
+            onSyncClick = {},
             onSettingsClick = {}
         )
     }

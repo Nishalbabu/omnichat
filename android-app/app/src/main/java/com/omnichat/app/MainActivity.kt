@@ -25,7 +25,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,9 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -44,21 +40,20 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.omnichat.app.notifications.NotificationAccessHelper
+import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.ui.OmniChatViewModel
 import com.omnichat.app.ui.chat.ChatScreen
 import com.omnichat.app.ui.inbox.InboxScreen
 import com.omnichat.app.ui.screens.ArchivedChatsScreen
-import com.omnichat.app.ui.screens.NotificationAccessScreen
-import com.omnichat.app.ui.screens.PlatformCapabilitiesScreen
 import com.omnichat.app.ui.screens.RemindersScreen
 import com.omnichat.app.ui.screens.SavedMessagesScreen
 import com.omnichat.app.ui.screens.SettingsScreen
+import com.omnichat.app.ui.screens.TelegramConnectScreen
 import com.omnichat.app.ui.screens.UnifiedSearchScreen
 import com.omnichat.app.ui.theme.OmniChatTheme
 
 /**
- * Single entry Activity for OMNICHAT.
+ * Single entry Activity for OMNICHAT (Telegram TDLib Client).
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,8 +76,7 @@ private object Routes {
     const val CHAT = "chat/{conversationId}"
     const val UNIFIED_SEARCH = "unified_search"
     const val ARCHIVED = "archived"
-    const val NOTIFICATION_ACCESS = "notification_access"
-    const val CAPABILITIES = "capabilities"
+    const val TELEGRAM_CONNECT = "telegram_connect"
 
     fun chat(conversationId: String) = "chat/$conversationId"
 }
@@ -93,26 +87,13 @@ fun OmniChatApp(
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsState()
+    val telegramState by viewModel.telegramState.collectAsState()
     val unifiedResults by viewModel.unifiedSearchResults.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var notificationAccessEnabled by remember {
-        mutableStateOf(NotificationAccessHelper.isNotificationAccessEnabled(context))
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                notificationAccessEnabled = NotificationAccessHelper.isNotificationAccessEnabled(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     val snackbarHostState = remember { SnackbarHostState() }
+
     LaunchedEffect(statusBanner) {
         statusBanner?.let { message ->
             snackbarHostState.showSnackbar(message)
@@ -130,8 +111,43 @@ fun OmniChatApp(
         activity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
+    val startDestination = remember {
+        if (viewModel.telegramState.value.hasCredentials) Routes.INBOX else Routes.TELEGRAM_CONNECT
+    }
+    var pendingSignInRedirect by remember {
+        mutableStateOf(viewModel.telegramState.value.authStep !is TelegramAuthStep.Ready)
+    }
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    val needsSignIn = telegramState.authStep is TelegramAuthStep.CredentialsMissing ||
+        telegramState.authStep is TelegramAuthStep.WaitPhoneNumber ||
+        telegramState.authStep is TelegramAuthStep.WaitCode ||
+        telegramState.authStep is TelegramAuthStep.WaitPassword
+
+    LaunchedEffect(telegramState.authStep, currentRoute) {
+        if (needsSignIn) {
+            pendingSignInRedirect = true
+            if (currentRoute != Routes.TELEGRAM_CONNECT) {
+                navController.navigate(Routes.TELEGRAM_CONNECT) {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        } else if (telegramState.authStep is TelegramAuthStep.Ready) {
+            if (currentRoute == Routes.TELEGRAM_CONNECT && pendingSignInRedirect) {
+                pendingSignInRedirect = false
+                navController.navigate(Routes.INBOX) {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            } else if (currentRoute != Routes.TELEGRAM_CONNECT) {
+                pendingSignInRedirect = false
+            }
+        }
+    }
+
     val showBottomBar = currentRoute in setOf(Routes.INBOX, Routes.SAVED, Routes.REMINDERS, Routes.SETTINGS)
 
     OmniChatTheme(darkTheme = uiState.isDarkTheme) {
@@ -198,7 +214,7 @@ fun OmniChatApp(
             ) {
                 NavHost(
                     navController = navController,
-                    startDestination = Routes.INBOX
+                    startDestination = startDestination
                 ) {
                     composable(Routes.INBOX) {
                         InboxScreen(
@@ -208,18 +224,17 @@ fun OmniChatApp(
                             totalUnread = uiState.totalUnread,
                             searchQuery = uiState.searchQuery,
                             selectedFilter = uiState.selectedFilter,
-                            selectedPlatform = uiState.selectedPlatform,
-                            notificationAccessEnabled = notificationAccessEnabled,
+                            connectionLabel = telegramState.connectionLabel,
+                            isSyncing = telegramState.isBusy,
                             onSearchQueryChange = viewModel::onSearchQueryChange,
                             onFilterSelected = viewModel::onFilterSelected,
-                            onPlatformSelected = viewModel::onPlatformFilterSelected,
                             onConversationClick = { conv ->
-                                viewModel.markConversationRead(conv.id)
+                                viewModel.onConversationOpened(conv.id)
                                 navController.navigate(Routes.chat(conv.id))
                             },
                             onTogglePin = viewModel::togglePin,
                             onUnifiedSearchClick = { navController.navigate(Routes.UNIFIED_SEARCH) },
-                            onNotificationsClick = { navController.navigate(Routes.NOTIFICATION_ACCESS) },
+                            onSyncClick = viewModel::syncTelegramChats,
                             onSettingsClick = { navController.navigate(Routes.SETTINGS) }
                         )
                     }
@@ -245,15 +260,28 @@ fun OmniChatApp(
                         SettingsScreen(
                             isDarkTheme = uiState.isDarkTheme,
                             isKeystoreReady = uiState.isKeystoreReady,
-                            isNotificationAccessEnabled = notificationAccessEnabled,
+                            telegramStatusLabel = telegramState.connectionLabel,
+                            telegramAccountLabel = (telegramState.authStep as? TelegramAuthStep.Ready)?.accountLabel ?: "Not signed in",
                             archivedCount = uiState.archivedConversations.size,
                             onToggleDarkTheme = viewModel::setDarkTheme,
-                            onOpenNotificationAccess = { navController.navigate(Routes.NOTIFICATION_ACCESS) },
-                            onOpenCapabilities = { navController.navigate(Routes.CAPABILITIES) },
+                            onOpenTelegramConnect = { navController.navigate(Routes.TELEGRAM_CONNECT) },
+                            onSyncTelegramNow = viewModel::syncTelegramChats,
                             onOpenArchived = { navController.navigate(Routes.ARCHIVED) },
-                            onClearNotifications = viewModel::clearNotificationHistory,
-                            onRestoreSamples = viewModel::restoreSampleData,
                             onEraseAllData = viewModel::clearAllLocalData
+                        )
+                    }
+
+                    composable(Routes.TELEGRAM_CONNECT) {
+                        TelegramConnectScreen(
+                            telegramState = telegramState,
+                            isOnboarding = telegramState.authStep !is TelegramAuthStep.Ready,
+                            onSaveCredentials = viewModel::saveTelegramCredentialsAndConnect,
+                            onSubmitPhone = viewModel::submitTelegramPhone,
+                            onSubmitCode = viewModel::submitTelegramCode,
+                            onSubmitPassword = viewModel::submitTelegramPassword,
+                            onSyncChats = viewModel::syncTelegramChats,
+                            onLogout = viewModel::logoutTelegram,
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
 
@@ -275,41 +303,23 @@ fun OmniChatApp(
                         )
                     }
 
-                    composable(Routes.NOTIFICATION_ACCESS) {
-                        NotificationAccessScreen(
-                            isAccessEnabled = notificationAccessEnabled,
-                            onOpenSystemSettings = {
-                                NotificationAccessHelper.openNotificationListenerSettings(context)
-                            },
-                            onBackClick = { navController.popBackStack() }
-                        )
-                    }
-
-                    composable(Routes.CAPABILITIES) {
-                        PlatformCapabilitiesScreen(
-                            accounts = uiState.platformAccounts,
-                            onBackClick = { navController.popBackStack() }
-                        )
-                    }
-
                     composable(
                         route = Routes.CHAT,
                         arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
                     ) { backStackEntry ->
                         val conversationId = backStackEntry.arguments?.getString("conversationId").orEmpty()
+                        LaunchedEffect(conversationId) {
+                            viewModel.onConversationOpened(conversationId)
+                        }
                         val conversation = (uiState.conversations + uiState.archivedConversations)
                             .find { it.id == conversationId }
                         val messages by viewModel.observeMessages(conversationId)
                             .collectAsState(initial = emptyList())
-                        val canQuickReply = conversation?.notificationKey?.let {
-                            uiState.quickReplyKeys.contains(it)
-                        } ?: false
 
                         ChatScreen(
                             conversation = conversation,
                             messages = messages,
                             savedMessageIds = uiState.savedMessageIds,
-                            canQuickReply = canQuickReply,
                             onBackClick = { navController.popBackStack() },
                             onTogglePin = { viewModel.togglePin(conversationId) },
                             onToggleArchive = {
@@ -326,8 +336,14 @@ fun OmniChatApp(
                                     viewModel.scheduleReminder(it.id, it.contactName, note, delayMinutes)
                                 }
                             },
-                            onSendMessage = { text ->
-                                conversation?.let { viewModel.sendMessage(it, text) }
+                            onSendMessage = { text, replyToId ->
+                                conversation?.let { viewModel.sendMessage(it, text, replyToId) }
+                            },
+                            onSendAttachment = { uri, isPhoto ->
+                                conversation?.let { viewModel.sendAttachment(it, uri, isPhoto) }
+                            },
+                            onRetryFailedMessage = { message ->
+                                viewModel.retryFailedMessage(message)
                             }
                         )
                     }

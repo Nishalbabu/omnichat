@@ -1,6 +1,7 @@
 package com.omnichat.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.omnichat.app.data.local.dao.MessageSearchHit
@@ -10,11 +11,17 @@ import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.repository.OmniChatRepository
-import com.omnichat.app.notifications.NotificationReplyRegistry
-import com.omnichat.app.notifications.NotificationReplyResult
+import com.omnichat.app.integration.telegram.TelegramIntegrationManager
+import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.integration.telegram.TelegramUiState
+import com.omnichat.app.messaging.LocalPreviewTransport
+import com.omnichat.app.messaging.OutgoingMessageRouter
+import com.omnichat.app.messaging.RoomOutgoingMessageStore
+import com.omnichat.app.messaging.TelegramMessageTransport
 import com.omnichat.app.notifications.ReminderScheduler
 import com.omnichat.app.security.KeystoreCryptoManager
 import com.omnichat.app.ui.chat.ChatMessage
+import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.InboxFilter
@@ -38,10 +45,8 @@ data class OmniChatUiState(
     val savedMessages: List<SavedMessageEntity> = emptyList(),
     val savedMessageIds: Set<String> = emptySet(),
     val reminders: List<FollowUpReminderEntity> = emptyList(),
-    val quickReplyKeys: Set<String> = emptySet(),
     val searchQuery: String = "",
     val selectedFilter: InboxFilter = InboxFilter.ALL,
-    val selectedPlatform: MessagingPlatform? = null,
     val isDarkTheme: Boolean = true,
     val isKeystoreReady: Boolean = false
 ) {
@@ -52,8 +57,7 @@ data class OmniChatUiState(
         get() = filterAndSortConversations(
             conversations = conversations,
             selectedFilter = selectedFilter,
-            searchQuery = searchQuery,
-            platformFilter = selectedPlatform
+            searchQuery = searchQuery
         )
 
     val totalUnread: Int
@@ -62,8 +66,7 @@ data class OmniChatUiState(
 
 private data class QueryControls(
     val searchQuery: String = "",
-    val selectedFilter: InboxFilter = InboxFilter.ALL,
-    val selectedPlatform: MessagingPlatform? = null
+    val selectedFilter: InboxFilter = InboxFilter.ALL
 )
 
 private data class DataBundle(
@@ -78,19 +81,35 @@ private data class MetaBundle(
     val contacts: List<ContactEntity>,
     val accounts: List<PlatformAccountEntity>,
     val darkTheme: Boolean,
-    val replyKeys: Set<String>,
     val controls: QueryControls
 )
 
 /**
- * Room-backed ViewModel coordinating Inbox, Chat, Unified Search, Saved Messages,
- * Follow-up Reminders, Notification Quick Replies, and Settings (Milestones 05–11).
+ * Central state coordinator for the Telegram TDLib client, Room local cache,
+ * Saved Messages, Follow-up Reminders, and Settings.
  */
 class OmniChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
     private val repository = OmniChatRepository.getInstance(appContext)
     private val keystoreCrypto = KeystoreCryptoManager()
+    private val telegramManager = TelegramIntegrationManager(appContext, repository)
+    private val outgoingMessageRouter = OutgoingMessageRouter(
+        store = RoomOutgoingMessageStore(appContext, repository),
+        transports = listOf(
+            TelegramMessageTransport(
+                sendTextViaTdLib = { tdChatId, text, replyToId ->
+                    telegramManager.sendTelegramMessage(tdChatId, text, replyToId)
+                },
+                sendAttachmentViaTdLib = { tdChatId, localPath, isPhoto, caption ->
+                    telegramManager.sendTelegramAttachment(tdChatId, localPath, isPhoto, caption)
+                }
+            ),
+            LocalPreviewTransport()
+        )
+    )
+
+    val telegramState: StateFlow<TelegramUiState> = telegramManager.state
 
     private val queryControls = MutableStateFlow(QueryControls())
     private val keystoreReadyFlow = MutableStateFlow(false)
@@ -115,10 +134,9 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         repository.observeContacts(),
         repository.observePlatformAccounts(),
         repository.isDarkTheme,
-        NotificationReplyRegistry.quickReplyAvailableKeys,
         queryControls
-    ) { contacts, accounts, darkTheme, replyKeys, controls ->
-        MetaBundle(contacts, accounts, darkTheme, replyKeys, controls)
+    ) { contacts, accounts, darkTheme, controls ->
+        MetaBundle(contacts, accounts, darkTheme, controls)
     }
 
     val uiState: StateFlow<OmniChatUiState> = combine(
@@ -134,10 +152,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             savedMessages = data.savedList,
             savedMessageIds = data.savedIds,
             reminders = data.reminders,
-            quickReplyKeys = meta.replyKeys,
             searchQuery = meta.controls.searchQuery,
             selectedFilter = meta.controls.selectedFilter,
-            selectedPlatform = meta.controls.selectedPlatform,
             isDarkTheme = meta.darkTheme,
             isKeystoreReady = keystoreReady
         )
@@ -165,10 +181,6 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         queryControls.value = queryControls.value.copy(selectedFilter = filter)
     }
 
-    fun onPlatformFilterSelected(platform: MessagingPlatform?) {
-        queryControls.value = queryControls.value.copy(selectedPlatform = platform)
-    }
-
     fun togglePin(conversationId: String) {
         viewModelScope.launch {
             repository.togglePin(conversationId)
@@ -182,45 +194,62 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun markConversationRead(conversationId: String) {
+    fun onConversationOpened(conversationId: String) {
         viewModelScope.launch {
             repository.markConversationRead(conversationId)
+            val tdChatId = TelegramMapper.extractChatId(conversationId)
+            if (tdChatId != null) {
+                telegramManager.syncChatHistory(tdChatId)
+            }
         }
     }
 
-    fun sendMessage(conversation: ConversationItem, rawText: String) {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) return
-
+    fun sendMessage(
+        conversation: ConversationItem,
+        rawText: String,
+        replyToMessageId: Long? = null
+    ) {
+        if (rawText.isBlank()) return
         viewModelScope.launch {
-            val notifKey = conversation.notificationKey
-            if (conversation.origin == DataOriginLabel.NOTIFICATION &&
-                NotificationReplyRegistry.canQuickReply(notifKey) &&
-                notifKey != null
-            ) {
-                when (val result = NotificationReplyRegistry.sendQuickReply(appContext, notifKey, trimmed)) {
-                    NotificationReplyResult.Sent -> {
-                        repository.sendLocalMessage(
-                            conversationId = conversation.id,
-                            rawText = trimmed,
-                            origin = DataOriginLabel.NOTIFICATION
-                        )
-                        _statusBanner.value = "Quick reply sent via Android notification action"
-                    }
-                    NotificationReplyResult.Unsupported -> {
-                        repository.sendLocalMessage(conversation.id, trimmed, DataOriginLabel.LOCAL_TEST)
-                        _statusBanner.value = "Saved locally — notification reply action unavailable"
-                    }
-                    is NotificationReplyResult.Failed -> {
-                        _statusBanner.value = result.reason
-                    }
-                }
-            } else {
-                repository.sendLocalMessage(
+            val feedback = outgoingMessageRouter.sendTextMessage(
+                conversationId = conversation.id,
+                rawText = rawText,
+                replyToMessageId = replyToMessageId
+            )
+            if (feedback != null && !feedback.startsWith("Sent")) {
+                _statusBanner.value = feedback
+            }
+        }
+    }
+
+    fun sendAttachment(
+        conversation: ConversationItem,
+        uri: Uri,
+        isPhoto: Boolean
+    ) {
+        viewModelScope.launch {
+            val copyResult = telegramManager.copyUriToUploadCache(uri, isPhoto)
+            copyResult.onSuccess { (localPath, displayName) ->
+                val feedback = outgoingMessageRouter.sendAttachmentMessage(
                     conversationId = conversation.id,
-                    rawText = trimmed,
-                    origin = DataOriginLabel.LOCAL_TEST
+                    localFilePath = localPath,
+                    displayName = displayName,
+                    isPhoto = isPhoto
                 )
+                if (feedback != null) {
+                    _statusBanner.value = feedback
+                }
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Failed to prepare selected file."
+            }
+        }
+    }
+
+    fun retryFailedMessage(message: ChatMessage) {
+        viewModelScope.launch {
+            val feedback = outgoingMessageRouter.retryFailedMessage(message.id)
+            if (feedback != null) {
+                _statusBanner.value = feedback
             }
         }
     }
@@ -236,13 +265,24 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun unsaveMessage(messageId: String) {
         viewModelScope.launch {
             val dummyConv = ConversationItem(
-                id = "", contactName = "", avatarInitials = "", lastMessage = "",
-                timestamp = "", sortTimestampMillis = 0L, unreadCount = 0,
-                platform = MessagingPlatform.TELEGRAM, category = com.omnichat.app.ui.inbox.ConversationCategory.PERSONAL
+                id = "",
+                contactName = "",
+                avatarInitials = "",
+                lastMessage = "",
+                timestamp = "",
+                sortTimestampMillis = 0L,
+                unreadCount = 0,
+                platform = MessagingPlatform.TELEGRAM,
+                category = ConversationCategory.PERSONAL
             )
             val dummyMsg = ChatMessage(
-                id = messageId, conversationId = "", text = "", timestamp = "",
-                sortTimestampMillis = 0L, isOutgoing = false, origin = DataOriginLabel.SAMPLE
+                id = messageId,
+                conversationId = "",
+                text = "",
+                timestamp = "",
+                sortTimestampMillis = 0L,
+                isOutgoing = false,
+                origin = DataOriginLabel.INTEGRATION
             )
             repository.toggleSavedMessage(dummyMsg, dummyConv, isCurrentlySaved = true)
         }
@@ -281,30 +321,35 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         repository.setDarkTheme(enabled)
     }
 
-    fun clearNotificationHistory() {
-        viewModelScope.launch {
-            repository.clearNotificationHistory()
-            NotificationReplyRegistry.clearAll()
-            _statusBanner.value = "Captured notification history cleared"
-        }
-    }
-
     fun clearAllLocalData() {
         viewModelScope.launch {
             repository.clearAllLocalData()
-            NotificationReplyRegistry.clearAll()
             _statusBanner.value = "All local OMNICHAT data deleted"
-        }
-    }
-
-    fun restoreSampleData() {
-        viewModelScope.launch {
-            repository.restoreSampleData()
-            _statusBanner.value = "Sample conversations restored"
         }
     }
 
     fun clearStatusBanner() {
         _statusBanner.value = null
+    }
+
+    fun saveTelegramCredentialsAndConnect(apiId: String, apiHash: String) =
+        telegramManager.saveCredentialsAndConnect(apiId, apiHash)
+
+    fun submitTelegramPhone(phone: String) = telegramManager.submitPhoneNumber(phone)
+
+    fun submitTelegramCode(code: String) = telegramManager.submitAuthCode(code)
+
+    fun submitTelegramPassword(password: String) = telegramManager.submitPassword(password)
+
+    fun syncTelegramChats() = telegramManager.syncMainChats()
+
+    fun logoutTelegram(clearRuntimeCredentials: Boolean = false) =
+        telegramManager.logoutAndClear(clearRuntimeCredentials)
+
+    fun clearTelegramError() = telegramManager.clearError()
+
+    override fun onCleared() {
+        telegramManager.shutdownClient()
+        super.onCleared()
     }
 }

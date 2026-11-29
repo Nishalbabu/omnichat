@@ -12,7 +12,7 @@ import com.omnichat.app.R
  */
 class ReminderBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (!NotificationAccessHelper.hasPostNotificationsPermission(context)) return
+        if (!ReminderScheduler.hasPostNotificationsPermission(context)) return
 
         ReminderScheduler.ensureChannel(context)
         val reminderId = intent.getStringExtra(ReminderScheduler.EXTRA_REMINDER_ID) ?: return

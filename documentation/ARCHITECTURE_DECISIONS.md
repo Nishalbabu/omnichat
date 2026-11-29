@@ -17,7 +17,21 @@
 - **Decision:** Use KSP2 (`2.3.14`) instead of KSP `2.2.10-2.0.2`.
 - **Reason:** KSP `2.2.10-2.0.2` triggered AGP `9.5.0`'s built-in Kotlin `kotlin.sourceSets` restriction; KSP `2.3.14` supports AGP 9 natively without suppressing safety checks.
 
-## ADR-005: Defer Live TDLib & Slack OAuth Until Developer Credentials & Device Testing
+## ADR-005: TDLib Integration via `io.github.tdlib-android:0.1.3` + Keystore-Protected Credentials
 - **Date:** 2026-11-28
-- **Decision:** Implement full honest capability modeling (`PlatformCapabilityCatalog`), official research docs (`integrations/`), and Android `NotificationListenerService` + `RemoteInput` now, while deferring live TDLib JNI / Slack OAuth network flows until the developer provides private credentials (`api_id`/`api_hash`, OAuth client ID) and tests on a physical device.
-- **Reason:** Avoids fake integrations, hardcoded secrets, or unverified network code.
+- **Decision:** Integrate Telegram TDLib via Maven Central prebuilt AAR (`io.github.tdlib-android:core:0.1.3` & `ktx:0.1.3`) for initial prototyping on Windows, loading `api_id`/`api_hash` from gitignored `secrets.properties` or Android Keystore-encrypted runtime storage.
+- **Reason:** User selected Option B to avoid heavy Windows WSL/Docker/NDK compilation during learning; before public Play Store release, binaries should be evaluated against a self-compiled build from `github.com/tdlib/td`. Live Slack OAuth 2.0 & Web API integration is now implemented under ADR-006.
+
+## ADR-006: Zero-Dependency Slack Web API Client & `SlackJsonCodec` (Milestone 09)
+- **Date:** 2026-11-28
+- **Decision:** Implement official Slack OAuth 2.0 (`omnichat://slack/oauth` deep link + CSRF `state` check) and Slack Web API (`auth.test`, `conversations.list`, `conversations.history`, `users.list`, `chat.postMessage`) using `java.net.HttpURLConnection` behind an injectable `SlackHttpTransport` interface and a minimal pure-Kotlin RFC-8259 parser (`SlackJsonCodec`).
+- **Reason:** Avoids adding external HTTP/reflection libraries (minimal APK footprint, zero R8 reflection rules needed) and avoids Android's unmocked `org.json` stub crashes in pure JVM unit tests. *(Superseded on 2026-11-28 by ADR-008 when focusing exclusively on Telegram.)*
+
+## ADR-007: Unified `OutgoingMessageRouter` & Explicit Room `MIGRATION_1_2` (Milestone 08)
+- **Date:** 2026-11-28
+- **Decision:** Route all replies through `PlatformMessageTransport` implementations in `OutgoingMessageRouter`, persist explicit `MessageDeliveryStatus` (`NONE`, `LOCAL_ONLY`, `SENDING`, `SENT`, `FAILED`, `READ`) and `errorReason` in Room `version = 2` via `MIGRATION_1_2` (never using destructive fallback).
+
+## ADR-008: Focus Pivot to Pure Telegram (TDLib) Client
+- **Date:** 2026-11-28
+- **Decision:** Transition **OMNICHAT** into a focused **100% Telegram (TDLib)** client after verifying that Meta strictly prohibits official personal-account APIs for WhatsApp and Instagram. Remove Slack Web API, Android `NotificationListenerService` capture/`RemoteInput`, multi-platform UI filters, and fake multi-platform sample rows; make Telegram sign-in (`TelegramConnectScreen`) the onboarding entry point; and enable TDLib quote replies, `Sent`/`Read` outbox tracking, and Photo/Document attachment uploads via Android system pickers while retaining Room-backed Pin, Archive, Saved Messages, Follow-up Reminders, Unified Search, and Dark/Light themes.
+- **Reason:** Aligns the product cleanly around official, unrestricted personal messaging (`TDLib`) without policy-blocked half-integrations or noisy notification workarounds, while preserving `omnichat.db` Room `version = 2` (`MIGRATION_1_2`) compatibility via a one-time legacy row purge (`purgeLegacyNonTelegram`).

@@ -1,0 +1,77 @@
+package com.omnichat.app.integration.telegram
+
+import android.content.Context
+import com.omnichat.app.BuildConfig
+import com.omnichat.app.security.KeystoreCryptoManager
+
+data class TelegramApiCredentials(
+    val apiId: Int,
+    val apiHash: String,
+    val fromBuildSecrets: Boolean
+) {
+    val isValid: Boolean
+        get() = apiId > 0 && apiHash.isNotBlank()
+}
+
+/**
+ * Loads Telegram api_id / api_hash either from ignored local `secrets.properties`
+ * (via BuildConfig) or from runtime user entry encrypted with Android Keystore.
+ *
+ * Credentials are never hardcoded or logged.
+ */
+class TelegramCredentialsStore(
+    context: Context,
+    private val crypto: KeystoreCryptoManager = KeystoreCryptoManager()
+) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun loadCredentials(): TelegramApiCredentials {
+        val buildApiId = BuildConfig.TELEGRAM_API_ID
+        val buildApiHash = BuildConfig.TELEGRAM_API_HASH.trim()
+        if (buildApiId > 0 && buildApiHash.isNotEmpty()) {
+            return TelegramApiCredentials(
+                apiId = buildApiId,
+                apiHash = buildApiHash,
+                fromBuildSecrets = true
+            )
+        }
+
+        val savedId = prefs.getInt(KEY_API_ID, 0)
+        val encryptedHash = prefs.getString(KEY_API_HASH_ENC, null)
+        val decryptedHash = if (!encryptedHash.isNullOrBlank()) {
+            runCatching { crypto.decrypt(encryptedHash) }.getOrDefault("")
+        } else {
+            ""
+        }
+        return TelegramApiCredentials(
+            apiId = savedId,
+            apiHash = decryptedHash,
+            fromBuildSecrets = false
+        )
+    }
+
+    fun saveRuntimeCredentials(apiId: Int, apiHash: String) {
+        val cleanHash = apiHash.trim()
+        require(apiId > 0) { "API ID must be a positive number." }
+        require(cleanHash.isNotEmpty()) { "API Hash cannot be blank." }
+
+        val encryptedHash = crypto.encrypt(cleanHash)
+        prefs.edit()
+            .putInt(KEY_API_ID, apiId)
+            .putString(KEY_API_HASH_ENC, encryptedHash)
+            .apply()
+    }
+
+    fun clearRuntimeCredentials() {
+        prefs.edit()
+            .remove(KEY_API_ID)
+            .remove(KEY_API_HASH_ENC)
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "omnichat_telegram_secrets"
+        private const val KEY_API_ID = "tg_api_id"
+        private const val KEY_API_HASH_ENC = "tg_api_hash_enc"
+    }
+}

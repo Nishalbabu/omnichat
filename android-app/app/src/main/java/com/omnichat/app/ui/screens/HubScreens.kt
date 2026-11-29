@@ -17,11 +17,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,11 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
-import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
-import com.omnichat.app.integration.PlatformCapabilityCatalog
 import com.omnichat.app.ui.inbox.ConversationItem
-import com.omnichat.app.ui.inbox.PlatformTag
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,7 +98,7 @@ private fun SubScreenTopBar(
 }
 
 @Composable
-private fun InfoCard(
+internal fun InfoCard(
     title: String,
     body: String,
     modifier: Modifier = Modifier,
@@ -180,7 +175,7 @@ fun UnifiedSearchScreen(
             if (query.trim().isEmpty()) {
                 InfoCard(
                     title = "Local Message Search",
-                    body = "Type any keyword to search messages stored in OMNICHAT's local Room database (sample, local test, and permitted notification entries)."
+                    body = "Type any keyword to search synced Telegram messages stored locally in OMNICHAT's Room database."
                 )
             } else if (results.isEmpty()) {
                 InfoCard(
@@ -472,139 +467,19 @@ fun ArchivedChatsScreen(
 }
 
 /**
- * Tasks 6.1–6.2: Explains Android Notification Access clearly and opens OS Settings on consent.
- */
-@Composable
-fun NotificationAccessScreen(
-    isAccessEnabled: Boolean,
-    onOpenSystemSettings: () -> Unit,
-    onBackClick: () -> Unit
-) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            SubScreenTopBar(
-                title = "Notification Access",
-                subtitle = if (isAccessEnabled) "Enabled by user" else "Disabled (consent required)",
-                onBackClick = onBackClick
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.padding(innerPadding),
-            contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                InfoCard(
-                    title = if (isAccessEnabled) "Notification Access is Active" else "Enable Notification Access",
-                    body = "With your explicit permission in Android Settings, OMNICHAT reads incoming notifications from supported messaging apps (Telegram, WhatsApp, Instagram, Messenger, Discord, Slack) and displays them locally."
-                ) {
-                    Button(onClick = onOpenSystemSettings) {
-                        Icon(
-                            imageVector = if (isAccessEnabled) Icons.Rounded.CheckCircle else Icons.Rounded.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(if (isAccessEnabled) "Manage in Android Settings" else "Open Android Notification Settings")
-                    }
-                }
-            }
-            item {
-                InfoCard(
-                    title = "Important Technical & Privacy Limits",
-                    body = "• OMNICHAT only sees live notifications posted after you enable access.\n• Notification Access never reads old chat history or other apps' private databases.\n• Quick replies (RemoteInput) work only when the source app attaches a reply action to its notification.\n• All captured notification snippets stay in your local Room database."
-                )
-            }
-        }
-    }
-}
-
-/**
- * Tasks 8.5, 9.6, 10.6: Honest platform capability and configured account overview.
- */
-@Composable
-fun PlatformCapabilitiesScreen(
-    accounts: List<PlatformAccountEntity>,
-    onBackClick: () -> Unit
-) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            SubScreenTopBar(
-                title = "Connected Accounts & Capabilities",
-                subtitle = "Official policy & API status per platform",
-                onBackClick = onBackClick
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.padding(innerPadding),
-            contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(PlatformCapabilityCatalog.all, key = { it.platform.name }) { info ->
-                val account = accounts.firstOrNull { it.platformName == info.platform.name }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlatformTag(platform = info.platform)
-                            Text(
-                                text = account?.status ?: "Not configured",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Text(
-                            text = info.tier.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = info.policyAndTechnicalSummary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Docs: ${info.officialDocsHint}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Tasks 10.7, 11.2, 11.4: Appearance, Security (Android Keystore), and Privacy Controls.
+ * Appearance, Telegram Account management, Keystore Security, and Privacy Controls.
  */
 @Composable
 fun SettingsScreen(
     isDarkTheme: Boolean,
     isKeystoreReady: Boolean,
-    isNotificationAccessEnabled: Boolean,
+    telegramStatusLabel: String,
+    telegramAccountLabel: String,
     archivedCount: Int,
     onToggleDarkTheme: (Boolean) -> Unit,
-    onOpenNotificationAccess: () -> Unit,
-    onOpenCapabilities: () -> Unit,
+    onOpenTelegramConnect: () -> Unit,
+    onSyncTelegramNow: () -> Unit,
     onOpenArchived: () -> Unit,
-    onClearNotifications: () -> Unit,
-    onRestoreSamples: () -> Unit,
     onEraseAllData: () -> Unit
 ) {
     var confirmEraseDialog by remember { mutableStateOf(false) }
@@ -612,7 +487,7 @@ fun SettingsScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         SubScreenTopBar(
             title = "Settings & Privacy",
-            subtitle = "Local-first storage & appearance"
+            subtitle = "Telegram TDLib client & local storage"
         )
 
         LazyColumn(
@@ -655,21 +530,21 @@ fun SettingsScreen(
 
             item {
                 InfoCard(
-                    title = "Integrations & Inbox Tools",
-                    body = "Manage Notification Access (${if (isNotificationAccessEnabled) "Enabled" else "Off"}), review official platform API capabilities, or open your $archivedCount archived conversation(s)."
+                    title = "Telegram Account & Inbox Tools",
+                    body = "Account: $telegramAccountLabel\nTDLib Status: $telegramStatusLabel\nArchived conversations: $archivedCount"
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onOpenNotificationAccess,
+                        Button(
+                            onClick = onOpenTelegramConnect,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Notification Access Settings")
+                            Text("Manage Telegram Account (TDLib)")
                         }
                         OutlinedButton(
-                            onClick = onOpenCapabilities,
+                            onClick = onSyncTelegramNow,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Connected Accounts & Platform Capabilities")
+                            Text("Sync Telegram Chats Now")
                         }
                         OutlinedButton(
                             onClick = onOpenArchived,
@@ -698,22 +573,10 @@ fun SettingsScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "No analytics, no AI processing, no hardcoded secrets.",
+                                text = "Official TDLib only. No analytics, no scraping, no hardcoded secrets.",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                        OutlinedButton(
-                            onClick = onClearNotifications,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Clear Captured Notification Logs")
-                        }
-                        OutlinedButton(
-                            onClick = onRestoreSamples,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Restore Sample Conversations")
                         }
                         OutlinedButton(
                             onClick = { confirmEraseDialog = true },
@@ -733,7 +596,7 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Erase all local data?") },
             text = {
-                Text("This permanently deletes all local conversations, messages, saved bookmarks, reminders, and captured notification logs from this device.")
+                Text("This permanently deletes cached Telegram chats, messages, saved bookmarks, and reminders from local Room storage.")
             },
             confirmButton = {
                 TextButton(
