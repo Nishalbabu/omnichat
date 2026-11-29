@@ -4,9 +4,12 @@ import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -21,6 +24,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Home
@@ -37,7 +42,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +100,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private object Routes {
+    const val HOME = "home"
     const val INBOX = "inbox"
     const val SAVED = "saved"
     const val REMINDERS = "reminders"
@@ -144,14 +153,22 @@ fun OmniChatApp(
     }
 
     val startDestination = remember {
-        if (viewModel.telegramState.value.hasCredentials) Routes.INBOX else Routes.TELEGRAM_CONNECT
+        if (viewModel.telegramState.value.hasCredentials) Routes.HOME else Routes.TELEGRAM_CONNECT
     }
     var pendingSignInRedirect by remember {
         mutableStateOf(viewModel.telegramState.value.authStep !is TelegramAuthStep.Ready)
     }
+    var suppressNextPopTransition by remember { mutableStateOf(false) }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    LaunchedEffect(currentRoute) {
+        if (suppressNextPopTransition && currentRoute != Routes.CHAT) {
+            delay(80L)
+            suppressNextPopTransition = false
+        }
+    }
 
     val needsSignIn = telegramState.authStep is TelegramAuthStep.CredentialsMissing ||
         telegramState.authStep is TelegramAuthStep.WaitPhoneNumber ||
@@ -170,7 +187,7 @@ fun OmniChatApp(
         } else if (telegramState.authStep is TelegramAuthStep.Ready) {
             if (currentRoute == Routes.TELEGRAM_CONNECT && pendingSignInRedirect) {
                 pendingSignInRedirect = false
-                navController.navigate(Routes.INBOX) {
+                navController.navigate(Routes.HOME) {
                     popUpTo(0) { inclusive = true }
                     launchSingleTop = true
                 }
@@ -180,7 +197,6 @@ fun OmniChatApp(
         }
     }
 
-    val showBottomBar = currentRoute in setOf(Routes.INBOX, Routes.SAVED, Routes.REMINDERS, Routes.SETTINGS)
     val tabs = listOf(
         IosTabDestination(
             route = Routes.INBOX,
@@ -207,6 +223,9 @@ fun OmniChatApp(
             badgeCount = 0
         )
     )
+    val pagerState = rememberPagerState(initialPage = 0) { tabs.size }
+    val coroutineScope = rememberCoroutineScope()
+    val showBottomBar = currentRoute == Routes.HOME
 
     OmniChatTheme(
         darkTheme = uiState.customization.isDarkTheme,
@@ -219,7 +238,13 @@ fun OmniChatApp(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = if (showBottomBar) 82.dp else 0.dp)
+                    modifier = Modifier.padding(
+                        bottom = when {
+                            showBottomBar -> 82.dp
+                            currentRoute == Routes.CHAT -> 72.dp
+                            else -> 12.dp
+                        }
+                    )
                 )
             }
         ) { _ ->
@@ -250,81 +275,119 @@ fun OmniChatApp(
                         }
                     },
                     popEnterTransition = {
-                        if (initialState.destination.route in PUSH_ROUTES) {
-                            slideInHorizontally(animationSpec = pushSlideSpec) { -(it * 0.28f).toInt() } +
-                                fadeIn(animationSpec = tween(190))
-                        } else {
-                            fadeIn(animationSpec = tween(180))
+                        when {
+                            suppressNextPopTransition -> EnterTransition.None
+                            initialState.destination.route in PUSH_ROUTES ->
+                                slideInHorizontally(animationSpec = pushSlideSpec) { -(it * 0.28f).toInt() } +
+                                    fadeIn(animationSpec = tween(190))
+                            else -> fadeIn(animationSpec = tween(180))
                         }
                     },
                     popExitTransition = {
-                        if (initialState.destination.route in PUSH_ROUTES) {
-                            slideOutHorizontally(animationSpec = pushSlideSpec) { it } +
-                                fadeOut(animationSpec = tween(190))
-                        } else {
-                            fadeOut(animationSpec = tween(140))
+                        when {
+                            suppressNextPopTransition -> ExitTransition.None
+                            initialState.destination.route in PUSH_ROUTES ->
+                                slideOutHorizontally(animationSpec = pushSlideSpec) { it } +
+                                    fadeOut(animationSpec = tween(190))
+                            else -> fadeOut(animationSpec = tween(140))
                         }
                     }
                 ) {
-                    composable(Routes.INBOX) {
-                        InboxScreen(
-                            conversations = uiState.conversations,
-                            visibleConversations = uiState.visibleConversations,
-                            filterCounts = uiState.filterCounts,
-                            totalUnread = uiState.totalUnread,
-                            searchQuery = uiState.searchQuery,
-                            selectedFilter = uiState.selectedFilter,
-                            connectionLabel = telegramState.connectionLabel,
-                            isSyncing = telegramState.isBusy,
-                            hasLoadedInitialData = uiState.hasLoadedInitialData,
-                            onSearchQueryChange = viewModel::onSearchQueryChange,
-                            onFilterSelected = viewModel::onFilterSelected,
-                            onConversationClick = { conv ->
-                                navController.navigate(Routes.chat(conv.id))
-                            },
-                            onTogglePin = viewModel::togglePin,
-                            onUnifiedSearchClick = { navController.navigate(Routes.UNIFIED_SEARCH) },
-                            onSyncClick = viewModel::syncTelegramChats,
-                            onSettingsClick = { navController.navigate(Routes.SETTINGS) }
-                        )
-                    }
-
-                    composable(Routes.SAVED) {
-                        SavedMessagesScreen(
-                            savedMessages = uiState.savedMessages,
-                            onOpenConversation = { convId ->
-                                navController.navigate(Routes.chat(convId))
-                            },
-                            onUnsave = viewModel::unsaveMessage
-                        )
-                    }
-
-                    composable(Routes.REMINDERS) {
-                        RemindersScreen(
-                            reminders = uiState.reminders,
-                            onToggleComplete = viewModel::toggleReminderCompleted,
-                            onDeleteReminder = viewModel::deleteReminder,
-                            onOpenConversation = { convId ->
-                                navController.navigate(Routes.chat(convId))
+                    composable(Routes.HOME) {
+                        BackHandler(enabled = pagerState.currentPage != 0) {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(
+                                    page = 0,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.88f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
                             }
-                        )
-                    }
+                        }
 
-                    composable(Routes.SETTINGS) {
-                        SettingsScreen(
-                            isDarkTheme = uiState.isDarkTheme,
-                            isKeystoreReady = uiState.isKeystoreReady,
-                            telegramStatusLabel = telegramState.connectionLabel,
-                            telegramAccountLabel = (telegramState.authStep as? TelegramAuthStep.Ready)?.accountLabel ?: "Not signed in",
-                            archivedCount = uiState.archivedConversations.size,
-                            customization = uiState.customization,
-                            onToggleDarkTheme = viewModel::setDarkTheme,
-                            onOpenCustomize = { navController.navigate(Routes.CUSTOMIZE) },
-                            onOpenTelegramConnect = { navController.navigate(Routes.TELEGRAM_CONNECT) },
-                            onSyncTelegramNow = viewModel::syncTelegramChats,
-                            onOpenArchived = { navController.navigate(Routes.ARCHIVED) },
-                            onEraseAllData = viewModel::clearAllLocalData
-                        )
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier.fillMaxSize()
+                        ) { page ->
+                            when (page) {
+                                0 -> InboxScreen(
+                                    conversations = uiState.conversations,
+                                    visibleConversations = uiState.visibleConversations,
+                                    filterCounts = uiState.filterCounts,
+                                    totalUnread = uiState.totalUnread,
+                                    searchQuery = uiState.searchQuery,
+                                    selectedFilter = uiState.selectedFilter,
+                                    connectionLabel = telegramState.connectionLabel,
+                                    isSyncing = telegramState.isBusy,
+                                    hasLoadedInitialData = uiState.hasLoadedInitialData,
+                                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                                    onFilterSelected = viewModel::onFilterSelected,
+                                    onConversationClick = { conv ->
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.chat(conv.id))
+                                    },
+                                    onTogglePin = viewModel::togglePin,
+                                    onUnifiedSearchClick = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.UNIFIED_SEARCH)
+                                    },
+                                    onSyncClick = viewModel::syncTelegramChats,
+                                    onSettingsClick = {
+                                        coroutineScope.launch {
+                                            pagerState.animateScrollToPage(
+                                                page = 3,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.88f,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
+                                1 -> SavedMessagesScreen(
+                                    savedMessages = uiState.savedMessages,
+                                    onOpenConversation = { convId ->
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.chat(convId))
+                                    },
+                                    onUnsave = viewModel::unsaveMessage
+                                )
+                                2 -> RemindersScreen(
+                                    reminders = uiState.reminders,
+                                    onToggleComplete = viewModel::toggleReminderCompleted,
+                                    onDeleteReminder = viewModel::deleteReminder,
+                                    onOpenConversation = { convId ->
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.chat(convId))
+                                    }
+                                )
+                                else -> SettingsScreen(
+                                    isDarkTheme = uiState.isDarkTheme,
+                                    isKeystoreReady = uiState.isKeystoreReady,
+                                    telegramStatusLabel = telegramState.connectionLabel,
+                                    telegramAccountLabel = (telegramState.authStep as? TelegramAuthStep.Ready)?.accountLabel ?: "Not signed in",
+                                    archivedCount = uiState.archivedConversations.size,
+                                    customization = uiState.customization,
+                                    onToggleDarkTheme = viewModel::setDarkTheme,
+                                    onOpenCustomize = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.CUSTOMIZE)
+                                    },
+                                    onOpenTelegramConnect = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.TELEGRAM_CONNECT)
+                                    },
+                                    onSyncTelegramNow = viewModel::syncTelegramChats,
+                                    onOpenArchived = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.ARCHIVED)
+                                    },
+                                    onEraseAllData = viewModel::clearAllLocalData
+                                )
+                            }
+                        }
                     }
 
                     composable(Routes.CUSTOMIZE) {
@@ -400,7 +463,14 @@ fun OmniChatApp(
                             savedMessageIds = uiState.savedMessageIds,
                             isDarkTheme = uiState.isDarkTheme,
                             viewModel = viewModel,
-                            onBackClick = { navController.popBackStack() }
+                            onBackClick = {
+                                suppressNextPopTransition = false
+                                navController.popBackStack()
+                            },
+                            onInteractiveBackClick = {
+                                suppressNextPopTransition = true
+                                navController.popBackStack()
+                            }
                         )
                     }
                 }
@@ -411,19 +481,24 @@ fun OmniChatApp(
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(140)),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
+                    val activeTabRoute = tabs.getOrNull(pagerState.currentPage)?.route ?: Routes.INBOX
+                    val pageFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, (tabs.size - 1).toFloat())
                     Ios18FloatingTabBar(
                         tabs = tabs,
-                        currentRoute = currentRoute,
+                        currentRoute = activeTabRoute,
+                        selectedFraction = pageFraction,
                         onSelectTab = { route ->
-                            if (route == Routes.INBOX) {
-                                navController.navigate(Routes.INBOX) {
-                                    popUpTo(Routes.INBOX) { inclusive = true }
-                                    launchSingleTop = true
-                                }
-                            } else {
-                                navController.navigate(route) {
-                                    popUpTo(Routes.INBOX)
-                                    launchSingleTop = true
+                            val targetPage = tabs.indexOfFirst { it.route == route }
+                            if (targetPage >= 0) {
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(
+                                        page = targetPage,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.86f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -445,7 +520,8 @@ private fun ChatRouteContent(
     savedMessageIds: Set<String>,
     isDarkTheme: Boolean,
     viewModel: OmniChatViewModel,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onInteractiveBackClick: () -> Unit
 ) {
     LaunchedEffect(conversationId) {
         viewModel.onConversationOpened(conversationId)
@@ -462,6 +538,7 @@ private fun ChatRouteContent(
     }
     val displayRows by displayRowsFlow.collectAsState(initial = emptyList())
     val fileStates by viewModel.fileStates.collectAsState()
+    val savedDownloadFileIds by viewModel.savedDownloadFileIds.collectAsState()
     val voicePlaybackState by viewModel.voicePlaybackState.collectAsState()
     val loadingHistoryChatIds by viewModel.loadingHistoryChatIds.collectAsState()
     val tdChatId = remember(conversationId) {
@@ -477,8 +554,10 @@ private fun ChatRouteContent(
         isDarkTheme = isDarkTheme,
         isLoadingOlderHistory = isLoadingOlderHistory,
         fileStates = fileStates,
+        savedDownloadFileIds = savedDownloadFileIds,
         voicePlaybackState = voicePlaybackState,
         onBackClick = onBackClick,
+        onInteractiveBackClick = onInteractiveBackClick,
         onTogglePin = { viewModel.togglePin(conversationId) },
         onToggleArchive = {
             conversation?.let {
@@ -501,6 +580,8 @@ private fun ChatRouteContent(
             conversation?.let { viewModel.sendAttachment(it, uri, isPhoto) }
         },
         onRequestDownload = viewModel::requestHighPriorityDownload,
+        onDownloadMedia = viewModel::downloadMediaToTelegramFolder,
+        onCancelDownload = viewModel::cancelMediaDownload,
         onOpenDocumentOrVideo = viewModel::openDocumentOrVideo,
         onToggleVoiceOrAudio = viewModel::toggleVoiceOrAudio,
         onLoadOlderMessages = { oldest, forceRetry ->

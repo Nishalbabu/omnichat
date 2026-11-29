@@ -706,7 +706,8 @@ class TelegramIntegrationManager(
         }
         val existing = fileCache[fileId]
         if (!forceEvenIfCached && existing != null) {
-            if (existing.isCompleted && !existing.localPath.isNullOrBlank()) {
+            val cachedPath = existing.localPath
+            if (existing.isCompleted && !cachedPath.isNullOrBlank() && File(cachedPath).exists()) {
                 return
             }
             if (existing.isDownloading) {
@@ -731,6 +732,26 @@ class TelegramIntegrationManager(
                     fileCache[fileId] = stale.copy(isDownloading = false)
                     scheduleFileStateEmit()
                 }
+            }
+        }
+    }
+
+    /**
+     * Cancels an active TDLib file download immediately (`CancelDownloadFile`) and clears loading state.
+     */
+    fun cancelFileDownload(fileId: Int) {
+        if (fileId <= 0) return
+        interactiveFileIds.remove(fileId)
+        fileCache[fileId]?.let { existing ->
+            fileCache[fileId] = existing.copy(isDownloading = false)
+            scheduleFileStateEmit(immediate = true)
+        }
+        val activeClient = client ?: return
+        scope.launch {
+            runCatching {
+                activeClient.send(TdApi.CancelDownloadFile(fileId, false))
+            }.onFailure { err ->
+                Log.w(TAG, "CancelDownloadFile failed for id=$fileId", err)
             }
         }
     }

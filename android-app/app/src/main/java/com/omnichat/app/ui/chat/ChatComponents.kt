@@ -120,6 +120,7 @@ import com.omnichat.app.ui.inbox.buildAvatarInitials
 import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18SheetAction
+import com.omnichat.app.ui.theme.IosDownloadIcon
 import com.omnichat.app.ui.theme.IosReplyIcon
 import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatColors
@@ -403,10 +404,13 @@ fun MessageBubble(
     fullFileState: TelegramFileState? = null,
     previewFileState: TelegramFileState? = null,
     activeVoicePlaybackState: VoicePlaybackState? = null,
+    isMediaSavedToDownloads: Boolean = false,
     precomputedSenderDisplay: String? = null,
     precomputedSenderInitials: String? = null,
     onPhotoClick: ((ChatMessage) -> Unit)? = null,
     onDocumentClick: ((ChatMessage) -> Unit)? = null,
+    onDownloadMediaClick: ((ChatMessage) -> Unit)? = null,
+    onCancelDownloadClick: ((Int) -> Unit)? = null,
     onVoiceToggle: ((ChatMessage) -> Unit)? = null,
     onRequestDownload: ((Int) -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
@@ -481,49 +485,7 @@ fun MessageBubble(
     val enableSwipe = onReplyClick != null && customization.swipeToReply
 
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (enableSwipe) {
-                    Modifier.pointerInput(message.id) {
-                        var triggeredSwipeHaptic = false
-                        detectHorizontalDragGestures(
-                            onDragStart = { triggeredSwipeHaptic = false },
-                            onHorizontalDrag = { _, dragAmount ->
-                                val next = (dragOffsetAnim.value + dragAmount).coerceIn(0f, maxSwipePx)
-                                swipeScope.launch { dragOffsetAnim.snapTo(next) }
-                                if (!triggeredSwipeHaptic && next >= swipeThresholdPx) {
-                                    triggeredSwipeHaptic = true
-                                    if (customization.hapticsEnabled) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                if (dragOffsetAnim.value >= swipeThresholdPx) {
-                                    onReplyClick?.invoke()
-                                }
-                                swipeScope.launch {
-                                    dragOffsetAnim.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
-                                    )
-                                }
-                            },
-                            onDragCancel = {
-                                swipeScope.launch {
-                                    dragOffsetAnim.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
-                                    )
-                                }
-                            }
-                        )
-                    }
-                } else {
-                    Modifier
-                }
-            ),
+        modifier = modifier.fillMaxWidth(),
         contentAlignment = alignment
     ) {
         if (showReplyIndicator) {
@@ -550,6 +512,46 @@ fun MessageBubble(
             }
         }
 
+        val bubbleSwipeModifier = if (enableSwipe) {
+            Modifier.pointerInput(message.id) {
+                var triggeredSwipeHaptic = false
+                detectHorizontalDragGestures(
+                    onDragStart = { triggeredSwipeHaptic = false },
+                    onHorizontalDrag = { _, dragAmount ->
+                        val next = (dragOffsetAnim.value + dragAmount).coerceIn(0f, maxSwipePx)
+                        swipeScope.launch { dragOffsetAnim.snapTo(next) }
+                        if (!triggeredSwipeHaptic && next >= swipeThresholdPx) {
+                            triggeredSwipeHaptic = true
+                            if (customization.hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragOffsetAnim.value >= swipeThresholdPx) {
+                            onReplyClick?.invoke()
+                        }
+                        swipeScope.launch {
+                            dragOffsetAnim.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        swipeScope.launch {
+                            dragOffsetAnim.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+                            )
+                        }
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
+
         val bubbleContent: @Composable () -> Unit = {
             val bubbleModifier = Modifier
                 .widthIn(max = if (showSenderGutter) 278.dp else 304.dp)
@@ -562,6 +564,7 @@ fun MessageBubble(
                         else -> Modifier.background(incomingColor)
                     }
                 )
+                .then(bubbleSwipeModifier)
                 .combinedClickable(
                     interactionSource = null,
                     indication = null,
@@ -608,8 +611,17 @@ fun MessageBubble(
                             fullLive = fullFileState,
                             previewLive = previewFileState,
                             voicePlaybackState = activeVoicePlaybackState,
+                            isMediaSavedToDownloads = isMediaSavedToDownloads,
                             onPhotoClick = { onPhotoClick?.invoke(message) },
                             onDocumentClick = { onDocumentClick?.invoke(message) },
+                            onDownloadClick = {
+                                if (onDownloadMediaClick != null) {
+                                    onDownloadMediaClick(message)
+                                } else {
+                                    onDocumentClick?.invoke(message)
+                                }
+                            },
+                            onCancelDownload = { fileId -> onCancelDownloadClick?.invoke(fileId) },
                             onVoiceToggle = { onVoiceToggle?.invoke(message) },
                             onRequestDownload = { fileId -> onRequestDownload?.invoke(fileId) }
                         )
@@ -854,8 +866,11 @@ private fun MessageMediaContent(
     fullLive: TelegramFileState?,
     previewLive: TelegramFileState?,
     voicePlaybackState: VoicePlaybackState?,
+    isMediaSavedToDownloads: Boolean = false,
     onPhotoClick: () -> Unit,
     onDocumentClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onCancelDownload: (Int) -> Unit,
     onVoiceToggle: () -> Unit,
     onRequestDownload: (Int) -> Unit
 ) {
@@ -1056,30 +1071,95 @@ private fun MessageMediaContent(
             } else {
                 Icons.AutoMirrored.Rounded.List
             }
+            val fileExtBadge = media.fileName
+                ?.substringAfterLast('.', "")
+                ?.trim()
+                ?.takeIf { it.length in 1..4 }
+                ?.uppercase()
             val sizeLabel = formatFileSize(media.sizeBytes)
+            val expectedBytes = fullLive?.expectedBytes?.takeIf { it > 0L } ?: media.sizeBytes
+            val downloadedBytes = fullLive?.downloadedBytes ?: 0L
             val statusSubtext = when {
-                isDownloading -> "Downloading ${(fullLive?.progress?.times(100)?.toInt() ?: 0)}% ${if (sizeLabel.isNotEmpty()) "• $sizeLabel" else ""}"
+                isDownloading && expectedBytes > 0L -> {
+                    val dlStr = formatFileSize(downloadedBytes).ifEmpty { "0 B" }
+                    val totStr = formatFileSize(expectedBytes)
+                    "$dlStr / $totStr • ${(fullLive?.progress?.times(100)?.toInt() ?: 0)}%"
+                }
+                isDownloading -> "Downloading..."
+                fullPath != null && isMediaSavedToDownloads -> {
+                    "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Downloads/Telegram"
+                }
                 fullPath != null -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Tap to open"
                 else -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Tap to download"
             }
 
+            val cardAction: () -> Unit = {
+                when {
+                    isDownloading -> onCancelDownload(media.fileId)
+                    fullPath != null -> onDocumentClick()
+                    else -> onDownloadClick()
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (thumbBitmap != null) {
-                    Image(
-                        bitmap = thumbBitmap,
-                        contentDescription = media.fileName ?: "Media preview",
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 100.dp, max = 180.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onDocumentClick)
-                    )
+                            .clickable(onClick = cardAction)
+                    ) {
+                        Image(
+                            bitmap = thumbBitmap,
+                            contentDescription = media.fileName ?: "Media preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        // Centered Telegram download/progress/play overlay badge on thumbnail
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(44.dp),
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.56f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                when {
+                                    isDownloading -> {
+                                        CircularProgressIndicator(
+                                            progress = { (fullLive?.progress ?: 0.06f).coerceAtLeast(0.06f) },
+                                            modifier = Modifier.size(38.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = Color.White
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Cancel download",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    fullPath == null -> {
+                                        IosDownloadIcon(tint = Color.White, size = 20.dp)
+                                    }
+                                    media.type == MessageMediaType.VIDEO -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Play video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .springClickable(pressedScale = 0.97f, onClick = onDocumentClick)
+                        .springClickable(pressedScale = 0.97f, onClick = cardAction)
                         .clip(RoundedCornerShape(12.dp)),
                     shape = RoundedCornerShape(12.dp),
                     color = if (message.isOutgoing) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
@@ -1089,26 +1169,51 @@ private fun MessageMediaContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val badgeBg = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer
+                        val badgeFg = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
                         Surface(
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .springClickable(pressedScale = 0.90f, onClick = cardAction),
                             shape = CircleShape,
-                            color = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer
+                            color = badgeBg
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (isDownloading) {
-                                    CircularProgressIndicator(
-                                        progress = { (fullLive?.progress ?: 0.1f).coerceAtLeast(0.1f) },
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                when {
+                                    isDownloading -> {
+                                        CircularProgressIndicator(
+                                            progress = { (fullLive?.progress ?: 0.06f).coerceAtLeast(0.06f) },
+                                            modifier = Modifier.size(34.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Cancel download",
+                                            tint = badgeFg,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    fullPath == null -> {
+                                        IosDownloadIcon(tint = badgeFg, size = 19.dp)
+                                    }
+                                    media.type != MessageMediaType.VIDEO && fileExtBadge != null -> {
+                                        Text(
+                                            text = fileExtBadge,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeFg,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = badgeFg,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1128,6 +1233,33 @@ private fun MessageMediaContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (fullPath != null) {
+                            if (isMediaSavedToDownloads) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Saved in Downloads/Telegram",
+                                    tint = if (message.isOutgoing) Color(0xFFA7F3D0) else Color(0xFF34C759),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .springClickable(pressedScale = 0.88f, onClick = onDownloadClick)
+                                        .clip(CircleShape),
+                                    shape = CircleShape,
+                                    color = if (message.isOutgoing) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        IosDownloadIcon(
+                                            tint = textColor,
+                                            size = 15.dp,
+                                            withTray = true
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1144,7 +1276,10 @@ private fun MessageMediaContent(
 fun FullScreenPhotoDialog(
     message: ChatMessage,
     fileStates: Map<Int, TelegramFileState>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isSavedToDownloads: Boolean = false,
+    onSaveToDownloads: (() -> Unit)? = null,
+    onCancelDownload: ((Int) -> Unit)? = null
 ) {
     val media = message.media ?: return
     val fullLive = fileStates[media.fileId]
@@ -1232,9 +1367,11 @@ fun FullScreenPhotoDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val isPhotoDownloading = fullLive?.isDownloading == true && fullPath == null
                     val badge = when {
+                        isSavedToDownloads -> "Saved in Downloads/Telegram"
+                        isPhotoDownloading -> "Saving HD ${(fullLive?.progress?.times(100)?.toInt() ?: 0)}%..."
                         fullPath != null -> "Full resolution • Double-tap to zoom"
-                        fullLive?.isDownloading == true -> "Loading HD ${(fullLive.progress * 100).toInt()}%..."
                         else -> "Preview"
                     }
                     Surface(
@@ -1249,20 +1386,72 @@ fun FullScreenPhotoDialog(
                         )
                     }
 
-                    Surface(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .springClickable(pressedScale = 0.9f, onClick = onDismiss)
-                            .clip(CircleShape),
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.65f)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close photo",
-                                tint = Color.White
-                            )
+                        if (onSaveToDownloads != null) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .springClickable(pressedScale = 0.9f) {
+                                        if (isPhotoDownloading) {
+                                            onCancelDownload?.invoke(media.fileId)
+                                        } else {
+                                            onSaveToDownloads()
+                                        }
+                                    }
+                                    .clip(CircleShape),
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.65f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    when {
+                                        isPhotoDownloading -> {
+                                            CircularProgressIndicator(
+                                                progress = { (fullLive?.progress ?: 0.08f).coerceAtLeast(0.08f) },
+                                                modifier = Modifier.size(32.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Cancel save",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        isSavedToDownloads -> Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Saved to Downloads/Telegram",
+                                            tint = Color(0xFF34C759),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        else -> IosDownloadIcon(
+                                            tint = Color.White,
+                                            size = 19.dp,
+                                            withTray = true
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .springClickable(pressedScale = 0.9f, onClick = onDismiss)
+                                .clip(CircleShape),
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close photo",
+                                    tint = Color.White
+                                )
+                            }
                         }
                     }
                 }

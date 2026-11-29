@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -59,7 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -68,10 +73,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 
 data class IosTabDestination(
     val route: String,
@@ -89,7 +97,8 @@ fun Ios18FloatingTabBar(
     tabs: List<IosTabDestination>,
     currentRoute: String?,
     onSelectTab: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedFraction: Float? = null
 ) {
     if (tabs.isEmpty()) return
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -98,6 +107,8 @@ fun Ios18FloatingTabBar(
     val rimColor = if (isDark) Color(0x30FFFFFF) else Color(0x22000000)
 
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val clampedFraction = selectedFraction?.coerceIn(0f, (tabs.size - 1).toFloat())
+    val activeIndex = clampedFraction?.roundToInt() ?: selectedIndex
 
     Box(
         modifier = modifier
@@ -129,10 +140,17 @@ fun Ios18FloatingTabBar(
                     label = "tabThumbSlide"
                 )
 
+                val thumbModifier = if (clampedFraction != null) {
+                    Modifier.offset {
+                        IntOffset((segmentWidth * clampedFraction).roundToPx(), 0)
+                    }
+                } else {
+                    Modifier.offset(x = thumbOffset)
+                }
+
                 // Sliding active pill thumb
                 Box(
-                    modifier = Modifier
-                        .offset(x = thumbOffset)
+                    modifier = thumbModifier
                         .width(segmentWidth)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(30.dp))
@@ -143,8 +161,8 @@ fun Ios18FloatingTabBar(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    tabs.forEach { tab ->
-                        val selected = tab.route == currentRoute
+                    tabs.forEachIndexed { index, tab ->
+                        val selected = index == activeIndex
                         val iconScale by animateFloatAsState(
                             targetValue = if (selected) 1.12f else 1f,
                             animationSpec = spring(
@@ -778,5 +796,44 @@ fun Ios18AlertDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * Crisp Telegram-style vector download arrow icon drawn cleanly without extended icon dependencies.
+ */
+@Composable
+fun IosDownloadIcon(
+    tint: Color,
+    size: Dp = 19.dp,
+    withTray: Boolean = false
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val strokeWidth = w * 0.11f
+        val arrowBottom = if (withTray) h * 0.68f else h * 0.82f
+        val arrowTop = if (withTray) h * 0.16f else h * 0.18f
+
+        val path = Path().apply {
+            moveTo(w * 0.5f, arrowTop)
+            lineTo(w * 0.5f, arrowBottom)
+            moveTo(w * 0.24f, arrowBottom - w * 0.24f)
+            lineTo(w * 0.5f, arrowBottom)
+            lineTo(w * 0.76f, arrowBottom - w * 0.24f)
+            if (withTray) {
+                moveTo(w * 0.2f, h * 0.86f)
+                lineTo(w * 0.8f, h * 0.86f)
+            }
+        }
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(
+                width = strokeWidth,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
     }
 }

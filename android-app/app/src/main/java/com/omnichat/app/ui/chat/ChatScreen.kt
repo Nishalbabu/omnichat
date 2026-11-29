@@ -7,13 +7,18 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +27,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -45,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,9 +62,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import com.omnichat.app.integration.ThreadCapabilityResolver
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramMapper
@@ -84,9 +102,11 @@ fun ChatScreen(
     isDarkTheme: Boolean = true,
     isLoadingOlderHistory: Boolean = false,
     fileStates: Map<Int, TelegramFileState> = emptyMap(),
+    savedDownloadFileIds: Set<Int> = emptySet(),
     voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
     displayRows: List<ChatDisplayRow>? = null,
     onBackClick: () -> Unit,
+    onInteractiveBackClick: () -> Unit = onBackClick,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onToggleSaveMessage: (ChatMessage) -> Unit,
@@ -94,6 +114,8 @@ fun ChatScreen(
     onSendMessage: (text: String, replyToMessageId: Long?) -> Unit,
     onSendAttachment: (uri: Uri, isPhoto: Boolean) -> Unit = { _, _ -> },
     onRequestDownload: (Int) -> Unit = {},
+    onDownloadMedia: (ChatMessage) -> Unit = {},
+    onCancelDownload: (Int) -> Unit = {},
     onOpenDocumentOrVideo: (ChatMessage) -> Unit = {},
     onToggleVoiceOrAudio: (ChatMessage) -> Unit = {},
     onLoadOlderMessages: (ChatMessage?, Boolean) -> Unit = { _, _ -> },
@@ -255,9 +277,131 @@ fun ChatScreen(
         )
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val edgeSwipeZonePx = remember(density) { with(density) { 24.dp.toPx() } }
+    val shadowWidthPx = remember(density) { with(density) { 16.dp.toPx() } }
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    val backSwipeOffset = remember(conversation.id) { Animatable(0f) }
+    val latestInteractiveBack by rememberUpdatedState(onInteractiveBackClick)
+
+    val swipeBackModifier = Modifier
+        .onSizeChanged { containerWidthPx = it.width }
+        .pointerInput(conversation.id, edgeSwipeZonePx) {
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val fromLeftEdge = down.position.x <= edgeSwipeZonePx
+                val pass = if (fromLeftEdge) PointerEventPass.Initial else PointerEventPass.Main
+                var lastPos = down.position
+                var totalDx = 0f
+                var totalDy = 0f
+                var dragX = 0f
+                var isDragging = false
+                val velocityTracker = VelocityTracker()
+                val pointerId = down.id
+
+                while (true) {
+                    val event = awaitPointerEvent(pass = pass)
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) {
+                        if (isDragging) {
+                            change.consume()
+                        }
+                        break
+                    }
+                    val dx = change.position.x - lastPos.x
+                    val dy = change.position.y - lastPos.y
+                    lastPos = change.position
+
+                    if (!isDragging) {
+                        if (!fromLeftEdge && change.isConsumed) {
+                            break
+                        }
+                        totalDx += dx
+                        totalDy += dy
+                        if (abs(totalDy) > slop && abs(totalDy) > abs(totalDx)) {
+                            break
+                        }
+                        if (totalDx < -slop) {
+                            break
+                        }
+                        if (totalDx > slop && totalDx > abs(totalDy) * 1.2f) {
+                            isDragging = true
+                            focusManager.clearFocus(force = false)
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            change.consume()
+                            dragX = (backSwipeOffset.value + totalDx).coerceAtLeast(0f)
+                            coroutineScope.launch { backSwipeOffset.snapTo(dragX) }
+                        }
+                    } else {
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        dragX = (dragX + dx).coerceAtLeast(0f)
+                        coroutineScope.launch { backSwipeOffset.snapTo(dragX) }
+                    }
+                }
+
+                if (isDragging) {
+                    val widthPx = containerWidthPx.takeIf { it > 0 }?.toFloat() ?: size.width.toFloat()
+                    val vx = velocityTracker.calculateVelocity().x
+                    val shouldExit = dragX > widthPx * 0.28f ||
+                        (dragX > widthPx * 0.08f && vx > 650f)
+                    if (shouldExit) {
+                        coroutineScope.launch {
+                            backSwipeOffset.animateTo(
+                                targetValue = widthPx,
+                                animationSpec = tween(durationMillis = 165)
+                            )
+                            latestInteractiveBack()
+                        }
+                    } else {
+                        coroutineScope.launch {
+                            backSwipeOffset.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.88f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(swipeBackModifier)
+    ) {
+        val swipeX = backSwipeOffset.value
+        if (swipeX > 0f) {
+            val widthPx = containerWidthPx.takeIf { it > 0 }?.toFloat() ?: 1080f
+            val progress = (swipeX / widthPx).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = (0.34f * (1f - progress)).coerceIn(0f, 0.34f)))
+            )
+            Box(
+                modifier = Modifier
+                    .width(16.dp)
+                    .fillMaxHeight()
+                    .graphicsLayer { translationX = swipeX - shadowWidthPx }
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f))
+                        )
+                    )
+            )
+        }
+
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationX = backSwipeOffset.value },
+            containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -396,6 +540,7 @@ fun ChatScreen(
                             fullFileState = fullFileState,
                             previewFileState = previewFileState,
                             activeVoicePlaybackState = activeVoiceState,
+                            isMediaSavedToDownloads = media != null && media.fileId > 0 && savedDownloadFileIds.contains(media.fileId),
                             precomputedSenderDisplay = row.senderDisplay,
                             precomputedSenderInitials = row.senderInitials,
                             onPhotoClick = { clicked ->
@@ -403,6 +548,8 @@ fun ChatScreen(
                                 zoomedPhotoMessage = clicked
                             },
                             onDocumentClick = { onOpenDocumentOrVideo(it) },
+                            onDownloadMediaClick = { onDownloadMedia(it) },
+                            onCancelDownloadClick = onCancelDownload,
                             onVoiceToggle = { onToggleVoiceOrAudio(it) },
                             onRequestDownload = onRequestDownload,
                             onReplyClick = if (row.canReply) {
@@ -456,19 +603,26 @@ fun ChatScreen(
             }
         }
     }
+    }
 
     zoomedPhotoMessage?.let { target ->
         val latest = resolvedRows.firstOrNull { it.message.id == target.id }?.message ?: target
+        val isPhotoSaved = latest.media?.fileId?.let { it > 0 && savedDownloadFileIds.contains(it) } == true
         FullScreenPhotoDialog(
             message = latest,
             fileStates = fileStates,
-            onDismiss = { zoomedPhotoMessage = null }
+            onDismiss = { zoomedPhotoMessage = null },
+            isSavedToDownloads = isPhotoSaved,
+            onSaveToDownloads = { onDownloadMedia(latest) },
+            onCancelDownload = onCancelDownload
         )
     }
 
     actionTargetMessage?.let { target ->
         val isSaved = savedMessageIds.contains(target.id)
         val canReply = TelegramMapper.extractMessageId(target.id) != null
+        val targetMedia = target.media?.takeIf { it.type != MessageMediaType.NONE }
+        val isMediaSaved = targetMedia?.fileId?.let { it > 0 && savedDownloadFileIds.contains(it) } == true
         val previewTitle = target.text.ifBlank {
             target.media?.fileName ?: target.media?.type?.name ?: "Message"
         }
@@ -479,6 +633,15 @@ fun ChatScreen(
                         label = "Reply",
                         isPrimary = true,
                         onClick = { replyingToMessage = target }
+                    )
+                )
+            }
+            if (targetMedia != null && targetMedia.fileId > 0) {
+                add(
+                    Ios18SheetAction(
+                        label = if (isMediaSaved) "Saved in Downloads/Telegram" else "Save to Downloads/Telegram",
+                        subtitle = targetMedia.fileName ?: "Save file to Downloads/Telegram folder",
+                        onClick = { onDownloadMedia(target) }
                     )
                 )
             }

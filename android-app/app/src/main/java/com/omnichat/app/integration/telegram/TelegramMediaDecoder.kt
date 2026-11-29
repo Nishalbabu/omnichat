@@ -1,11 +1,17 @@
 package com.omnichat.app.integration.telegram
 
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.LruCache
+import android.webkit.MimeTypeMap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -138,5 +144,156 @@ fun openTelegramFileWithSystemApp(
         "No installed app can open this file type (${mimeType ?: file.extension})."
     } catch (e: Exception) {
         e.message ?: "Unable to open downloaded file."
+    }
+}
+
+data class SavedTelegramDownloadResult(
+    val displayName: String,
+    val displayPath: String,
+    val alreadyExisted: Boolean = false
+)
+
+/**
+ * Exports a completed TDLib local file into public storage under `Downloads/Telegram`
+ * using [MediaStore.Downloads] on Android 10+ (API 29+) and public external Downloads on API 26–28.
+ */
+suspend fun saveFileToPublicTelegramDownloads(
+    context: Context,
+    sourcePath: String,
+    desiredFileName: String?,
+    mimeType: String?
+): Result<SavedTelegramDownloadResult> = withContext(Dispatchers.IO) {
+    runCatching {
+        val sourceFile = File(sourcePath)
+        if (!sourceFile.exists() || !sourceFile.canRead() || sourceFile.length() <= 0L) {
+            throw IllegalStateException("File is not finished downloading yet.")
+        }
+
+        val mimeMap = MimeTypeMap.getSingleton()
+        val rawBaseName = desiredFileName?.trim()?.takeIf { it.isNotBlank() } ?: sourceFile.name
+        val cleanBase = rawBaseName.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").ifBlank { "telegram_file" }
+
+        val sourceExt = sourceFile.extension.takeIf { it.isNotBlank() }
+        val mimeExt = mimeType?.takeIf { it.isNotBlank() && it != "*/*" }
+            ?.let { mimeMap.getExtensionFromMimeType(it.lowercase()) }
+        val resolvedExt = sourceExt ?: mimeExt ?: when {
+            mimeType?.startsWith("image/") == true -> "jpg"
+            mimeType?.startsWith("video/") == true -> "mp4"
+            mimeType?.startsWith("audio/") == true -> "ogg"
+            else -> null
+        }
+
+        val finalFileName = if (cleanBase.contains('.')) {
+            cleanBase
+        } else if (!resolvedExt.isNullOrBlank()) {
+            "$cleanBase.$resolvedExt"
+        } else {
+            cleanBase
+        }
+
+        val fileExtForMime = finalFileName.substringAfterLast('.', "").lowercase()
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() && it != "*/*" }
+            ?: fileExtForMime.takeIf { it.isNotBlank() }?.let { mimeMap.getMimeTypeFromExtension(it) }
+            ?: "application/octet-stream"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.applicationContext.contentResolver
+            val relativeFolder = "${Environment.DIRECTORY_DOWNLOADS}/Telegram"
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+
+            // Avoid duplicate copies if identical filename + byte size is already present in Download/Telegram.
+            val projection = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.SIZE
+            )
+            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf(finalFileName, "%Telegram%")
+            resolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                while (cursor.moveToNext()) {
+                    val existingSize = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else -1L
+                    if (existingSize == sourceFile.length()) {
+                        return@runCatching SavedTelegramDownloadResult(
+                            displayName = finalFileName,
+                            displayPath = "Downloads/Telegram/$finalFileName",
+                            alreadyExisted = true
+                        )
+                    }
+                }
+            }
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, finalFileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativeFolder)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val destinationUri = resolver.insert(collection, values)
+                ?: throw IllegalStateException("Unable to create file inside Downloads/Telegram.")
+
+            try {
+                resolver.openOutputStream(destinationUri)?.use { output ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                } ?: throw IllegalStateException("Unable to open Downloads/Telegram output stream.")
+
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(destinationUri, doneValues, null, null)
+            } catch (e: Exception) {
+                runCatching { resolver.delete(destinationUri, null, null) }
+                throw e
+            }
+
+            SavedTelegramDownloadResult(
+                displayName = finalFileName,
+                displayPath = "Downloads/Telegram/$finalFileName",
+                alreadyExisted = false
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val telegramDir = File(downloadsDir, "Telegram").apply {
+                if (!exists()) mkdirs()
+            }
+            var targetFile = File(telegramDir, finalFileName)
+            if (targetFile.exists() && targetFile.length() == sourceFile.length()) {
+                return@runCatching SavedTelegramDownloadResult(
+                    displayName = targetFile.name,
+                    displayPath = "Downloads/Telegram/${targetFile.name}",
+                    alreadyExisted = true
+                )
+            }
+            val dot = finalFileName.lastIndexOf('.')
+            val stem = if (dot > 0) finalFileName.substring(0, dot) else finalFileName
+            val suffixExt = if (dot > 0) finalFileName.substring(dot) else ""
+            var counter = 1
+            while (targetFile.exists()) {
+                targetFile = File(telegramDir, "$stem ($counter)$suffixExt")
+                counter++
+            }
+            try {
+                sourceFile.inputStream().use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+            } catch (sec: SecurityException) {
+                throw IllegalStateException("Storage access denied when saving to Downloads/Telegram.", sec)
+            }
+            MediaScannerConnection.scanFile(
+                context.applicationContext,
+                arrayOf(targetFile.absolutePath),
+                arrayOf(resolvedMime),
+                null
+            )
+            SavedTelegramDownloadResult(
+                displayName = targetFile.name,
+                displayPath = "Downloads/Telegram/${targetFile.name}",
+                alreadyExisted = false
+            )
+        }
     }
 }
