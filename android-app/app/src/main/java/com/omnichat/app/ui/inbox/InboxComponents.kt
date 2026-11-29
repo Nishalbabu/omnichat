@@ -1,8 +1,6 @@
 package com.omnichat.app.ui.inbox
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,17 +27,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
- * Fixed-height iOS 18 compact Chats navigation bar. Keeping a constant height above the list
- * eliminates viewport resizing & jump-jank when scrolling past the inline Large Title.
+ * Single-row iOS 18 Chats header placing "Chats" and the live "Connected" indicator
+ * cleanly on the exact same horizontal line.
  */
 @Composable
 fun InboxTopBar(
@@ -71,11 +67,6 @@ fun InboxTopBar(
         },
         label = "inboxHeaderBg"
     )
-    val compactTitleAlpha by animateFloatAsState(
-        targetValue = if (isCollapsed) 1f else 0f,
-        animationSpec = tween(durationMillis = 150),
-        label = "inboxCompactTitleAlpha"
-    )
 
     Column(
         modifier = modifier
@@ -83,14 +74,21 @@ fun InboxTopBar(
             .background(headerBg)
             .statusBarsPadding()
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Text(
+                text = "Chats",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1
+            )
+
             Row(
-                modifier = Modifier.align(Alignment.CenterStart),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -102,30 +100,20 @@ fun InboxTopBar(
                 )
                 Text(
                     text = statusText,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            Text(
-                text = "Chats",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.25).sp,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .graphicsLayer { alpha = compactTitleAlpha }
-            )
         }
 
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isCollapsed) 0.7f else 0f)
-        )
+        if (isCollapsed) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            )
+        }
     }
 }
 

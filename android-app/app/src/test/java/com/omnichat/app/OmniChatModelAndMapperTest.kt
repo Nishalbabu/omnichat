@@ -7,6 +7,7 @@ import com.omnichat.app.integration.CapabilityTier
 import com.omnichat.app.integration.PlatformCapabilityCatalog
 import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
+import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.chat.buildChatDisplayRows
@@ -199,5 +200,26 @@ class OmniChatModelAndMapperTest {
         assertEquals("RS", rows[2].senderInitials)
         assertFalse(rows[3].canReply) // Outgoing local draft cannot be replied via TDLib message ID
         assertEquals("", rows[3].senderInitials)
+    }
+
+    @Test
+    fun lumaTimeFormatterFollows12HourAnd24HourModes() {
+        val prevMode = LumaTimeFormatter.use24HourFormat
+        try {
+            val afternoon = Calendar.getInstance().apply {
+                set(2026, Calendar.NOVEMBER, 29, 15, 45, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+            LumaTimeFormatter.use24HourFormat = true
+            val formatted24 = LumaTimeFormatter.formatTimestamp(afternoon)
+            assertTrue(formatted24.contains("15:45"))
+
+            LumaTimeFormatter.use24HourFormat = false
+            val formatted12 = LumaTimeFormatter.formatTimestamp(afternoon)
+            assertTrue(formatted12.contains("3:45"))
+        } finally {
+            LumaTimeFormatter.use24HourFormat = prevMode
+        }
     }
 }

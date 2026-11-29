@@ -1,12 +1,45 @@
 package com.omnichat.app.ui.chat
 
+import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.runtime.Immutable
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.buildAvatarInitials
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/**
+ * Thread-safe time formatter synchronized to the user's Android 12h / 24h system clock setting.
+ */
+object LumaTimeFormatter {
+    @Volatile
+    var use24HourFormat: Boolean = true
+
+    private val _version = MutableStateFlow(0)
+    val versionFlow: StateFlow<Int> = _version.asStateFlow()
+
+    private val fmt24h = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    private val fmt12h = ThreadLocal.withInitial { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+
+    fun syncWithSystem(context: Context) {
+        val is24Hour = DateFormat.is24HourFormat(context.applicationContext)
+        if (use24HourFormat != is24Hour) {
+            use24HourFormat = is24Hour
+            _version.value = _version.value + 1
+        }
+    }
+
+    fun formatTimestamp(millis: Long): String {
+        if (millis <= 0L) return ""
+        val formatter = if (use24HourFormat) fmt24h.get()!! else fmt12h.get()!!
+        return formatter.format(Date(millis))
+    }
+}
 
 /**
  * Honest outbound delivery status for Telegram messages.

@@ -33,6 +33,7 @@ import com.omnichat.app.notifications.ReminderScheduler
 import com.omnichat.app.security.KeystoreCryptoManager
 import com.omnichat.app.ui.chat.ChatDisplayRow
 import com.omnichat.app.ui.chat.ChatMessage
+import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
@@ -88,7 +89,8 @@ private data class DataBundle(
 private data class MetaBundle(
     val accounts: List<PlatformAccountEntity>,
     val customization: LumaCustomization,
-    val controls: QueryControls
+    val controls: QueryControls,
+    val timeFormatVersion: Int
 )
 
 private sealed interface PendingFileAction {
@@ -152,9 +154,10 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private val metaBundle = combine(
         repository.observePlatformAccounts(),
         repository.customization,
-        queryControls
-    ) { accounts, customization, controls ->
-        MetaBundle(accounts, customization, controls)
+        queryControls,
+        LumaTimeFormatter.versionFlow
+    ) { accounts, customization, controls, timeVersion ->
+        MetaBundle(accounts, customization, controls, timeVersion)
     }
 
     val uiState: StateFlow<OmniChatUiState> = combine(

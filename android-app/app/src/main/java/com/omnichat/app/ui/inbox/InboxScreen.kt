@@ -1,8 +1,14 @@
 package com.omnichat.app.ui.inbox
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,13 +26,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -72,9 +80,11 @@ fun InboxScreen(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val pullRefreshState = rememberPullToRefreshState()
+    val showRefreshSpinner = isSyncing || pullRefreshState.distanceFraction > 0.05f
     val isCollapsed by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 52
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12
         }
     }
     var actionTarget by remember { mutableStateOf<ConversationItem?>(null) }
@@ -98,27 +108,53 @@ fun InboxScreen(
             onSettingsClick = onSettingsClick
         )
 
-        PullToRefreshBox(
-            isRefreshing = isSyncing,
-            onRefresh = onSyncClick,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(rowSurface)
+                .pullToRefresh(
+                    state = pullRefreshState,
+                    isRefreshing = isSyncing,
+                    onRefresh = onSyncClick
+                )
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp + navBottomPadding)
-            ) {
-                item(key = "inbox_large_title", contentType = "large_title") {
-                    Text(
-                        text = "Chats",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 6.dp)
-                    )
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Small circular refresh indicator cleanly above the search bar without overlapping it
+                AnimatedVisibility(
+                    visible = showRefreshSpinner,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                progress = { pullRefreshState.distanceFraction.coerceIn(0f, 1f) },
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
 
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp + navBottomPadding)
+                ) {
                 item(key = "inbox_search_controls", contentType = "controls") {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Ios18SearchField(
@@ -232,6 +268,7 @@ fun InboxScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

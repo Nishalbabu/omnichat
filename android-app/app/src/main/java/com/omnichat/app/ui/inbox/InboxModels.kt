@@ -140,6 +140,7 @@ fun filterAndSortConversations(
         }
         .sortedWith(
             compareByDescending<ConversationItem> { it.isPinned }
+                .thenByDescending { it.unreadCount > 0 }
                 .thenByDescending { it.sortTimestampMillis }
         )
 }

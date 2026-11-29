@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -210,10 +213,27 @@ fun ChatScreen(
         }
     }
 
-    // Trigger pagination cleanly on manual upward scroll once enough initial items are present.
+    // Auto-load earlier messages immediately when entering a chat that currently has little history.
+    var hasAutoLoadedOlderOnEnter by remember(conversation.id) { mutableStateOf(false) }
+    LaunchedEffect(conversation.id, hasPerformedInitialScroll, resolvedRows.size, isLoadingOlderHistory) {
+        if (!hasAutoLoadedOlderOnEnter &&
+            hasPerformedInitialScroll &&
+            resolvedRows.isNotEmpty() &&
+            resolvedRows.size < 25 &&
+            !isLoadingOlderHistory
+        ) {
+            hasAutoLoadedOlderOnEnter = true
+            onLoadOlderMessages(resolvedRows.first().message, false)
+        }
+    }
+
+    val hasMessagesState = rememberUpdatedState(resolvedRows.isNotEmpty())
+    val loadingOlderState = rememberUpdatedState(isLoadingOlderHistory)
+
+    // Trigger pagination cleanly on manual upward scroll.
     val nearTop by remember {
         derivedStateOf {
-            resolvedRows.size >= 15 && !isLoadingOlderHistory && listState.firstVisibleItemIndex <= 3
+            hasMessagesState.value && !loadingOlderState.value && listState.firstVisibleItemIndex <= 3
         }
     }
     LaunchedEffect(nearTop, resolvedRows.firstOrNull()?.message?.id) {
@@ -224,7 +244,7 @@ fun ChatScreen(
 
     val showJumpToBottom by remember {
         derivedStateOf {
-            resolvedRows.isNotEmpty() && listState.canScrollForward
+            hasMessagesState.value && listState.canScrollForward
         }
     }
 
@@ -238,6 +258,7 @@ fun ChatScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             ChatTopBar(
@@ -278,6 +299,7 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             LumaChatWallpaperLayer(
                 wallpaper = customization.wallpaper,

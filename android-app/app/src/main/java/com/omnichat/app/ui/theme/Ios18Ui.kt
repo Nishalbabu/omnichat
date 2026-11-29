@@ -491,7 +491,7 @@ fun <T> Ios18SegmentedControl(
                 ) {
                     Text(
                         text = labelOf(item),
-                        fontSize = 12.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (active) {
                             MaterialTheme.colorScheme.onBackground
@@ -500,7 +500,7 @@ fun <T> Ios18SegmentedControl(
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        modifier = Modifier.padding(horizontal = 2.dp)
                     )
                 }
                 if (index < items.lastIndex && index != selectedIndex && index + 1 != selectedIndex) {

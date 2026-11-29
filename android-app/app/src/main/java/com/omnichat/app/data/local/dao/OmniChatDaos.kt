@@ -1,9 +1,8 @@
 package com.omnichat.app.data.local.dao
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.omnichat.app.data.local.entity.ContactEntity
 import com.omnichat.app.data.local.entity.ConversationEntity
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
@@ -14,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ConversationDao {
-    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY isPinned DESC, sortTimestampMillis DESC")
+    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY isPinned DESC, (unreadCount > 0) DESC, sortTimestampMillis DESC")
     fun observeActiveConversations(): Flow<List<ConversationEntity>>
 
     @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY sortTimestampMillis DESC")
@@ -32,10 +31,10 @@ interface ConversationDao {
     @Query("SELECT COUNT(*) FROM conversations")
     suspend fun count(): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(conversation: ConversationEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(conversations: List<ConversationEntity>)
 
     @Query("UPDATE conversations SET isPinned = :isPinned WHERE id = :id")
@@ -129,11 +128,14 @@ interface MessageDao {
     )
     suspend fun searchMessages(query: String): List<MessageSearchHit>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insert(message: MessageEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertAll(messages: List<MessageEntity>)
+
+    @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId")
+    suspend fun countForConversation(conversationId: String): Int
 
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE conversationId = :conversationId AND text = :text AND sortTimestampMillis = :timestampMillis)")
     suspend fun existsDuplicate(conversationId: String, text: String, timestampMillis: Long): Boolean
@@ -174,10 +176,10 @@ interface ContactDao {
     @Query("SELECT * FROM contacts ORDER BY displayName ASC")
     fun observeAll(): Flow<List<ContactEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(contact: ContactEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(contacts: List<ContactEntity>)
 
     @Query("DELETE FROM contacts WHERE platformName != 'TELEGRAM'")
@@ -192,7 +194,7 @@ interface PlatformAccountDao {
     @Query("SELECT * FROM platform_accounts ORDER BY platformName ASC")
     fun observeAll(): Flow<List<PlatformAccountEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(accounts: List<PlatformAccountEntity>)
 
     @Query("UPDATE platform_accounts SET status = :status, encryptedTokenBlob = :encryptedTokenBlob WHERE id = :id")
@@ -213,7 +215,7 @@ interface SavedMessageDao {
     @Query("SELECT messageId FROM saved_messages")
     fun observeSavedIds(): Flow<List<String>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun save(savedMessage: SavedMessageEntity)
 
     @Query("DELETE FROM saved_messages WHERE messageId = :messageId")
@@ -228,7 +230,7 @@ interface FollowUpReminderDao {
     @Query("SELECT * FROM follow_up_reminders ORDER BY isCompleted ASC, dueAtMillis ASC")
     fun observeAll(): Flow<List<FollowUpReminderEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(reminder: FollowUpReminderEntity)
 
     @Query("UPDATE follow_up_reminders SET isCompleted = :completed WHERE id = :id")

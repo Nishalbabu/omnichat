@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.omnichat.app.data.local.entity.ConversationEntity
 import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.ui.chat.ChatMediaInfo
+import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.inbox.ConversationCategory
@@ -382,10 +383,6 @@ object TelegramMapper {
         return error.message ?: "Unexpected Telegram connection error."
     }
 
-    private val timeFormatThreadLocal = ThreadLocal.withInitial {
-        SimpleDateFormat("HH:mm", Locale.getDefault())
-    }
-
     private fun formatTime(millis: Long): String =
-        timeFormatThreadLocal.get()!!.format(Date(millis))
+        LumaTimeFormatter.formatTimestamp(millis)
 }

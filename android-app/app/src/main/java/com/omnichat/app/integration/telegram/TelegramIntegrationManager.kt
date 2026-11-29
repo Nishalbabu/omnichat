@@ -544,16 +544,23 @@ class TelegramIntegrationManager(
         val activeClient = client ?: return
         if (_state.value.authStep !is TelegramAuthStep.Ready) return
         activeOpenChatId = tdChatId
-        if (!force && syncedSessionChats.contains(tdChatId)) {
-            scope.launch { runCatching { activeClient.send(TdApi.OpenChat(tdChatId)) } }
-            return
-        }
         exhaustedChats.remove(tdChatId)
         if (!syncingInitialChats.add(tdChatId)) return
 
         scope.launch {
+            var markedLoading = false
             try {
                 runCatching { activeClient.send(TdApi.OpenChat(tdChatId)) }
+                val convId = TelegramMapper.conversationIdFor(tdChatId)
+                val cachedCount = repository.getMessageCount(convId)
+                if (!force && syncedSessionChats.contains(tdChatId) && cachedCount >= 25) {
+                    return@launch
+                }
+                if (cachedCount < 20) {
+                    markedLoading = true
+                    _loadingHistoryChatIds.update { it + tdChatId }
+                }
+
                 val chat = runCatching { activeClient.send(TdApi.GetChat(tdChatId)) }.getOrNull()
                 val lastReadOutbox = chat?.lastReadOutboxMessageId ?: lastReadOutboxByChat[tdChatId] ?: 0L
                 if (chat != null) {
@@ -608,12 +615,15 @@ class TelegramIntegrationManager(
                     fromMessageId = oldestId
                     if (totalSynced >= INITIAL_HISTORY_TARGET) break
                 }
-                if (totalSynced > 0) {
+                if (totalSynced > 0 || repository.getMessageCount(convId) >= 25) {
                     syncedSessionChats.add(tdChatId)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "syncChatHistory failed for chat=$tdChatId", e)
             } finally {
+                if (markedLoading) {
+                    _loadingHistoryChatIds.update { it - tdChatId }
+                }
                 syncingInitialChats.remove(tdChatId)
             }
         }
@@ -1019,7 +1029,7 @@ class TelegramIntegrationManager(
         private const val CHAT_UPDATE_COALESCE_MS = 160L
         private const val AUTO_VOICE_PREFETCH_BYTES = 2 * 1024 * 1024L
         private const val HISTORY_PAGE_SIZE = 60
-        private const val MAX_INITIAL_HISTORY_PAGES = 5
+        private const val MAX_INITIAL_HISTORY_PAGES = 6
         private const val INITIAL_HISTORY_TARGET = 180
     }
 }

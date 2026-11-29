@@ -23,6 +23,7 @@ import com.omnichat.app.integration.telegram.TelegramSenderProfile
 import com.omnichat.app.ui.chat.ChatDisplayRow
 import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
+import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.chat.buildChatDisplayRows
@@ -31,12 +32,10 @@ import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.drinkless.tdlib.TdApi
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 data class TelegramChatUpsertEntry(
     val chat: TdApi.Chat,
@@ -58,10 +57,6 @@ class OmniChatRepository(
     private val platformAccountDao = db.platformAccountDao()
     private val savedMessageDao = db.savedMessageDao()
     private val reminderDao = db.followUpReminderDao()
-
-    private val timeFormatter = ThreadLocal.withInitial {
-        SimpleDateFormat("HH:mm", Locale.getDefault())
-    }
 
     val isDarkTheme = prefs.isDarkTheme
     val customization = prefs.customization
@@ -85,14 +80,21 @@ class OmniChatRepository(
         conversationDao.observeArchivedConversations()
 
     fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
-        messageDao.observeMessagesForConversation(conversationId)
-            .map { list -> list.map { it.toUiModel() } }
+        combine(
+            messageDao.observeMessagesForConversation(conversationId),
+            LumaTimeFormatter.versionFlow
+        ) { list, _ -> list.map { it.toUiModel() } }
             .flowOn(Dispatchers.Default)
 
     fun observeChatDisplayRows(conversationId: String, isGroupChat: Boolean): Flow<List<ChatDisplayRow>> =
-        messageDao.observeMessagesForConversation(conversationId)
-            .map { list -> buildChatDisplayRows(list.map { it.toUiModel() }, isGroupChat = isGroupChat) }
+        combine(
+            messageDao.observeMessagesForConversation(conversationId),
+            LumaTimeFormatter.versionFlow
+        ) { list, _ -> buildChatDisplayRows(list.map { it.toUiModel() }, isGroupChat = isGroupChat) }
             .flowOn(Dispatchers.Default)
+
+    suspend fun getMessageCount(conversationId: String): Int =
+        messageDao.countForConversation(conversationId)
 
     fun observeContacts(): Flow<List<ContactEntity>> = contactDao.observeAll()
 
@@ -154,7 +156,7 @@ class OmniChatRepository(
         if (text.isEmpty() && media == null) return null
 
         val existing = conversationDao.getById(conversationId) ?: return null
-        val formattedTime = timeFormatter.get()!!.format(Date(nowMillis))
+        val formattedTime = LumaTimeFormatter.formatTimestamp(nowMillis)
         val message = MessageEntity(
             id = messageId,
             conversationId = conversationId,

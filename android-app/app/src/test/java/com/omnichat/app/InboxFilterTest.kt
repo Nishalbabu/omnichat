@@ -155,4 +155,19 @@ class InboxFilterTest {
         assertEquals(chats.count { it.category == ConversationCategory.GROUPS }, counts[InboxFilter.GROUPS])
         assertEquals(chats.count { it.category == ConversationCategory.WORK }, counts[InboxFilter.WORK])
     }
+
+    @Test
+    fun unreadConversationsAppearAtTopSortedByTimeWhenNotPinned() {
+        val mixed = listOf(
+            chats[2].copy(id = "read_newest", isPinned = false, unreadCount = 0, sortTimestampMillis = 3000L),
+            chats[3].copy(id = "unread_older", isPinned = false, unreadCount = 1, sortTimestampMillis = 1000L),
+            chats[1].copy(id = "unread_newer", isPinned = false, unreadCount = 5, sortTimestampMillis = 2000L),
+            chats[0].copy(id = "read_oldest", isPinned = false, unreadCount = 0, sortTimestampMillis = 500L)
+        )
+        val sorted = filterAndSortConversations(mixed, InboxFilter.ALL, "")
+        assertEquals(
+            listOf("unread_newer", "unread_older", "read_newest", "read_oldest"),
+            sorted.map { it.id }
+        )
+    }
 }

@@ -7,6 +7,7 @@ import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.integration.PlatformCapabilityCatalog
 import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
+import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.inbox.ConversationCategory
@@ -25,12 +26,18 @@ fun ConversationEntity.toUiModel(): ConversationItem {
     val origin = DataOriginLabel.entries.firstOrNull { it.name == originName }
         ?: DataOriginLabel.INTEGRATION
 
+    val resolvedTimestamp = if (sortTimestampMillis > 0L) {
+        LumaTimeFormatter.formatTimestamp(sortTimestampMillis)
+    } else {
+        timestampLabel
+    }
+
     return ConversationItem(
         id = id,
         contactName = contactName,
         avatarInitials = avatarInitials,
         lastMessage = lastMessage,
-        timestamp = timestampLabel,
+        timestamp = resolvedTimestamp,
         sortTimestampMillis = sortTimestampMillis,
         unreadCount = unreadCount,
         platform = platform,
@@ -86,11 +93,17 @@ fun MessageEntity.toUiModel(): ChatMessage {
     } else {
         null
     }
+    val resolvedTimestamp = if (sortTimestampMillis > 0L) {
+        LumaTimeFormatter.formatTimestamp(sortTimestampMillis)
+    } else {
+        timestampLabel
+    }
+
     return ChatMessage(
         id = id,
         conversationId = conversationId,
         text = text,
-        timestamp = timestampLabel,
+        timestamp = resolvedTimestamp,
         sortTimestampMillis = sortTimestampMillis,
         isOutgoing = isOutgoing,
         origin = origin,

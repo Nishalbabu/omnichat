@@ -54,6 +54,7 @@ import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.ui.OmniChatViewModel
 import com.omnichat.app.ui.chat.ChatScreen
+import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.InboxScreen
@@ -74,6 +75,7 @@ import com.omnichat.app.ui.theme.OmniChatTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LumaTimeFormatter.syncWithSystem(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -81,6 +83,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             OmniChatApp()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        LumaTimeFormatter.syncWithSystem(this)
     }
 }
 
