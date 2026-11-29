@@ -13,8 +13,11 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.preferences.AppPreferences
 import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.integration.telegram.TelegramMediaDecoder
+import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
+import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
@@ -111,10 +114,11 @@ class OmniChatRepository(
         errorReason: String? = null,
         nowMillis: Long = System.currentTimeMillis(),
         messageId: String = "out_${conversationId}_$nowMillis",
-        preserveConversationOrigin: Boolean = true
+        preserveConversationOrigin: Boolean = true,
+        media: ChatMediaInfo? = null
     ): MessageEntity? {
         val text = rawText.trim()
-        if (text.isEmpty()) return null
+        if (text.isEmpty() && media == null) return null
 
         val existing = conversationDao.getById(conversationId) ?: return null
         val formattedTime = timeFormatter.format(Date(nowMillis))
@@ -127,10 +131,25 @@ class OmniChatRepository(
             isOutgoing = true,
             originName = messageOrigin.name,
             deliveryStatusName = deliveryStatus.name,
-            errorReason = errorReason
+            errorReason = errorReason,
+            mediaTypeName = (media?.type ?: MessageMediaType.NONE).name,
+            mediaFileId = media?.fileId ?: 0,
+            mediaLocalPath = media?.localPath,
+            mediaPreviewFileId = media?.previewFileId ?: 0,
+            mediaPreviewLocalPath = media?.previewLocalPath,
+            mediaFileName = media?.fileName,
+            mediaMimeType = media?.mimeType,
+            mediaSizeBytes = media?.sizeBytes ?: 0L,
+            mediaDurationSecs = media?.durationSecs ?: 0
         )
         messageDao.insert(message)
 
+        val previewLine = when {
+            text.isNotEmpty() -> text
+            media?.type == MessageMediaType.PHOTO -> "[Photo]"
+            media?.type == MessageMediaType.DOCUMENT -> media.fileName?.let { "[Document] $it" } ?: "[Document]"
+            else -> "[Media]"
+        }
         val nextConversationOrigin = if (preserveConversationOrigin) {
             existing.originName
         } else {
@@ -138,7 +157,7 @@ class OmniChatRepository(
         }
         conversationDao.upsert(
             existing.copy(
-                lastMessage = text,
+                lastMessage = previewLine,
                 timestampLabel = formattedTime,
                 sortTimestampMillis = nowMillis,
                 unreadCount = 0,
@@ -193,9 +212,14 @@ class OmniChatRepository(
     suspend fun upsertTelegramChat(chat: TdApi.Chat, latestMessage: TdApi.Message?) {
         val convId = TelegramMapper.conversationIdFor(chat.id)
         val existing = conversationDao.getById(convId)
-        val mapped = TelegramMapper.mapChatToEntity(chat).copy(
+        val rawMapped = TelegramMapper.mapChatToEntity(chat)
+        val preservedAvatarPath = rawMapped.avatarLocalPath ?: existing
+            ?.takeIf { it.avatarFileId == rawMapped.avatarFileId && !it.avatarLocalPath.isNullOrBlank() }
+            ?.avatarLocalPath
+        val mapped = rawMapped.copy(
             isPinned = existing?.isPinned ?: false,
-            isArchived = existing?.isArchived ?: false
+            isArchived = existing?.isArchived ?: false,
+            avatarLocalPath = preservedAvatarPath
         )
         conversationDao.upsert(mapped)
 
@@ -208,10 +232,11 @@ class OmniChatRepository(
                 messageDao.deleteMatchingOptimisticOutgoing(
                     conversationId = mappedMsg.conversationId,
                     text = mappedMsg.text,
+                    mediaTypeName = mappedMsg.mediaTypeName,
                     timestampMillis = mappedMsg.sortTimestampMillis
                 )
             }
-            messageDao.insert(mappedMsg)
+            messageDao.insert(preserveExistingLocalPaths(mappedMsg))
         }
 
         contactDao.upsert(
@@ -228,22 +253,44 @@ class OmniChatRepository(
     suspend fun upsertTelegramMessages(
         messages: List<TdApi.Message>,
         lastReadOutboxMessageId: Long = 0L
-    ) {
-        if (messages.isEmpty()) return
-        val mapped = messages.map {
-            TelegramMapper.mapMessageToEntity(
-                message = it,
+    ): List<MessageEntity> {
+        if (messages.isEmpty()) return emptyList()
+        val mapped = messages.map { msg ->
+            val entity = TelegramMapper.mapMessageToEntity(
+                message = msg,
                 lastReadOutboxMessageId = lastReadOutboxMessageId
             )
+            preserveExistingLocalPaths(entity)
         }
         mapped.filter { it.isOutgoing }.forEach { msg ->
             messageDao.deleteMatchingOptimisticOutgoing(
                 conversationId = msg.conversationId,
                 text = msg.text,
+                mediaTypeName = msg.mediaTypeName,
                 timestampMillis = msg.sortTimestampMillis
             )
         }
         messageDao.insertAll(mapped)
+        return mapped
+    }
+
+    private suspend fun preserveExistingLocalPaths(entity: MessageEntity): MessageEntity {
+        if (entity.mediaTypeName == MessageMediaType.NONE.name) return entity
+        if (entity.mediaLocalPath != null && entity.mediaPreviewLocalPath != null) return entity
+        val existing = messageDao.getById(entity.id) ?: return entity
+        return entity.copy(
+            mediaLocalPath = entity.mediaLocalPath
+                ?: existing.mediaLocalPath?.takeIf { existing.mediaFileId == entity.mediaFileId },
+            mediaPreviewLocalPath = entity.mediaPreviewLocalPath
+                ?: existing.mediaPreviewLocalPath?.takeIf { existing.mediaPreviewFileId == entity.mediaPreviewFileId }
+        )
+    }
+
+    suspend fun onTelegramFileDownloaded(fileId: Int, localPath: String) {
+        if (fileId <= 0 || localPath.isBlank()) return
+        conversationDao.updateAvatarLocalPath(fileId, localPath)
+        messageDao.updateMediaLocalPath(fileId, localPath)
+        messageDao.updateMediaPreviewLocalPath(fileId, localPath)
     }
 
     suspend fun markTelegramOutboxRead(chatId: Long, lastReadOutboxMessageId: Long) {
@@ -290,6 +337,7 @@ class OmniChatRepository(
             originName = DataOriginLabel.INTEGRATION.name,
             platformName = MessagingPlatform.TELEGRAM.name
         )
+        TelegramMediaDecoder.clearCache()
     }
 
     suspend fun searchMessages(query: String): List<MessageSearchHit> {
@@ -313,7 +361,11 @@ class OmniChatRepository(
                     conversationId = conversation.id,
                     contactName = conversation.contactName,
                     platformName = conversation.platform.displayName,
-                    messageText = message.text,
+                    messageText = message.text.ifBlank {
+                        message.media?.fileName
+                            ?: message.media?.type?.name?.let { "[$it]" }
+                            ?: "[Media]"
+                    },
                     savedAtMillis = nowMillis
                 )
             )
@@ -354,6 +406,7 @@ class OmniChatRepository(
         contactDao.deleteAll()
         platformAccountDao.deleteAll()
         prefs.hasCleanedLegacyMultiPlatform = true
+        TelegramMediaDecoder.clearCache()
     }
 
     companion object {

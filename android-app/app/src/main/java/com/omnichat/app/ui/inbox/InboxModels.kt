@@ -54,7 +54,9 @@ data class ConversationItem(
     val isPinned: Boolean = false,
     val isArchived: Boolean = false,
     val origin: DataOriginLabel = DataOriginLabel.INTEGRATION,
-    val notificationKey: String? = null
+    val notificationKey: String? = null,
+    val avatarFileId: Int = 0,
+    val avatarLocalPath: String? = null
 )
 
 fun buildAvatarInitials(displayName: String): String {

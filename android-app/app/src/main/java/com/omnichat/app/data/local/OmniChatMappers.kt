@@ -5,8 +5,10 @@ import com.omnichat.app.data.local.entity.ConversationEntity
 import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.integration.PlatformCapabilityCatalog
+import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
+import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
@@ -34,7 +36,10 @@ fun ConversationEntity.toUiModel(): ConversationItem {
         platform = platform,
         category = category,
         isPinned = isPinned,
-        origin = origin
+        origin = origin,
+        notificationKey = notificationKey,
+        avatarFileId = avatarFileId,
+        avatarLocalPath = avatarLocalPath
     )
 }
 
@@ -54,7 +59,9 @@ fun ConversationItem.toEntity(
     isPinned = isPinned,
     isArchived = isArchived,
     originName = origin.name,
-    notificationKey = notificationKey
+    notificationKey = notificationKey,
+    avatarFileId = avatarFileId,
+    avatarLocalPath = avatarLocalPath
 )
 
 fun MessageEntity.toUiModel(): ChatMessage {
@@ -62,6 +69,23 @@ fun MessageEntity.toUiModel(): ChatMessage {
         ?: DataOriginLabel.INTEGRATION
     val deliveryStatus = MessageDeliveryStatus.entries.firstOrNull { it.name == deliveryStatusName }
         ?: MessageDeliveryStatus.NONE
+    val mediaType = MessageMediaType.entries.firstOrNull { it.name == mediaTypeName }
+        ?: MessageMediaType.NONE
+    val media = if (mediaType != MessageMediaType.NONE) {
+        ChatMediaInfo(
+            type = mediaType,
+            fileId = mediaFileId,
+            localPath = mediaLocalPath,
+            previewFileId = mediaPreviewFileId,
+            previewLocalPath = mediaPreviewLocalPath,
+            fileName = mediaFileName,
+            mimeType = mediaMimeType,
+            sizeBytes = mediaSizeBytes,
+            durationSecs = mediaDurationSecs
+        )
+    } else {
+        null
+    }
     return ChatMessage(
         id = id,
         conversationId = conversationId,
@@ -71,7 +95,8 @@ fun MessageEntity.toUiModel(): ChatMessage {
         isOutgoing = isOutgoing,
         origin = origin,
         deliveryStatus = deliveryStatus,
-        errorReason = errorReason
+        errorReason = errorReason,
+        media = media
     )
 }
 
@@ -84,7 +109,16 @@ fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     isOutgoing = isOutgoing,
     originName = origin.name,
     deliveryStatusName = deliveryStatus.name,
-    errorReason = errorReason
+    errorReason = errorReason,
+    mediaTypeName = (media?.type ?: MessageMediaType.NONE).name,
+    mediaFileId = media?.fileId ?: 0,
+    mediaLocalPath = media?.localPath,
+    mediaPreviewFileId = media?.previewFileId ?: 0,
+    mediaPreviewLocalPath = media?.previewLocalPath,
+    mediaFileName = media?.fileName,
+    mediaMimeType = media?.mimeType,
+    mediaSizeBytes = media?.sizeBytes ?: 0L,
+    mediaDurationSecs = media?.durationSecs ?: 0
 )
 
 /**

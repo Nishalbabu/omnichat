@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.omnichat.app.ui.theme.OmniChatTheme
 
 /**
- * Main Telegram inbox content hosted inside the root navigation scaffold.
+ * Main Telegram inbox content with iOS-inspired grouped cards and smooth item placement animations.
  */
 @Composable
 fun InboxScreen(
@@ -60,9 +60,9 @@ fun InboxScreen(
 
         val trimmedQuery = searchQuery.trim()
         if (trimmedQuery.isNotEmpty()) {
-            val matchWord = if (visibleConversations.size == 1) "match" else "matches"
+            val matchWord = if (visibleConversations.size == 1) "result" else "results"
             Text(
-                text = "${visibleConversations.size} local $matchWord for \"$trimmedQuery\"",
+                text = "${visibleConversations.size} $matchWord for \"$trimmedQuery\"",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
@@ -82,8 +82,8 @@ fun InboxScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(
                     items = visibleConversations,
@@ -92,7 +92,8 @@ fun InboxScreen(
                     ConversationCard(
                         conversation = conversation,
                         onClick = { onConversationClick(conversation) },
-                        onTogglePin = { onTogglePin(conversation.id) }
+                        onTogglePin = { onTogglePin(conversation.id) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }

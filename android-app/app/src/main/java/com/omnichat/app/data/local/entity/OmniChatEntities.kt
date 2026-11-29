@@ -22,7 +22,9 @@ data class ConversationEntity(
     val isPinned: Boolean,
     val isArchived: Boolean,
     val originName: String,
-    val notificationKey: String? = null
+    val notificationKey: String? = null,
+    val avatarFileId: Int = 0,
+    val avatarLocalPath: String? = null
 )
 
 /**
@@ -49,7 +51,16 @@ data class MessageEntity(
     val isOutgoing: Boolean,
     val originName: String,
     val deliveryStatusName: String = "NONE",
-    val errorReason: String? = null
+    val errorReason: String? = null,
+    val mediaTypeName: String = "NONE",
+    val mediaFileId: Int = 0,
+    val mediaLocalPath: String? = null,
+    val mediaPreviewFileId: Int = 0,
+    val mediaPreviewLocalPath: String? = null,
+    val mediaFileName: String? = null,
+    val mediaMimeType: String? = null,
+    val mediaSizeBytes: Long = 0L,
+    val mediaDurationSecs: Int = 0
 )
 
 /**

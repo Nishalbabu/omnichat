@@ -31,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -58,6 +58,48 @@ abstract class OmniChatDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds Telegram media attachment metadata and avatar local file cache columns
+         * while preserving all synced chats, messages, saved bookmarks, and reminders.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE conversations ADD COLUMN avatarFileId INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE conversations ADD COLUMN avatarLocalPath TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaTypeName TEXT NOT NULL DEFAULT 'NONE'"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaFileId INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaLocalPath TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaPreviewFileId INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaPreviewLocalPath TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaFileName TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaMimeType TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaSizeBytes INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN mediaDurationSecs INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -68,7 +110,7 @@ abstract class OmniChatDatabase : RoomDatabase() {
                     OmniChatDatabase::class.java,
                     "omnichat.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

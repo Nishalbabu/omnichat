@@ -184,10 +184,13 @@ class OutgoingMessageRouterTest {
             conversationId = "tg_55",
             localFilePath = "/tmp/sketch.jpg",
             displayName = "sketch.jpg",
-            isPhoto = true
+            isPhoto = true,
+            sizeBytes = 12345L,
+            mimeType = "image/jpeg"
         )
         assertTrue(firstFeedback!!.contains("Upload reset"))
-        assertEquals("[Photo] sketch.jpg", store.rows.single().text)
+        assertEquals("", store.rows.single().text)
+        assertEquals(12345L, (store.rows.single().payload as OutgoingPayload.Attachment).sizeBytes)
         assertEquals(MessageDeliveryStatus.FAILED, store.rows.single().status)
 
         failNext = false

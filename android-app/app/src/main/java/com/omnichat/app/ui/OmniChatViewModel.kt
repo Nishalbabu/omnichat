@@ -11,9 +11,13 @@ import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.repository.OmniChatRepository
+import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramUiState
+import com.omnichat.app.integration.telegram.TelegramVoicePlayer
+import com.omnichat.app.integration.telegram.VoicePlaybackState
+import com.omnichat.app.integration.telegram.openTelegramFileWithSystemApp
 import com.omnichat.app.messaging.LocalPreviewTransport
 import com.omnichat.app.messaging.OutgoingMessageRouter
 import com.omnichat.app.messaging.RoomOutgoingMessageStore
@@ -36,6 +40,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class OmniChatUiState(
     val conversations: List<ConversationItem> = emptyList(),
@@ -84,9 +89,14 @@ private data class MetaBundle(
     val controls: QueryControls
 )
 
+private sealed interface PendingFileAction {
+    data class OpenDocument(val mimeType: String?) : PendingFileAction
+    data class PlayVoice(val messageId: String, val durationSecs: Int) : PendingFileAction
+}
+
 /**
  * Central state coordinator for the Telegram TDLib client, Room local cache,
- * Saved Messages, Follow-up Reminders, and Settings.
+ * prioritized file downloads, inline voice playback, reminders, and Settings.
  */
 class OmniChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -94,6 +104,10 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private val repository = OmniChatRepository.getInstance(appContext)
     private val keystoreCrypto = KeystoreCryptoManager()
     private val telegramManager = TelegramIntegrationManager(appContext, repository)
+    private val voicePlayer = TelegramVoicePlayer()
+
+    private val pendingFileActions = mutableMapOf<Int, PendingFileAction>()
+
     private val outgoingMessageRouter = OutgoingMessageRouter(
         store = RoomOutgoingMessageStore(appContext, repository),
         transports = listOf(
@@ -110,6 +124,9 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     )
 
     val telegramState: StateFlow<TelegramUiState> = telegramManager.state
+    val fileStates: StateFlow<Map<Int, TelegramFileState>> = telegramManager.fileStates
+    val voicePlaybackState: StateFlow<VoicePlaybackState> = voicePlayer.state
+    val loadingHistoryChatIds: StateFlow<Set<Long>> = telegramManager.loadingHistoryChatIds
 
     private val queryControls = MutableStateFlow(QueryControls())
     private val keystoreReadyFlow = MutableStateFlow(false)
@@ -168,6 +185,29 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             repository.ensureInitialSeed()
             keystoreReadyFlow.value = keystoreCrypto.isKeystoreReady()
         }
+        viewModelScope.launch {
+            fileStates.collect { states ->
+                if (pendingFileActions.isEmpty()) return@collect
+                val completedIds = mutableListOf<Int>()
+                pendingFileActions.forEach { (fileId, action) ->
+                    val state = states[fileId]
+                    val path = state?.localPath
+                    if (state?.isCompleted == true && !path.isNullOrBlank()) {
+                        completedIds += fileId
+                        when (action) {
+                            is PendingFileAction.OpenDocument -> {
+                                val err = openTelegramFileWithSystemApp(appContext, path, action.mimeType)
+                                if (err != null) _statusBanner.value = err
+                            }
+                            is PendingFileAction.PlayVoice -> {
+                                voicePlayer.togglePlayPause(action.messageId, path, action.durationSecs)
+                            }
+                        }
+                    }
+                }
+                completedIds.forEach { pendingFileActions.remove(it) }
+            }
+        }
     }
 
     fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
@@ -204,6 +244,12 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun loadOlderMessages(conversationId: String, oldestMessage: ChatMessage?) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        val oldestTdId = oldestMessage?.let { TelegramMapper.extractMessageId(it.id) } ?: return
+        telegramManager.loadOlderChatHistory(tdChatId, oldestTdId)
+    }
+
     fun sendMessage(
         conversation: ConversationItem,
         rawText: String,
@@ -229,14 +275,16 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     ) {
         viewModelScope.launch {
             val copyResult = telegramManager.copyUriToUploadCache(uri, isPhoto)
-            copyResult.onSuccess { (localPath, displayName) ->
+            copyResult.onSuccess { prepared ->
                 val feedback = outgoingMessageRouter.sendAttachmentMessage(
                     conversationId = conversation.id,
-                    localFilePath = localPath,
-                    displayName = displayName,
-                    isPhoto = isPhoto
+                    localFilePath = prepared.localPath,
+                    displayName = prepared.displayName,
+                    isPhoto = isPhoto,
+                    sizeBytes = prepared.sizeBytes,
+                    mimeType = prepared.mimeType
                 )
-                if (feedback != null) {
+                if (feedback != null && !feedback.contains("uploaded", ignoreCase = true)) {
                     _statusBanner.value = feedback
                 }
             }.onFailure { err ->
@@ -252,6 +300,45 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                 _statusBanner.value = feedback
             }
         }
+    }
+
+    fun requestHighPriorityDownload(fileId: Int) {
+        if (fileId > 0) {
+            telegramManager.requestFileDownload(fileId, priority = 32)
+        }
+    }
+
+    fun openDocumentOrVideo(message: ChatMessage) {
+        val media = message.media ?: return
+        val localPath = resolveAvailablePath(media.localPath, media.fileId)
+        if (localPath != null) {
+            val err = openTelegramFileWithSystemApp(appContext, localPath, media.mimeType)
+            if (err != null) _statusBanner.value = err
+        } else if (media.fileId > 0) {
+            pendingFileActions[media.fileId] = PendingFileAction.OpenDocument(media.mimeType)
+            telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
+        } else {
+            _statusBanner.value = "File download unavailable for this item."
+        }
+    }
+
+    fun toggleVoiceOrAudio(message: ChatMessage) {
+        val media = message.media ?: return
+        val localPath = resolveAvailablePath(media.localPath, media.fileId)
+        if (localPath != null) {
+            voicePlayer.togglePlayPause(message.id, localPath, media.durationSecs)
+        } else if (media.fileId > 0) {
+            pendingFileActions[media.fileId] = PendingFileAction.PlayVoice(message.id, media.durationSecs)
+            telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
+        } else {
+            _statusBanner.value = "Audio file is unavailable."
+        }
+    }
+
+    private fun resolveAvailablePath(dbPath: String?, fileId: Int): String? {
+        val livePath = fileStates.value[fileId]?.takeIf { it.isCompleted }?.localPath
+        val candidate = livePath ?: dbPath
+        return candidate?.takeIf { it.isNotBlank() && File(it).exists() }
     }
 
     fun toggleSavedMessage(message: ChatMessage, conversation: ConversationItem) {
@@ -323,6 +410,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun clearAllLocalData() {
         viewModelScope.launch {
+            voicePlayer.release()
             repository.clearAllLocalData()
             _statusBanner.value = "All local OMNICHAT data deleted"
         }
@@ -349,6 +437,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun clearTelegramError() = telegramManager.clearError()
 
     override fun onCleared() {
+        voicePlayer.release()
         telegramManager.shutdownClient()
         super.onCleared()
     }

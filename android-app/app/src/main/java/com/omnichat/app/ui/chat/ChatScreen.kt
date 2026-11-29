@@ -3,47 +3,76 @@ package com.omnichat.app.ui.chat
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.omnichat.app.integration.ThreadCapabilityResolver
+import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.integration.telegram.VoicePlaybackState
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.theme.OmniChatTheme
+import com.omnichat.app.ui.theme.springClickable
 import kotlinx.coroutines.launch
 
 /**
- * Conversation detail screen for live Telegram chats supporting history, reply quotes,
- * real photo/document attachments, Sent/Read states, reminders, and retry recovery.
+ * Conversation detail screen with iOS-inspired grouped bubbles, calendar day separators,
+ * seamless older-history pagination on scroll-up, floating Scroll-to-Bottom button, and pinch-zoom photos.
  */
 @Composable
 fun ChatScreen(
     conversation: ConversationItem?,
     messages: List<ChatMessage>,
     savedMessageIds: Set<String>,
+    isDarkTheme: Boolean = true,
+    isLoadingOlderHistory: Boolean = false,
+    fileStates: Map<Int, TelegramFileState> = emptyMap(),
+    voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
     onBackClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
@@ -51,6 +80,10 @@ fun ChatScreen(
     onScheduleReminder: (note: String, delayMinutes: Int) -> Unit,
     onSendMessage: (text: String, replyToMessageId: Long?) -> Unit,
     onSendAttachment: (uri: Uri, isPhoto: Boolean) -> Unit = { _, _ -> },
+    onRequestDownload: (Int) -> Unit = {},
+    onOpenDocumentOrVideo: (ChatMessage) -> Unit = {},
+    onToggleVoiceOrAudio: (ChatMessage) -> Unit = {},
+    onLoadOlderMessages: (ChatMessage?) -> Unit = {},
     onRetryFailedMessage: (ChatMessage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -80,6 +113,7 @@ fun ChatScreen(
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var zoomedPhotoMessage by remember { mutableStateOf<ChatMessage?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -101,9 +135,48 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    var hasPerformedInitialScroll by remember(conversation.id) { mutableStateOf(false) }
+    var previousLastId by remember(conversation.id) { mutableStateOf<String?>(null) }
+
+    // Scroll cleanly to the newest message once on open, and follow new tail arrivals without
+    // yanking the user back to the bottom while they read/paginate older history above.
+    LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        val latest = messages.last()
+        if (!hasPerformedInitialScroll) {
+            hasPerformedInitialScroll = true
+            previousLastId = latest.id
+            listState.scrollToItem(messages.lastIndex)
+        } else if (latest.id != previousLastId) {
+            previousLastId = latest.id
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val isNearBottom = lastVisible >= (messages.size - 5).coerceAtLeast(0)
+            if (isNearBottom || latest.isOutgoing) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
+        }
+    }
+
+    // Trigger pagination seamlessly as user scrolls near the top of loaded history.
+    val nearTop by remember {
+        derivedStateOf {
+            messages.isNotEmpty() && listState.firstVisibleItemIndex <= 3
+        }
+    }
+    LaunchedEffect(nearTop, messages.firstOrNull()?.id) {
+        if (nearTop && hasPerformedInitialScroll && messages.size >= 15) {
+            onLoadOlderMessages(messages.firstOrNull())
+        }
+    }
+
+    val showJumpToBottom by remember {
+        derivedStateOf {
+            if (messages.size < 6) {
+                false
+            } else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible < messages.lastIndex - 3
+            }
         }
     }
 
@@ -137,7 +210,7 @@ fun ChatScreen(
                 }
                 MessageComposer(
                     draftText = draftText,
-                    placeholderText = "Message via Telegram...",
+                    placeholderText = "Message",
                     onDraftChange = { draftText = it },
                     onSendClick = {
                         val textToSend = draftText.trim()
@@ -153,45 +226,140 @@ fun ChatScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            LocalModeNoticeBanner(
-                platform = conversation.platform,
-                origin = conversation.origin
-            )
-
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                items(
-                    items = messages,
-                    key = { it.id }
-                ) { message ->
-                    val canReply = TelegramMapper.extractMessageId(message.id) != null
-                    MessageBubble(
-                        message = message,
-                        isSaved = savedMessageIds.contains(message.id),
-                        onToggleSave = { onToggleSaveMessage(message) },
-                        onReplyClick = if (canReply) {
-                            { replyingToMessage = message }
-                        } else {
-                            null
-                        },
-                        onRetryClick = if (message.deliveryStatus == MessageDeliveryStatus.FAILED) {
-                            { onRetryFailedMessage(message) }
-                        } else {
-                            null
+                if (isLoadingOlderHistory) {
+                    item(key = "history_loader") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text(
+                                text = "  Loading earlier messages...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    )
+                    }
+                }
+
+                itemsIndexed(
+                    items = messages,
+                    key = { _, msg -> msg.id },
+                    contentType = { _, msg -> msg.media?.type ?: MessageMediaType.NONE }
+                ) { index, message ->
+                    val prev = messages.getOrNull(index - 1)
+                    val next = messages.getOrNull(index + 1)
+
+                    val showDateHeader = prev == null ||
+                        !isSameCalendarDay(prev.sortTimestampMillis, message.sortTimestampMillis)
+                    val groupedWithPrev = prev != null &&
+                        !showDateHeader &&
+                        prev.isOutgoing == message.isOutgoing &&
+                        (message.sortTimestampMillis - prev.sortTimestampMillis) < 180_000L
+                    val groupedWithNext = next != null &&
+                        isSameCalendarDay(message.sortTimestampMillis, next.sortTimestampMillis) &&
+                        next.isOutgoing == message.isOutgoing &&
+                        (next.sortTimestampMillis - message.sortTimestampMillis) < 180_000L
+
+                    Column(modifier = Modifier.animateItem()) {
+                        if (showDateHeader) {
+                            ChatDateSeparator(
+                                label = formatChatDateSection(message.sortTimestampMillis)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(if (groupedWithPrev) 3.dp else 10.dp))
+                        }
+
+                        val canReply = TelegramMapper.extractMessageId(message.id) != null
+                        MessageBubble(
+                            message = message,
+                            isSaved = savedMessageIds.contains(message.id),
+                            onToggleSave = { onToggleSaveMessage(message) },
+                            isGroupedWithPrev = groupedWithPrev,
+                            isGroupedWithNext = groupedWithNext,
+                            isDarkTheme = isDarkTheme,
+                            fileStates = fileStates,
+                            voicePlaybackState = voicePlaybackState,
+                            onPhotoClick = { clicked ->
+                                clicked.media?.fileId?.takeIf { it > 0 }?.let { onRequestDownload(it) }
+                                zoomedPhotoMessage = clicked
+                            },
+                            onDocumentClick = { onOpenDocumentOrVideo(it) },
+                            onVoiceToggle = { onToggleVoiceOrAudio(it) },
+                            onRequestDownload = onRequestDownload,
+                            onReplyClick = if (canReply) {
+                                { replyingToMessage = message }
+                            } else {
+                                null
+                            },
+                            onRetryClick = if (message.deliveryStatus == MessageDeliveryStatus.FAILED) {
+                                { onRetryFailedMessage(message) }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showJumpToBottom,
+                enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 14.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .springClickable(pressedScale = 0.88f) {
+                            if (messages.isNotEmpty()) {
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(messages.lastIndex)
+                                }
+                            }
+                        }
+                        .clip(CircleShape),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    shadowElevation = 4.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Jump to latest",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
+    }
+
+    zoomedPhotoMessage?.let { target ->
+        val latest = messages.firstOrNull { it.id == target.id } ?: target
+        FullScreenPhotoDialog(
+            message = latest,
+            fileStates = fileStates,
+            onDismiss = { zoomedPhotoMessage = null }
+        )
     }
 
     if (showAttachmentSheet) {
@@ -242,7 +410,7 @@ private fun ChatScreenPhonePreview() {
             ChatMessage(
                 id = "tg_msg_1_10",
                 conversationId = "tg_1",
-                text = "Hey, check the updated Telegram client!",
+                text = "Hey, check the updated iOS-inspired Telegram client!",
                 timestamp = "14:20",
                 sortTimestampMillis = 1L,
                 isOutgoing = false
@@ -250,7 +418,7 @@ private fun ChatScreenPhonePreview() {
             ChatMessage(
                 id = "tg_msg_1_11",
                 conversationId = "tg_1",
-                text = "Build is green!",
+                text = "Animations feel super smooth!",
                 timestamp = "14:22",
                 sortTimestampMillis = 2L,
                 isOutgoing = true,

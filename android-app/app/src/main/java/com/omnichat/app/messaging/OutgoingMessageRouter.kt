@@ -25,7 +25,9 @@ sealed interface OutgoingPayload {
         val localFilePath: String,
         val displayName: String,
         val isPhoto: Boolean,
-        val caption: String = ""
+        val caption: String = "",
+        val sizeBytes: Long = 0L,
+        val mimeType: String? = null
     ) : OutgoingPayload
 }
 
@@ -173,18 +175,20 @@ class OutgoingMessageRouter(
         displayName: String,
         isPhoto: Boolean,
         caption: String = "",
+        sizeBytes: Long = 0L,
+        mimeType: String? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): String? {
-        val prefix = if (isPhoto) "[Photo]" else "[Document]"
-        val preview = if (caption.isNotBlank()) "$prefix ${caption.trim()}" else "$prefix $displayName"
         return sendPayload(
             conversationId = conversationId,
-            previewText = preview,
+            previewText = caption.trim(),
             payload = OutgoingPayload.Attachment(
                 localFilePath = localFilePath,
                 displayName = displayName,
                 isPhoto = isPhoto,
-                caption = caption.trim()
+                caption = caption.trim(),
+                sizeBytes = sizeBytes,
+                mimeType = mimeType
             ),
             nowMillis = nowMillis
         )

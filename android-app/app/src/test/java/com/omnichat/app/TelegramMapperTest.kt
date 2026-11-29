@@ -1,7 +1,11 @@
 package com.omnichat.app
 
 import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.integration.telegram.TelegramMediaDecoder
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
+import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.formatFileSize
+import com.omnichat.app.ui.chat.formatMediaDuration
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import io.github.tdlibandroid.ktx.TdException
@@ -91,5 +95,57 @@ class TelegramMapperTest {
 
         val unauthorized = TdException(401, "UNAUTHORIZED")
         assertTrue(TelegramMapper.formatTelegramError(unauthorized).contains("session expired"))
+    }
+
+    @Test
+    fun extractsRichPhotoDocumentVoiceAndAvatarMetadataAndDownsamplesSafely() {
+        val smallFile = TdApi.File(11, 2048L, 2048L, TdApi.LocalFile("/cache/small.jpg", true, true, false, true, 0L, 2048L, 2048L), null)
+        val largeFile = TdApi.File(12, 950000L, 950000L, TdApi.LocalFile("", true, true, false, false, 0L, 0L, 0L), null)
+        val sizes = arrayOf(
+            TdApi.PhotoSize("m", smallFile, 320, 240, intArrayOf()),
+            TdApi.PhotoSize("y", largeFile, 2560, 1920, intArrayOf())
+        )
+        val photoMsg = TdApi.Message().apply {
+            id = 500L
+            chatId = 10L
+            isOutgoing = false
+            date = 1764320010
+            content = TdApi.MessagePhoto(TdApi.Photo(false, null, sizes), null, TdApi.FormattedText("Sunset", emptyArray()), false, false, false)
+        }
+        val entity = TelegramMapper.mapMessageToEntity(photoMsg)
+        assertEquals(MessageMediaType.PHOTO.name, entity.mediaTypeName)
+        assertEquals(12, entity.mediaFileId)
+        org.junit.Assert.assertNull(entity.mediaLocalPath)
+        assertEquals(11, entity.mediaPreviewFileId)
+        assertEquals("/cache/small.jpg", entity.mediaPreviewLocalPath)
+        assertEquals("Sunset", entity.text)
+
+        val docFile = TdApi.File(21, 150_000L, 150_000L, null, null)
+        val docMsg = TdApi.Message().apply {
+            id = 501L
+            chatId = 10L
+            date = 1764320011
+            content = TdApi.MessageDocument(TdApi.Document("report.pdf", "application/pdf", null, null, docFile), TdApi.FormattedText("", emptyArray()))
+        }
+        val docEntity = TelegramMapper.mapMessageToEntity(docMsg)
+        assertEquals(MessageMediaType.DOCUMENT.name, docEntity.mediaTypeName)
+        assertEquals("report.pdf", docEntity.mediaFileName)
+        assertEquals("application/pdf", docEntity.mediaMimeType)
+        assertEquals(150_000L, docEntity.mediaSizeBytes)
+
+        val voiceMsg = TdApi.Message().apply {
+            id = 502L
+            chatId = 10L
+            date = 1764320012
+            content = TdApi.MessageVoiceNote(TdApi.VoiceNote(65, byteArrayOf(), "audio/ogg", null, TdApi.File(31, 40_000L, 40_000L, null, null)), TdApi.FormattedText("", emptyArray()), false)
+        }
+        val voiceEntity = TelegramMapper.mapMessageToEntity(voiceMsg)
+        assertEquals(MessageMediaType.VOICE_NOTE.name, voiceEntity.mediaTypeName)
+        assertEquals(65, voiceEntity.mediaDurationSecs)
+
+        assertEquals(4, TelegramMediaDecoder.computeInSampleSize(4000, 3000, 640))
+        assertEquals(1, TelegramMediaDecoder.computeInSampleSize(400, 300, 640))
+        assertEquals("146 KB", formatFileSize(150_000L))
+        assertEquals("1:05", formatMediaDuration(65))
     }
 }

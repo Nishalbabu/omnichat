@@ -2,7 +2,9 @@ package com.omnichat.app.integration.telegram
 
 import com.omnichat.app.data.local.entity.ConversationEntity
 import com.omnichat.app.data.local.entity.MessageEntity
+import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
+import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
@@ -32,8 +34,24 @@ data class TelegramUiState(
     val errorMessage: String? = null
 )
 
+data class TelegramFileState(
+    val fileId: Int,
+    val localPath: String? = null,
+    val isDownloading: Boolean = false,
+    val isCompleted: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val expectedBytes: Long = 0L
+) {
+    val progress: Float
+        get() = if (expectedBytes > 0L) {
+            (downloadedBytes.toFloat() / expectedBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+}
+
 /**
- * Pure mapper converting TDLib Chat, Message, and Error objects into Room entities.
+ * Pure mapper converting TDLib Chat, Message, Media, and Error objects into Room entities.
  */
 object TelegramMapper {
 
@@ -70,6 +88,129 @@ object TelegramMapper {
         }
     }
 
+    fun selectPhotoPreviewSize(sizes: Array<TdApi.PhotoSize>?): TdApi.PhotoSize? {
+        if (sizes.isNullOrEmpty()) return null
+        return sizes.firstOrNull { it.type == "m" || it.type == "x" }
+            ?: sizes.sortedBy { it.width * it.height }.firstOrNull { it.width >= 200 || it.height >= 200 }
+            ?: sizes.lastOrNull()
+    }
+
+    fun selectPhotoFullSize(sizes: Array<TdApi.PhotoSize>?): TdApi.PhotoSize? {
+        if (sizes.isNullOrEmpty()) return null
+        return sizes.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes.lastOrNull()
+    }
+
+    fun completedPathOf(file: TdApi.File?): String? {
+        val local = file?.local ?: return null
+        return if (local.isDownloadingCompleted && !local.path.isNullOrBlank()) {
+            local.path
+        } else {
+            null
+        }
+    }
+
+    fun extractMediaInfo(content: TdApi.MessageContent?): ChatMediaInfo? {
+        return when (content) {
+            is TdApi.MessagePhoto -> {
+                val preview = selectPhotoPreviewSize(content.photo?.sizes)
+                val full = selectPhotoFullSize(content.photo?.sizes)
+                val fullFile = full?.photo ?: preview?.photo
+                val previewFile = preview?.photo ?: fullFile
+                if (fullFile == null && previewFile == null) return null
+                ChatMediaInfo(
+                    type = MessageMediaType.PHOTO,
+                    fileId = fullFile?.id ?: 0,
+                    localPath = completedPathOf(fullFile),
+                    previewFileId = previewFile?.id ?: 0,
+                    previewLocalPath = completedPathOf(previewFile),
+                    mimeType = "image/jpeg",
+                    sizeBytes = (fullFile?.expectedSize ?: 0L).coerceAtLeast(fullFile?.size ?: 0L)
+                )
+            }
+            is TdApi.MessageDocument -> {
+                val doc = content.document ?: return null
+                val file = doc.document
+                val thumb = doc.thumbnail?.file
+                ChatMediaInfo(
+                    type = MessageMediaType.DOCUMENT,
+                    fileId = file?.id ?: 0,
+                    localPath = completedPathOf(file),
+                    previewFileId = thumb?.id ?: 0,
+                    previewLocalPath = completedPathOf(thumb),
+                    fileName = doc.fileName?.takeIf { it.isNotBlank() } ?: "Document",
+                    mimeType = doc.mimeType,
+                    sizeBytes = (file?.expectedSize ?: 0L).coerceAtLeast(file?.size ?: 0L)
+                )
+            }
+            is TdApi.MessageVoiceNote -> {
+                val voice = content.voiceNote ?: return null
+                val file = voice.voice
+                ChatMediaInfo(
+                    type = MessageMediaType.VOICE_NOTE,
+                    fileId = file?.id ?: 0,
+                    localPath = completedPathOf(file),
+                    fileName = "Voice message",
+                    mimeType = voice.mimeType?.takeIf { it.isNotBlank() } ?: "audio/ogg",
+                    sizeBytes = (file?.expectedSize ?: 0L).coerceAtLeast(file?.size ?: 0L),
+                    durationSecs = voice.duration.coerceAtLeast(0)
+                )
+            }
+            is TdApi.MessageAudio -> {
+                val audio = content.audio ?: return null
+                val file = audio.audio
+                val title = listOfNotNull(
+                    audio.performer?.takeIf { it.isNotBlank() },
+                    audio.title?.takeIf { it.isNotBlank() }
+                ).joinToString(" - ").ifBlank { audio.fileName ?: "Audio" }
+                val thumb = audio.albumCoverThumbnail?.file
+                ChatMediaInfo(
+                    type = MessageMediaType.AUDIO,
+                    fileId = file?.id ?: 0,
+                    localPath = completedPathOf(file),
+                    previewFileId = thumb?.id ?: 0,
+                    previewLocalPath = completedPathOf(thumb),
+                    fileName = title,
+                    mimeType = audio.mimeType,
+                    sizeBytes = (file?.expectedSize ?: 0L).coerceAtLeast(file?.size ?: 0L),
+                    durationSecs = audio.duration.coerceAtLeast(0)
+                )
+            }
+            is TdApi.MessageVideo -> {
+                val video = content.video ?: return null
+                val file = video.video
+                val thumb = video.thumbnail?.file
+                ChatMediaInfo(
+                    type = MessageMediaType.VIDEO,
+                    fileId = file?.id ?: 0,
+                    localPath = completedPathOf(file),
+                    previewFileId = thumb?.id ?: 0,
+                    previewLocalPath = completedPathOf(thumb),
+                    fileName = video.fileName?.takeIf { it.isNotBlank() } ?: "Video.mp4",
+                    mimeType = video.mimeType?.takeIf { it.isNotBlank() } ?: "video/mp4",
+                    sizeBytes = (file?.expectedSize ?: 0L).coerceAtLeast(file?.size ?: 0L),
+                    durationSecs = video.duration.coerceAtLeast(0)
+                )
+            }
+            is TdApi.MessageSticker -> {
+                val sticker = content.sticker ?: return null
+                val isWebp = sticker.format is TdApi.StickerFormatWebp
+                val file = sticker.sticker
+                val thumb = sticker.thumbnail?.file
+                val displayFile = if (isWebp) file else (thumb ?: file)
+                ChatMediaInfo(
+                    type = MessageMediaType.STICKER,
+                    fileId = if (isWebp) (displayFile?.id ?: 0) else 0,
+                    localPath = if (isWebp) completedPathOf(displayFile) else null,
+                    previewFileId = thumb?.id ?: if (isWebp) (file?.id ?: 0) else 0,
+                    previewLocalPath = completedPathOf(thumb) ?: if (isWebp) completedPathOf(file) else null,
+                    fileName = sticker.emoji?.takeIf { it.isNotBlank() } ?: "Sticker",
+                    mimeType = if (isWebp) "image/webp" else null
+                )
+            }
+            else -> null
+        }
+    }
+
     fun extractMessagePreview(content: TdApi.MessageContent?): String {
         return when (content) {
             is TdApi.MessageText -> content.text?.text?.takeIf { it.isNotBlank() } ?: "[Empty text]"
@@ -83,18 +224,25 @@ object TelegramMapper {
             }
             is TdApi.MessageDocument -> {
                 val caption = content.caption?.text?.takeIf { it.isNotBlank() }
-                if (caption != null) "[Document] $caption" else "[Document]"
+                val fileName = content.document?.fileName?.takeIf { it.isNotBlank() }
+                val detail = caption ?: fileName
+                if (detail != null) "[Document] $detail" else "[Document]"
             }
             is TdApi.MessageAudio -> {
                 val caption = content.caption?.text?.takeIf { it.isNotBlank() }
-                if (caption != null) "[Audio] $caption" else "[Audio]"
+                val title = content.audio?.title?.takeIf { it.isNotBlank() } ?: content.audio?.fileName
+                val detail = caption ?: title
+                if (detail != null) "[Audio] $detail" else "[Audio]"
             }
             is TdApi.MessageVoiceNote -> {
                 val caption = content.caption?.text?.takeIf { it.isNotBlank() }
                 if (caption != null) "[Voice note] $caption" else "[Voice note]"
             }
             is TdApi.MessageAnimation -> "[GIF]"
-            is TdApi.MessageSticker -> "[Sticker]"
+            is TdApi.MessageSticker -> {
+                val emoji = content.sticker?.emoji?.takeIf { it.isNotBlank() }
+                if (emoji != null) "$emoji [Sticker]" else "[Sticker]"
+            }
             is TdApi.MessageLocation -> "[Location]"
             is TdApi.MessageContact -> "[Contact]"
             is TdApi.MessageCall -> "[Call]"
@@ -116,6 +264,7 @@ object TelegramMapper {
         } else {
             "No messages yet"
         }
+        val avatarSmall = chat.photo?.small
 
         return ConversationEntity(
             id = conversationIdFor(chat.id),
@@ -130,7 +279,9 @@ object TelegramMapper {
             isPinned = false,
             isArchived = false,
             originName = DataOriginLabel.INTEGRATION.name,
-            notificationKey = null
+            notificationKey = null,
+            avatarFileId = avatarSmall?.id ?: 0,
+            avatarLocalPath = completedPathOf(avatarSmall)
         )
     }
 
@@ -154,16 +305,35 @@ object TelegramMapper {
             }
         }
         val errorReason = (message.sendingState as? TdApi.MessageSendingStateFailed)?.error?.message
+        val media = extractMediaInfo(message.content)
+        val bodyText = when (val c = message.content) {
+            is TdApi.MessagePhoto -> c.caption?.text?.trim().orEmpty()
+            is TdApi.MessageVideo -> c.caption?.text?.trim().orEmpty()
+            is TdApi.MessageDocument -> c.caption?.text?.trim().orEmpty()
+            is TdApi.MessageAudio -> c.caption?.text?.trim().orEmpty()
+            is TdApi.MessageVoiceNote -> c.caption?.text?.trim().orEmpty()
+            else -> extractMessagePreview(c)
+        }
+
         return MessageEntity(
             id = "$TG_MSG_PREFIX${message.chatId}_${message.id}",
             conversationId = conversationIdFor(message.chatId),
-            text = extractMessagePreview(message.content),
+            text = bodyText,
             timestampLabel = formatTime(millis),
             sortTimestampMillis = millis,
             isOutgoing = message.isOutgoing,
             originName = DataOriginLabel.INTEGRATION.name,
             deliveryStatusName = deliveryStatus.name,
-            errorReason = errorReason
+            errorReason = errorReason,
+            mediaTypeName = (media?.type ?: MessageMediaType.NONE).name,
+            mediaFileId = media?.fileId ?: 0,
+            mediaLocalPath = media?.localPath,
+            mediaPreviewFileId = media?.previewFileId ?: 0,
+            mediaPreviewLocalPath = media?.previewLocalPath,
+            mediaFileName = media?.fileName,
+            mediaMimeType = media?.mimeType,
+            mediaSizeBytes = media?.sizeBytes ?: 0L,
+            mediaDurationSecs = media?.durationSecs ?: 0
         )
     }
 

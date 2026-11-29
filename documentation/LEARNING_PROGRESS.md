@@ -3,7 +3,7 @@
 Tracking what you have learned, implemented, and what remains for hands-on device practice.
 
 ## Current Stage
-- **Focused Telegram (TDLib) Client + Productivity Tools:** Transitioned to a pure Telegram client using official TDLib (`io.github.tdlib-android:0.1.3`), Telegram-first onboarding, quote replies, real `Sent`/`Read` status tracking, Photo/Document attachment uploads, Saved Messages, Follow-up Reminders, Unified Search, and Dark/Light themes. Verified (`Debug` + `Release` R8) with `22` passing JVM unit tests.
+- **Current Stage:** Transitioned to a pure **Telegram (TDLib)** client with rich media & file viewing (`MIGRATION_2_3`, 16 MiB LRU downsampled photo decoding, prioritized `DownloadFile` + throttled `UpdateFile`, `MediaPlayer` voice/audio player, `FileProvider` document viewing, quote replies, real `Sent`/`Read` status tracking, optimistic media uploads, Saved Messages, Reminders, and Dark/Light themes). Verified (`Debug` + `Release` R8) with `23` passing JVM unit tests.
 
 ## What Has Been Covered in Learning Notes
 - **Environment & Project Structure:** [01-environment-setup.md](../learning-notes/01-environment-setup.md), [01-project-structure.md](../learning-notes/01-project-structure.md), [02-task-1.1-initial-android-project.md](../learning-notes/02-task-1.1-initial-android-project.md), [03-task-1.2-apk-build-and-logcat.md](../learning-notes/03-task-1.2-apk-build-and-logcat.md)
@@ -13,6 +13,7 @@ Tracking what you have learned, implemented, and what remains for hands-on devic
 - **Android Notifications & RemoteInput:** [10-milestone-06-notifications-and-remoteinput.md](../learning-notes/10-milestone-06-notifications-and-remoteinput.md)
 - **Telegram TDLib Integration:** [12-milestone-07-telegram-tdlib.md](../learning-notes/12-milestone-07-telegram-tdlib.md)
 - **Unified Messaging Router, Room `MIGRATION_1_2` & Slack Web API:** [13-milestone-08-09-messaging-and-slack.md](../learning-notes/13-milestone-08-09-messaging-and-slack.md)
+- **Rich Telegram Media & LRU Caching:** [14-telegram-rich-media-optimization.md](../learning-notes/14-telegram-rich-media-optimization.md)
 - **Productivity, Keystore & Release:** [11-milestone-10-12-features-security-release.md](../learning-notes/11-milestone-10-12-features-security-release.md)
 
 ## Next Hands-On Practice for You

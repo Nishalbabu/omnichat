@@ -44,6 +44,9 @@ interface ConversationDao {
     @Query("UPDATE conversations SET unreadCount = 0 WHERE id = :id")
     suspend fun markRead(id: String)
 
+    @Query("UPDATE conversations SET avatarLocalPath = :localPath WHERE avatarFileId = :fileId AND :fileId > 0")
+    suspend fun updateAvatarLocalPath(fileId: Int, localPath: String)
+
     @Query("DELETE FROM conversations WHERE originName = :originName")
     suspend fun deleteByOrigin(originName: String)
 
@@ -89,13 +92,14 @@ interface MessageDao {
         WHERE id LIKE 'out_%'
         AND conversationId = :conversationId
         AND isOutgoing = 1
-        AND text = :text
+        AND (text = :text OR (mediaTypeName != 'NONE' AND mediaTypeName = :mediaTypeName))
         AND ABS(sortTimestampMillis - :timestampMillis) < 120000
         """
     )
     suspend fun deleteMatchingOptimisticOutgoing(
         conversationId: String,
         text: String,
+        mediaTypeName: String,
         timestampMillis: Long
     )
 
@@ -125,6 +129,12 @@ interface MessageDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE conversationId = :conversationId AND text = :text AND sortTimestampMillis = :timestampMillis)")
     suspend fun existsDuplicate(conversationId: String, text: String, timestampMillis: Long): Boolean
+
+    @Query("UPDATE messages SET mediaLocalPath = :localPath WHERE mediaFileId = :fileId AND :fileId > 0")
+    suspend fun updateMediaLocalPath(fileId: Int, localPath: String)
+
+    @Query("UPDATE messages SET mediaPreviewLocalPath = :localPath WHERE mediaPreviewFileId = :fileId AND :fileId > 0")
+    suspend fun updateMediaPreviewLocalPath(fileId: Int, localPath: String)
 
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND isOutgoing = 1 AND deliveryStatusName = 'SENT'")
     suspend fun getSentOutgoingMessages(conversationId: String): List<MessageEntity>
