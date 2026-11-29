@@ -67,7 +67,13 @@ class TelegramIntegrationManager(
     private var errorsJob: Job? = null
 
     init {
-        refreshCredentialStatus()
+        val hasHint = credentialsStore.hasStoredCredentialsHint()
+        if (hasHint) {
+            _state.update { it.copy(hasCredentials = true, authStep = TelegramAuthStep.Initializing) }
+        }
+        scope.launch {
+            refreshCredentialStatus()
+        }
     }
 
     fun refreshCredentialStatus() {

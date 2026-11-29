@@ -55,27 +55,38 @@ fun InboxTopBar(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "syncSpin")
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "refreshSpin"
-    )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "statusPulse"
-    )
-
     val isConnected = connectionLabel.equals("Connected", ignoreCase = true)
+    val spinAngle = if (isSyncing) {
+        val spinTransition = rememberInfiniteTransition(label = "syncSpin")
+        val angle by spinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "refreshSpin"
+        )
+        angle
+    } else {
+        0f
+    }
+    val pulseAlpha = if (!isConnected) {
+        val pulseTransition = rememberInfiniteTransition(label = "statusPulseTransition")
+        val alpha by pulseTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 750),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "statusPulse"
+        )
+        alpha
+    } else {
+        1f
+    }
+
     val dotColor = if (isConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
     val statusLine = buildString {
         append(connectionLabel)

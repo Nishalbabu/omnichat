@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -95,7 +94,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,7 +113,6 @@ import com.omnichat.app.ui.theme.IosReplyIcon
 import com.omnichat.app.ui.theme.OmniChatColors
 import com.omnichat.app.ui.theme.springClickable
 import java.io.File
-import kotlin.math.roundToInt
 
 /**
  * Authentic iOS 18 Chat navigation bar:
@@ -485,7 +482,7 @@ fun MessageBubble(
         }
 
         val bubbleModifier = Modifier
-            .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+            .graphicsLayer { translationX = animatedOffsetX }
             .widthIn(max = 304.dp)
             .clip(bubbleShape)
             .then(

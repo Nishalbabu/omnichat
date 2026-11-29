@@ -25,6 +25,16 @@ class TelegramCredentialsStore(
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * Fast non-blocking check avoiding Keystore IPC on cold UI startup.
+     */
+    fun hasStoredCredentialsHint(): Boolean {
+        if (BuildConfig.TELEGRAM_API_ID > 0 && BuildConfig.TELEGRAM_API_HASH.trim().isNotEmpty()) {
+            return true
+        }
+        return prefs.getInt(KEY_API_ID, 0) > 0 && !prefs.getString(KEY_API_HASH_ENC, null).isNullOrBlank()
+    }
+
     fun loadCredentials(): TelegramApiCredentials {
         val buildApiId = BuildConfig.TELEGRAM_API_ID
         val buildApiHash = BuildConfig.TELEGRAM_API_HASH.trim()

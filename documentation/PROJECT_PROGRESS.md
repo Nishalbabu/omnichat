@@ -15,6 +15,8 @@
 | **Milestone 12: Release Preparation** | 🔄 Build Ready / ⏳ Signing & Device QA Pending | Original Luma adaptive + monochrome vector icons (`ic_launcher`), R8 + resource shrinking + `lintVitalRelease` verified (`assembleRelease` passing), `RELEASE_CHECKLIST.md`. Keystore signing & legal sign-off remain pre-release. |
 
 ## Verified Build & Test Status
-- `.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease --no-daemon`: **PASSED** (`96 actionable tasks`, `0` errors, `0` Kotlin compiler warnings, `7m 34s`).
+- `.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease --no-daemon`: **PASSED** (`96 actionable tasks`, `0` errors, `0` Kotlin compiler warnings, `10m 29s`).
 - **JVM Unit Tests:** `24` tests run (`InboxFilterTest`: 9, `TelegramMapperTest`: 6, `OutgoingMessageRouterTest`: 5, `OmniChatModelAndMapperTest`: 4) — `0` skipped, `0` failures, `0` errors.
-- **Physical Device Status:** Prior pagination build launched cleanly on **CPH2341 (`9d928bef`, Android 13)** (`PID: 26209`, `TotalTime: 2980 ms`). Re-installing the final **Luma iOS 18** APK awaits reconnecting the USB device (`adb devices` currently empty).
+- **Physical Device Launch (`CPH2341` / `9d928bef`, Android 13):**
+  - Latest **Luma iOS 18** APK (`app-debug.apk`) installed cleanly (`Performing Streamed Install -> Success`) and cold-launched (`Status: ok`, `LaunchState: COLD`, `TotalTime: 2020 ms`, `PID: 15958`) with zero crashes or Room/SQLite errors.
+  - Verified live multi-page TDLib history sync (`page=0..6` streaming `537` past messages in ~`1.5s`) and `0` idle background frame redraws (`Total frames rendered: 0`, `Janky frames: 0 (0.00%)`) after moving Keystore/TDLib init onto `Dispatchers.IO` and gating header animations.
