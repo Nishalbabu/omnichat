@@ -63,7 +63,7 @@ private val OmniChatLightColorScheme = lightColorScheme(
     secondaryContainer = Color(0xFFE7E6FA),
     onSecondaryContainer = Color(0xFF1E1C66),
 
-    tertiary = Color(0xFF28CD41),
+    tertiary = Color(0xFF34C759),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFDDF9E2),
     onTertiaryContainer = Color(0xFF083913),
@@ -79,10 +79,10 @@ private val OmniChatLightColorScheme = lightColorScheme(
     surfaceContainerLowest = OmniChatColors.LightSurface,
     surfaceContainerLow = OmniChatColors.LightSurface,
     surfaceContainer = OmniChatColors.LightSurfaceVariant,
-    surfaceContainerHigh = Color(0xFFE0E0E8),
-    surfaceContainerHighest = Color(0xFFD5D5DF),
+    surfaceContainerHigh = Color(0xFFDADAE0),
+    surfaceContainerHighest = Color(0xFFD1D1D6),
 
-    outline = Color(0xFFC5C5CD),
+    outline = Color(0xFFB8B8BE),
     outlineVariant = OmniChatColors.LightBorderSubtle,
 
     error = Color(0xFFFF3B30),
@@ -92,52 +92,52 @@ private val OmniChatLightColorScheme = lightColorScheme(
 )
 
 /**
- * Smooth iOS-inspired continuous rounded geometry across grouped cards, pills, and bubbles.
+ * Continuous rounded squircle geometry matching iOS 18 grouped cards, controls, and dialogs.
  */
 val OmniChatShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp)
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 val OmniChatTypography = Typography(
     headlineLarge = TextStyle(
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.6).sp
+        letterSpacing = (-0.7).sp
     ),
     titleLarge = TextStyle(
         fontSize = 20.sp,
-        lineHeight = 26.sp,
+        lineHeight = 25.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.3).sp
+        letterSpacing = (-0.35).sp
     ),
     titleMedium = TextStyle(
-        fontSize = 16.sp,
+        fontSize = 16.5.sp,
         lineHeight = 21.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.1).sp
+        letterSpacing = (-0.2).sp
     ),
     titleSmall = TextStyle(
-        fontSize = 14.sp,
+        fontSize = 14.5.sp,
         lineHeight = 19.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.sp
-    ),
-    bodyLarge = TextStyle(
-        fontSize = 15.5.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.Normal,
         letterSpacing = (-0.1).sp
     ),
+    bodyLarge = TextStyle(
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = (-0.15).sp
+    ),
     bodyMedium = TextStyle(
-        fontSize = 14.sp,
+        fontSize = 14.5.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Normal,
-        letterSpacing = 0.sp
+        letterSpacing = (-0.1).sp
     ),
     bodySmall = TextStyle(
         fontSize = 12.5.sp,
@@ -149,7 +149,7 @@ val OmniChatTypography = Typography(
         fontSize = 13.5.sp,
         lineHeight = 18.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.sp
+        letterSpacing = (-0.05).sp
     ),
     labelMedium = TextStyle(
         fontSize = 12.sp,
@@ -159,9 +159,9 @@ val OmniChatTypography = Typography(
     ),
     labelSmall = TextStyle(
         fontSize = 11.sp,
-        lineHeight = 14.sp,
+        lineHeight = 13.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 0.1.sp
+        letterSpacing = 0.05.sp
     )
 )
 

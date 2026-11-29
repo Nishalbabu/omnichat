@@ -1,18 +1,19 @@
 package com.omnichat.app.ui.inbox
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,153 +26,207 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.theme.OmniChatTheme
 import com.omnichat.app.ui.theme.springClickable
 
 /**
- * Clean iOS-inspired Telegram conversation row featuring circular avatar, spring press motion,
- * tabular timestamp, animated unread pill, and pin toggle.
+ * Full-bleed iOS 18 Messages / Telegram conversation row:
+ * - Subtle blue unread indicator dot on left edge
+ * - Large crisp circular contact photo or Apple-style gradient monogram
+ * - Contact title, subtle category badge, right timestamp & chevron
+ * - 2-line preview, subtle pinned indicator, animated unread badge
+ * - Spring press feedback + long-press haptic context menu
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConversationCard(
     conversation: ConversationItem,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val hasUnread = conversation.unreadCount > 0
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            conversation.isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            hasUnread -> MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-            else -> MaterialTheme.colorScheme.outlineVariant
-        },
-        label = "cardBorderColor"
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val rowScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "rowPressScale"
     )
 
-    Surface(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .springClickable(pressedScale = 0.975f, onClick = onClick)
-            .clip(MaterialTheme.shapes.large),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.8.dp, borderColor)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ContactAvatar(
-                initials = conversation.avatarInitials,
-                platform = conversation.platform,
-                avatarLocalPath = conversation.avatarLocalPath,
-                modifier = Modifier.size(52.dp)
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ContactNameText(
-                            name = conversation.contactName,
-                            hasUnread = hasUnread,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (conversation.category != ConversationCategory.PERSONAL) {
-                            val badge = if (conversation.category == ConversationCategory.GROUPS) "Group" else "Channel"
-                            Surface(
-                                shape = MaterialTheme.shapes.extraSmall,
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = badge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
+            .graphicsLayer {
+                scaleX = rowScale
+                scaleY = rowScale
+            }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (onLongPress != null) {
+                        onLongPress()
+                    } else {
+                        onTogglePin()
                     }
+                }
+            )
+            .padding(start = 6.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Authentic iOS Messages unread dot column
+        Box(
+            modifier = Modifier.width(12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = hasUnread,
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+        }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+        ContactAvatar(
+            initials = conversation.avatarInitials,
+            platform = conversation.platform,
+            avatarLocalPath = conversation.avatarLocalPath,
+            modifier = Modifier.size(54.dp)
+        )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        ConversationTimestamp(
-                            timestamp = conversation.timestamp,
-                            hasUnread = hasUnread
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(16.dp)
-                        )
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ContactNameText(
+                        name = conversation.contactName,
+                        hasUnread = hasUnread,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (conversation.category != ConversationCategory.PERSONAL) {
+                        val badge = if (conversation.category == ConversationCategory.GROUPS) "Group" else "Channel"
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
+                        ) {
+                            Text(
+                                text = badge,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    MessagePreviewText(
-                        message = conversation.lastMessage,
-                        hasUnread = hasUnread,
-                        modifier = Modifier.weight(1f)
+                    ConversationTimestamp(
+                        timestamp = conversation.timestamp,
+                        hasUnread = hasUnread
                     )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.height(3.dp))
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PinToggleButton(
-                            isPinned = conversation.isPinned,
-                            onClick = onTogglePin
-                        )
-                        AnimatedVisibility(
-                            visible = hasUnread,
-                            enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
-                            exit = scaleOut() + fadeOut()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MessagePreviewText(
+                    message = conversation.lastMessage,
+                    hasUnread = hasUnread,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (conversation.isPinned) {
+                        Surface(
+                            modifier = Modifier.springClickable(pressedScale = 0.9f, onClick = onTogglePin),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                         ) {
-                            UnreadBadge(count = conversation.unreadCount)
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Pinned",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(11.dp)
+                            )
                         }
+                    }
+                    AnimatedVisibility(
+                        visible = hasUnread,
+                        enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                        exit = scaleOut() + fadeOut()
+                    ) {
+                        UnreadBadge(count = conversation.unreadCount)
                     }
                 }
             }
@@ -180,7 +235,7 @@ fun ConversationCard(
 }
 
 /**
- * Smooth circular avatar showing cached Telegram contact/group photo or crisp initials.
+ * Circular contact avatar with Telegram photo or smooth Apple Contacts-style gradient monogram.
  */
 @Composable
 fun ContactAvatar(
@@ -189,15 +244,25 @@ fun ContactAvatar(
     avatarLocalPath: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val style = platformVisualStyle(platform)
     val avatarBitmap = rememberTelegramBitmap(avatarLocalPath, maxDimPx = 160)
+    val monogramBrush = remember(initials) {
+        val hash = initials.hashCode() and 0x7FFFFFFF
+        val palettes = listOf(
+            listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF)),
+            listOf(Color(0xFF7D7AFF), Color(0xFF5E5CE6)),
+            listOf(Color(0xFF63E6BE), Color(0xFF30D158)),
+            listOf(Color(0xFFFFB340), Color(0xFFFF9500)),
+            listOf(Color(0xFFA0A8B8), Color(0xFF6E7787))
+        )
+        val pair = palettes[hash % palettes.size]
+        Brush.linearGradient(colors = pair)
+    }
 
     Box(
         modifier = modifier
-            .size(48.dp)
+            .size(50.dp)
             .clip(CircleShape)
-            .background(style.badgeBackground)
-            .border(0.8.dp, style.accentColor.copy(alpha = 0.35f), CircleShape),
+            .background(monogramBrush),
         contentAlignment = Alignment.Center
     ) {
         if (avatarBitmap != null) {
@@ -210,8 +275,9 @@ fun ContactAvatar(
         } else {
             Text(
                 text = initials,
-                style = MaterialTheme.typography.titleMedium,
-                color = style.badgeForeground
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
             )
         }
     }
@@ -225,10 +291,10 @@ fun ContactNameText(
 ) {
     Text(
         text = name,
-        style = MaterialTheme.typography.titleMedium.copy(
-            fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.SemiBold
-        ),
-        color = MaterialTheme.colorScheme.onSurface,
+        fontSize = 16.sp,
+        fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
+        letterSpacing = (-0.25).sp,
+        color = MaterialTheme.colorScheme.onBackground,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
@@ -243,7 +309,8 @@ fun ConversationTimestamp(
 ) {
     Text(
         text = timestamp,
-        style = MaterialTheme.typography.labelMedium,
+        fontSize = 13.sp,
+        fontWeight = if (hasUnread) FontWeight.Medium else FontWeight.Normal,
         color = if (hasUnread) {
             MaterialTheme.colorScheme.primary
         } else {
@@ -261,13 +328,14 @@ fun MessagePreviewText(
 ) {
     Text(
         text = message,
-        style = MaterialTheme.typography.bodyMedium,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
         color = if (hasUnread) {
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
+            MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f)
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        maxLines = 1,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
     )
@@ -289,47 +357,9 @@ fun UnreadBadge(
     ) {
         Text(
             text = badgeText,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-        )
-    }
-}
-
-@Composable
-fun PinToggleButton(
-    isPinned: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val containerColor by animateColorAsState(
-        targetValue = if (isPinned) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-        },
-        label = "pinBg"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (isPinned) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        label = "pinFg"
-    )
-
-    Surface(
-        modifier = modifier
-            .springClickable(pressedScale = 0.92f, onClick = onClick)
-            .clip(MaterialTheme.shapes.extraSmall),
-        shape = MaterialTheme.shapes.extraSmall,
-        color = containerColor
-    ) {
-        Text(
-            text = if (isPinned) "Pinned" else "Pin",
-            style = MaterialTheme.typography.labelSmall,
-            color = textColor,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
         )
     }
@@ -343,7 +373,7 @@ private fun ConversationCardStatesPreview() {
             id = "tg_1",
             contactName = "Aarav Mehta",
             avatarInitials = "AM",
-            lastMessage = "Sent the updated sketch.",
+            lastMessage = "Sent the updated Luma iOS 18 prototype.",
             timestamp = "14:22",
             sortTimestampMillis = 3L,
             unreadCount = 2,
@@ -360,12 +390,7 @@ private fun ConversationCardStatesPreview() {
             unreadCount = 128,
             category = ConversationCategory.GROUPS
         )
-        Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.background)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.background(MaterialTheme.colorScheme.background)) {
             ConversationCard(conversation = c1, onClick = {}, onTogglePin = {})
             ConversationCard(conversation = c2, onClick = {}, onTogglePin = {})
         }

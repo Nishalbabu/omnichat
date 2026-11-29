@@ -9,11 +9,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,32 +42,27 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DateRange
-import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -73,14 +73,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -92,12 +108,20 @@ import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.inbox.ContactAvatar
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
+import com.omnichat.app.ui.theme.Ios18ActionSheet
+import com.omnichat.app.ui.theme.Ios18AlertDialog
+import com.omnichat.app.ui.theme.Ios18SheetAction
+import com.omnichat.app.ui.theme.IosReplyIcon
 import com.omnichat.app.ui.theme.OmniChatColors
 import com.omnichat.app.ui.theme.springClickable
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
- * Compact iOS-inspired Telegram chat navigation bar maximizing vertical message space.
+ * Authentic iOS 18 Chat navigation bar:
+ * - Left System Blue "< Chats" back button
+ * - Centered compact circular avatar, bold contact name, and subtitle
+ * - Right frosted circular action pill triggering an iOS 18 Action Sheet
  */
 @Composable
 fun ChatTopBar(
@@ -108,116 +132,136 @@ fun ChatTopBar(
     onToggleArchive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val chatTypeSubtitle = when (conversation.category) {
-        ConversationCategory.PERSONAL -> "Telegram"
-        ConversationCategory.GROUPS -> "Group Chat"
-        ConversationCategory.WORK -> "Channel"
+    var showMoreSheet by remember { mutableStateOf(false) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+    val chatTypeSubtitle = buildString {
+        append(
+            when (conversation.category) {
+                ConversationCategory.PERSONAL -> "Telegram"
+                ConversationCategory.GROUPS -> "Group Chat"
+                ConversationCategory.WORK -> "Channel"
+            }
+        )
+        if (conversation.isPinned) append(" • Pinned")
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+        color = headerBg
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 6.dp, vertical = 7.dp)
             ) {
-                IconButton(onClick = onBackClick) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .clip(CircleShape)
+                        .springClickable(pressedScale = 0.92f, onClick = onBackClick)
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                         contentDescription = "Back to chats",
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = "Chats",
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                ContactAvatar(
-                    initials = conversation.avatarInitials,
-                    platform = conversation.platform,
-                    avatarLocalPath = conversation.avatarLocalPath,
-                    modifier = Modifier.size(38.dp)
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 82.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    ContactAvatar(
+                        initials = conversation.avatarInitials,
+                        platform = conversation.platform,
+                        avatarLocalPath = conversation.avatarLocalPath,
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = conversation.contactName,
-                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = chatTypeSubtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Text(
+                        text = chatTypeSubtitle,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .size(32.dp)
+                        .springClickable(pressedScale = 0.88f) { showMoreSheet = true },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Chat actions",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
-                        if (conversation.isPinned) {
-                            Text(
-                                text = "• Pinned",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
                     }
                 }
-
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .springClickable(pressedScale = 0.92f, onClick = onTogglePin)
-                        .clip(MaterialTheme.shapes.small)
-                ) {
-                    Text(
-                        text = if (conversation.isPinned) "Unpin" else "Pin",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (conversation.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .springClickable(pressedScale = 0.92f, onClick = onToggleArchive)
-                        .clip(MaterialTheme.shapes.small)
-                ) {
-                    Text(
-                        text = if (conversation.isArchived) "Restore" else "Archive",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
-
-                IconButton(onClick = onScheduleReminderClick) {
-                    Icon(
-                        imageVector = Icons.Rounded.DateRange,
-                        contentDescription = "Schedule follow-up reminder",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
             }
-            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            )
         }
+    }
+
+    if (showMoreSheet) {
+        Ios18ActionSheet(
+            title = conversation.contactName,
+            subtitle = chatTypeSubtitle,
+            actions = listOf(
+                Ios18SheetAction(
+                    label = if (conversation.isPinned) "Unpin Conversation" else "Pin Conversation",
+                    onClick = onTogglePin
+                ),
+                Ios18SheetAction(
+                    label = "Schedule Follow-Up Reminder",
+                    onClick = onScheduleReminderClick
+                ),
+                Ios18SheetAction(
+                    label = if (conversation.isArchived) "Restore to Chats" else "Archive Conversation",
+                    isDestructive = !conversation.isArchived,
+                    onClick = onToggleArchive
+                )
+            ),
+            onDismiss = { showMoreSheet = false }
+        )
     }
 }
 
 /**
- * Centered iOS-style pill header marking calendar day changes cleanly in the timeline.
+ * Centered iOS 18 date pill header marking calendar day changes in the message timeline.
  */
 @Composable
 fun ChatDateSeparator(
@@ -230,24 +274,97 @@ fun ChatDateSeparator(
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private class IosBubbleShape(
+    private val isOutgoing: Boolean,
+    private val isGroupedWithPrev: Boolean,
+    private val isGroupedWithNext: Boolean
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val tailPx = with(density) { if (!isGroupedWithNext) 6.dp.toPx() else 0f }
+        val rLarge = with(density) { 19.dp.toPx() }
+        val rTight = with(density) { 5.dp.toPx() }
+        val w = size.width
+        val h = size.height
+
+        if (isGroupedWithNext) {
+            val left = 0f
+            val right = w
+            val topLeft = CornerRadius(if (!isOutgoing && isGroupedWithPrev) rTight else rLarge)
+            val topRight = CornerRadius(if (isOutgoing && isGroupedWithPrev) rTight else rLarge)
+            val bottomLeft = CornerRadius(if (!isOutgoing) rTight else rLarge)
+            val bottomRight = CornerRadius(if (isOutgoing) rTight else rLarge)
+            return Outline.Rounded(
+                RoundRect(
+                    left = left,
+                    top = 0f,
+                    right = right,
+                    bottom = h,
+                    topLeftCornerRadius = topLeft,
+                    topRightCornerRadius = topRight,
+                    bottomRightCornerRadius = bottomRight,
+                    bottomLeftCornerRadius = bottomLeft
+                )
             )
         }
+
+        val bodyLeft = if (isOutgoing) 0f else tailPx
+        val bodyRight = if (isOutgoing) w - tailPx else w
+        val radius = rLarge.coerceAtMost((bodyRight - bodyLeft) / 2f).coerceAtMost(h / 2f)
+        val topInner = if (isGroupedWithPrev) rTight.coerceAtMost(h / 2f) else radius
+
+        val path = if (isOutgoing) {
+            Path().apply {
+                moveTo(bodyLeft + radius, 0f)
+                lineTo(bodyRight - topInner, 0f)
+                quadraticTo(bodyRight, 0f, bodyRight, topInner)
+                lineTo(bodyRight, h - radius * 0.85f)
+                // iMessage-style right bottom tail curve
+                cubicTo(bodyRight, h - tailPx * 0.2f, w, h, w, h)
+                cubicTo(w - tailPx * 0.85f, h, bodyRight - tailPx * 1.1f, h - tailPx * 0.35f, bodyRight - radius * 0.55f, h)
+                lineTo(bodyLeft + radius, h)
+                quadraticTo(bodyLeft, h, bodyLeft, h - radius)
+                lineTo(bodyLeft, radius)
+                quadraticTo(bodyLeft, 0f, bodyLeft + radius, 0f)
+                close()
+            }
+        } else {
+            Path().apply {
+                moveTo(bodyLeft + topInner, 0f)
+                lineTo(bodyRight - radius, 0f)
+                quadraticTo(bodyRight, 0f, bodyRight, radius)
+                lineTo(bodyRight, h - radius)
+                quadraticTo(bodyRight, h, bodyRight - radius, h)
+                lineTo(bodyLeft + radius * 0.55f, h)
+                // iMessage-style left bottom tail curve
+                cubicTo(bodyLeft + tailPx * 1.1f, h - tailPx * 0.35f, tailPx * 0.85f, h, 0f, h)
+                cubicTo(0f, h, bodyLeft, h - tailPx * 0.2f, bodyLeft, h - radius * 0.85f)
+                lineTo(bodyLeft, topInner)
+                quadraticTo(bodyLeft, 0f, bodyLeft + topInner, 0f)
+                close()
+            }
+        }
+        return Outline.Generic(path)
     }
 }
 
 /**
- * Grouped iOS-inspired Telegram bubble supporting smart corner chaining, media, voice playback,
- * quote replies, Sent/Read ticks, and failure retry.
+ * Pure iOS 18 Messages / Telegram bubble with curved Bezier tails, subtle vibrancy gradient,
+ * swipe-left-to-reply gesture with haptic snap, and long-press haptic context overlay support.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
     message: ChatMessage,
@@ -264,16 +381,31 @@ fun MessageBubble(
     onRequestDownload: ((Int) -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isFailed = message.deliveryStatus == MessageDeliveryStatus.FAILED
     val alignment = if (message.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 46.dp.toPx() }
+    val maxSwipePx = with(density) { 64.dp.toPx() }
 
-    val containerColor = when {
-        isFailed -> MaterialTheme.colorScheme.errorContainer
-        message.isOutgoing -> if (isDarkTheme) OmniChatColors.OutgoingBubbleDark else OmniChatColors.OutgoingBubbleLight
-        else -> MaterialTheme.colorScheme.surfaceVariant
+    var dragOffsetPx by remember(message.id) { mutableFloatStateOf(0f) }
+    var triggeredSwipeHaptic by remember(message.id) { mutableStateOf(false) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = dragOffsetPx,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "swipeReplyOffset"
+    )
+
+    val outgoingBrush = if (isDarkTheme) {
+        Brush.linearGradient(listOf(OmniChatColors.OutgoingBubbleDark, OmniChatColors.OutgoingBubbleDarkEnd))
+    } else {
+        Brush.linearGradient(listOf(OmniChatColors.OutgoingBubbleLight, OmniChatColors.OutgoingBubbleLightEnd))
     }
+    val incomingColor = if (isDarkTheme) OmniChatColors.IncomingBubbleDark else OmniChatColors.IncomingBubbleLight
+
     val textColor = when {
         isFailed -> MaterialTheme.colorScheme.onErrorContainer
         message.isOutgoing -> Color.White
@@ -281,42 +413,110 @@ fun MessageBubble(
     }
     val metaColor = when {
         isFailed -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
-        message.isOutgoing -> Color.White.copy(alpha = 0.78f)
+        message.isOutgoing -> Color.White.copy(alpha = 0.76f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val bubbleShape = if (message.isOutgoing) {
-        RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = if (isGroupedWithPrev) 7.dp else 20.dp,
-            bottomStart = 20.dp,
-            bottomEnd = if (isGroupedWithNext) 7.dp else 5.dp
-        )
-    } else {
-        RoundedCornerShape(
-            topStart = if (isGroupedWithPrev) 7.dp else 20.dp,
-            topEnd = 20.dp,
-            bottomStart = if (isGroupedWithNext) 7.dp else 5.dp,
-            bottomEnd = 20.dp
+    val bubbleShape = remember(message.isOutgoing, isGroupedWithPrev, isGroupedWithNext) {
+        IosBubbleShape(
+            isOutgoing = message.isOutgoing,
+            isGroupedWithPrev = isGroupedWithPrev,
+            isGroupedWithNext = isGroupedWithNext
         )
     }
 
+    val tailPadStart = if (!message.isOutgoing && !isGroupedWithNext) 6.dp else 0.dp
+    val tailPadEnd = if (message.isOutgoing && !isGroupedWithNext) 6.dp else 0.dp
     val isStickerOnly = message.media?.type == MessageMediaType.STICKER && message.text.isBlank()
 
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (onReplyClick != null) {
+                    Modifier.pointerInput(message.id) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { triggeredSwipeHaptic = false },
+                            onHorizontalDrag = { _, dragAmount ->
+                                val next = (dragOffsetPx + dragAmount).coerceIn(-maxSwipePx, 0f)
+                                dragOffsetPx = next
+                                if (!triggeredSwipeHaptic && -next >= swipeThresholdPx) {
+                                    triggeredSwipeHaptic = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            },
+                            onDragEnd = {
+                                if (-dragOffsetPx >= swipeThresholdPx) {
+                                    onReplyClick()
+                                }
+                                dragOffsetPx = 0f
+                            },
+                            onDragCancel = { dragOffsetPx = 0f }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = alignment
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 304.dp),
-            shape = bubbleShape,
-            color = if (isStickerOnly) Color.Transparent else containerColor,
-            border = if (isFailed) BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)) else null
-        ) {
+        // Revealed iOS swipe-to-reply circle on right edge
+        val replyRevealFraction = (-animatedOffsetX / swipeThresholdPx).coerceIn(0f, 1f)
+        if (replyRevealFraction > 0.08f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+                    .size(30.dp)
+                    .graphicsLayer {
+                        alpha = replyRevealFraction
+                        scaleX = 0.75f + 0.25f * replyRevealFraction
+                        scaleY = 0.75f + 0.25f * replyRevealFraction
+                    }
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                IosReplyIcon(
+                    tint = MaterialTheme.colorScheme.primary,
+                    size = 16.dp
+                )
+            }
+        }
+
+        val bubbleModifier = Modifier
+            .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+            .widthIn(max = 304.dp)
+            .clip(bubbleShape)
+            .then(
+                when {
+                    isStickerOnly -> Modifier
+                    isFailed -> Modifier.background(MaterialTheme.colorScheme.errorContainer)
+                    message.isOutgoing -> Modifier.background(outgoingBrush)
+                    else -> Modifier.background(incomingColor)
+                }
+            )
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (onLongPress != null) {
+                        onLongPress()
+                    } else {
+                        onToggleSave()
+                    }
+                }
+            )
+
+        Box(modifier = bubbleModifier) {
             Column(
                 modifier = Modifier.padding(
-                    horizontal = if (isStickerOnly) 4.dp else 13.dp,
-                    vertical = if (isStickerOnly) 4.dp else 9.dp
+                    start = (if (isStickerOnly) 4.dp else 13.dp) + tailPadStart,
+                    end = (if (isStickerOnly) 4.dp else 13.dp) + tailPadEnd,
+                    top = if (isStickerOnly) 4.dp else 9.dp,
+                    bottom = if (isStickerOnly) 4.dp else 8.dp
                 )
             ) {
                 message.media?.let { media ->
@@ -343,39 +543,23 @@ fun MessageBubble(
                         color = textColor
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Row(
                     modifier = Modifier.align(Alignment.End),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (onReplyClick != null) {
-                        Text(
-                            text = "Reply",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (message.isOutgoing) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .clickable(onClick = onReplyClick)
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                    if (isSaved) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Saved",
+                            tint = Color(0xFFFFD60A),
+                            modifier = Modifier.size(11.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription = if (isSaved) "Unsave message" else "Save message",
-                        tint = if (isSaved) {
-                            Color(0xFFFFD60A)
-                        } else {
-                            metaColor.copy(alpha = 0.65f)
-                        },
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleSave)
-                    )
                     Text(
                         text = message.timestamp,
-                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.5.sp,
                         color = metaColor
                     )
                     if (message.deliveryStatus != MessageDeliveryStatus.NONE) {
@@ -396,8 +580,8 @@ fun MessageBubble(
                             }
                             .clip(MaterialTheme.shapes.small),
                         shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -968,7 +1152,7 @@ fun FullScreenPhotoDialog(
 }
 
 /**
- * Sleek iOS-inspired capsule message bar with animated Send arrow popup.
+ * Translucent iOS 18 capsule composer bar with soft circular + button and bouncy Send arrow.
  */
 @Composable
 fun MessageComposer(
@@ -980,13 +1164,18 @@ fun MessageComposer(
     modifier: Modifier = Modifier
 ) {
     val canSend = draftText.trim().isNotEmpty()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val barBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface
+        color = barBg
     ) {
         Column {
-            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -998,32 +1187,32 @@ fun MessageComposer(
             ) {
                 Surface(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .springClickable(pressedScale = 0.90f, onClick = onAttachmentClick)
                         .clip(CircleShape),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "Send photo or file",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(21.dp)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isDark) Color(0xFF1C1C1E) else Color.White,
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            .padding(start = 14.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
                         Box(
@@ -1066,7 +1255,7 @@ fun MessageComposer(
                         ) {
                             Surface(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(29.dp)
                                     .springClickable(pressedScale = 0.88f, onClick = onSendClick)
                                     .clip(CircleShape),
                                 shape = CircleShape,
@@ -1077,7 +1266,7 @@ fun MessageComposer(
                                         imageVector = Icons.Rounded.KeyboardArrowUp,
                                         contentDescription = "Send message",
                                         tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -1089,96 +1278,25 @@ fun MessageComposer(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachmentPlaceholderSheet(
     capabilities: ThreadCapabilities,
     onDismiss: () -> Unit,
     onOptionSelected: (AttachmentPlaceholderOption) -> Unit = {}
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "Share Media",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
+    Ios18ActionSheet(
+        title = "Share Media",
+        subtitle = "Send directly over Telegram",
+        actions = AttachmentPlaceholderOption.entries.map { option ->
+            Ios18SheetAction(
+                label = option.title,
+                subtitle = option.subtitle,
+                isPrimary = option == AttachmentPlaceholderOption.IMAGE,
+                onClick = { onOptionSelected(option) }
             )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Column {
-                    AttachmentPlaceholderOption.entries.forEachIndexed { index, option ->
-                        val icon = when (option) {
-                            AttachmentPlaceholderOption.IMAGE -> Icons.Rounded.Email
-                            AttachmentPlaceholderOption.DOCUMENT -> Icons.AutoMirrored.Rounded.List
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOptionSelected(option) }
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(38.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = option.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = option.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (index < AttachmentPlaceholderOption.entries.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 68.dp),
-                                thickness = 0.6.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                        }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel")
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-    }
+        },
+        onDismiss = onDismiss
+    )
 }
 
 @Composable
@@ -1191,62 +1309,65 @@ fun ScheduleReminderDialog(
     var selectedMinutes by remember { mutableIntStateOf(60) }
     val presets = listOf(15 to "15m", 60 to "1h", 240 to "4h", 1440 to "1d")
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = "Remind about $contactName",
-                style = MaterialTheme.typography.titleLarge
+    Ios18AlertDialog(
+        title = "Remind about $contactName",
+        message = "Pick when Luma should notify you.",
+        confirmLabel = "Schedule",
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(note, selectedMinutes) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                placeholder = { Text("Note (optional)", fontSize = 13.5.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = Color.Transparent
+                ),
+                modifier = Modifier.fillMaxWidth()
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("Reminder note (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    presets.forEach { (mins, label) ->
-                        val active = selectedMinutes == mins
-                        Surface(
-                            modifier = Modifier
-                                .springClickable(pressedScale = 0.93f) { selectedMinutes = mins }
-                                .clip(CircleShape),
-                            shape = CircleShape,
-                            color = if (active) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                presets.forEach { (mins, label) ->
+                    val active = selectedMinutes == mins
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .springClickable(pressedScale = 0.93f) { selectedMinutes = mins }
+                            .clip(RoundedCornerShape(9.dp)),
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (active) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(note, selectedMinutes) }) {
-                Text("Schedule")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
         }
-    )
+    }
 }

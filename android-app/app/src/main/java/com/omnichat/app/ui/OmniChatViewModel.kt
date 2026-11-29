@@ -421,7 +421,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             voicePlayer.release()
             repository.clearAllLocalData()
-            _statusBanner.value = "All local OMNICHAT data deleted"
+            _statusBanner.value = "All local Luma cache deleted"
         }
     }
 

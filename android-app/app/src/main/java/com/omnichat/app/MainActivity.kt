@@ -6,44 +6,30 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,15 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -81,11 +61,12 @@ import com.omnichat.app.ui.screens.SavedMessagesScreen
 import com.omnichat.app.ui.screens.SettingsScreen
 import com.omnichat.app.ui.screens.TelegramConnectScreen
 import com.omnichat.app.ui.screens.UnifiedSearchScreen
+import com.omnichat.app.ui.theme.Ios18FloatingTabBar
+import com.omnichat.app.ui.theme.IosTabDestination
 import com.omnichat.app.ui.theme.OmniChatTheme
-import com.omnichat.app.ui.theme.springClickable
 
 /**
- * Single entry Activity for OMNICHAT (Telegram TDLib Client).
+ * Single entry Activity for Luma (Pure iOS 18-inspired Telegram TDLib Client).
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -191,43 +172,48 @@ fun OmniChatApp(
     }
 
     val showBottomBar = currentRoute in setOf(Routes.INBOX, Routes.SAVED, Routes.REMINDERS, Routes.SETTINGS)
+    val tabs = listOf(
+        IosTabDestination(
+            route = Routes.INBOX,
+            label = "Chats",
+            icon = Icons.Rounded.Home,
+            badgeCount = uiState.totalUnread
+        ),
+        IosTabDestination(
+            route = Routes.SAVED,
+            label = "Saved",
+            icon = Icons.Rounded.Star,
+            badgeCount = 0
+        ),
+        IosTabDestination(
+            route = Routes.REMINDERS,
+            label = "Reminders",
+            icon = Icons.Rounded.DateRange,
+            badgeCount = uiState.reminders.count { !it.isCompleted }
+        ),
+        IosTabDestination(
+            route = Routes.SETTINGS,
+            label = "Settings",
+            icon = Icons.Rounded.Settings,
+            badgeCount = 0
+        )
+    )
 
     OmniChatTheme(darkTheme = uiState.isDarkTheme) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (showBottomBar) {
-                    OmniBottomTabBar(
-                        currentRoute = currentRoute,
-                        totalUnread = uiState.totalUnread,
-                        pendingReminders = uiState.reminders.count { !it.isCompleted },
-                        onSelectTab = { route ->
-                            if (route == Routes.INBOX) {
-                                navController.navigate(Routes.INBOX) {
-                                    popUpTo(Routes.INBOX) { inclusive = true }
-                                    launchSingleTop = true
-                                }
-                            } else {
-                                navController.navigate(route) {
-                                    popUpTo(Routes.INBOX)
-                                    launchSingleTop = true
-                                }
-                            }
-                        }
-                    )
-                }
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = if (showBottomBar) 82.dp else 0.dp)
+                )
             }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(if (showBottomBar) innerPadding else PaddingValues())
-            ) {
+        ) { _ ->
+            Box(modifier = Modifier.fillMaxSize()) {
                 val pushSlideSpec = spring<IntOffset>(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    dampingRatio = 0.92f,
                     stiffness = Spring.StiffnessMediumLow
                 )
 
@@ -237,24 +223,24 @@ fun OmniChatApp(
                     enterTransition = {
                         if (targetState.destination.route in PUSH_ROUTES) {
                             slideInHorizontally(animationSpec = pushSlideSpec) { it } +
-                                fadeIn(animationSpec = tween(180))
+                                fadeIn(animationSpec = tween(160))
                         } else {
-                            fadeIn(animationSpec = tween(190)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(190))
+                            fadeIn(animationSpec = tween(180)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(180))
                         }
                     },
                     exitTransition = {
                         if (targetState.destination.route in PUSH_ROUTES) {
                             slideOutHorizontally(animationSpec = pushSlideSpec) { -(it * 0.28f).toInt() } +
-                                fadeOut(animationSpec = tween(220))
+                                fadeOut(animationSpec = tween(210))
                         } else {
-                            fadeOut(animationSpec = tween(150))
+                            fadeOut(animationSpec = tween(140))
                         }
                     },
                     popEnterTransition = {
                         if (initialState.destination.route in PUSH_ROUTES) {
                             slideInHorizontally(animationSpec = pushSlideSpec) { -(it * 0.28f).toInt() } +
-                                fadeIn(animationSpec = tween(200))
+                                fadeIn(animationSpec = tween(190))
                         } else {
                             fadeIn(animationSpec = tween(180))
                         }
@@ -262,9 +248,9 @@ fun OmniChatApp(
                     popExitTransition = {
                         if (initialState.destination.route in PUSH_ROUTES) {
                             slideOutHorizontally(animationSpec = pushSlideSpec) { it } +
-                                fadeOut(animationSpec = tween(200))
+                                fadeOut(animationSpec = tween(190))
                         } else {
-                            fadeOut(animationSpec = tween(150))
+                            fadeOut(animationSpec = tween(140))
                         }
                     }
                 ) {
@@ -431,141 +417,32 @@ fun OmniChatApp(
                         )
                     }
                 }
-            }
-        }
-    }
-}
 
-@Composable
-private fun OmniBottomTabBar(
-    currentRoute: String?,
-    totalUnread: Int,
-    pendingReminders: Int,
-    onSelectTab: (String) -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 0.dp
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = 0.6.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .height(58.dp)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OmniBottomTabItem(
-                    label = "Chats",
-                    icon = Icons.Rounded.Home,
-                    selected = currentRoute == Routes.INBOX,
-                    badgeCount = totalUnread,
-                    onClick = { onSelectTab(Routes.INBOX) },
-                    modifier = Modifier.weight(1f)
-                )
-                OmniBottomTabItem(
-                    label = "Saved",
-                    icon = Icons.Rounded.Star,
-                    selected = currentRoute == Routes.SAVED,
-                    badgeCount = 0,
-                    onClick = { onSelectTab(Routes.SAVED) },
-                    modifier = Modifier.weight(1f)
-                )
-                OmniBottomTabItem(
-                    label = "Reminders",
-                    icon = Icons.Rounded.DateRange,
-                    selected = currentRoute == Routes.REMINDERS,
-                    badgeCount = pendingReminders,
-                    onClick = { onSelectTab(Routes.REMINDERS) },
-                    modifier = Modifier.weight(1f)
-                )
-                OmniBottomTabItem(
-                    label = "Settings",
-                    icon = Icons.Rounded.Settings,
-                    selected = currentRoute == Routes.SETTINGS,
-                    badgeCount = 0,
-                    onClick = { onSelectTab(Routes.SETTINGS) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OmniBottomTabItem(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    badgeCount: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.12f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "tabScale"
-    )
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Column(
-        modifier = modifier
-            .springClickable(pressedScale = 0.92f, onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(contentAlignment = Alignment.TopEnd) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentColor,
-                modifier = Modifier
-                    .size(23.dp)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    }
-            )
-            if (badgeCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = 9.dp, y = (-3).dp)
-                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center
+                AnimatedVisibility(
+                    visible = showBottomBar,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(180)),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(140)),
+                    modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
-                    Text(
-                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 11.sp
+                    Ios18FloatingTabBar(
+                        tabs = tabs,
+                        currentRoute = currentRoute,
+                        onSelectTab = { route ->
+                            if (route == Routes.INBOX) {
+                                navController.navigate(Routes.INBOX) {
+                                    popUpTo(Routes.INBOX) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navController.navigate(route) {
+                                    popUpTo(Routes.INBOX)
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
                     )
                 }
             }
         }
-        Text(
-            text = label,
-            fontSize = 10.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = contentColor,
-            maxLines = 1
-        )
     }
 }

@@ -22,7 +22,7 @@ class ReminderBroadcastReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_omnichat_notification)
             .setContentTitle("Follow up: $contactName")
-            .setContentText(note.ifBlank { "Scheduled OMNICHAT reminder" })
+            .setContentText(note.ifBlank { "Scheduled Luma reminder" })
             .setAutoCancel(true)
             .build()
 

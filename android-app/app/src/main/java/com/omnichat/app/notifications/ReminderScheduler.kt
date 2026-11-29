@@ -37,7 +37,7 @@ object ReminderScheduler {
                 "Follow-up Reminders",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Local reminders scheduled by you for OMNICHAT conversations."
+                description = "Local reminders scheduled by you for Luma conversations."
             }
             manager.createNotificationChannel(channel)
         }

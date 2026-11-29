@@ -1,14 +1,9 @@
 package com.omnichat.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,34 +13,34 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,8 +49,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,8 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -77,46 +72,14 @@ import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.ui.inbox.ConversationItem
+import com.omnichat.app.ui.theme.Ios18AlertDialog
+import com.omnichat.app.ui.theme.Ios18CollapsingHeader
+import com.omnichat.app.ui.theme.Ios18SearchField
+import com.omnichat.app.ui.theme.LumaBrandMark
 import com.omnichat.app.ui.theme.springClickable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-@Composable
-private fun IosLargeTabHeader(
-    title: String,
-    badgeLabel: String? = null
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = title,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.6).sp,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        if (!badgeLabel.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Text(
-                    text = badgeLabel,
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun IosPushTopBar(
@@ -125,24 +88,27 @@ private fun IosPushTopBar(
     backLabel: String = "Back",
     onBackClick: () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        color = headerBg,
         tonalElevation = 0.dp
     ) {
         Column {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 6.dp, vertical = 10.dp)
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .align(Alignment.CenterStart)
+                        .clip(CircleShape)
                         .springClickable(pressedScale = 0.92f, onClick = onBackClick)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -153,19 +119,22 @@ private fun IosPushTopBar(
                     )
                     Text(
                         text = backLabel,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Normal,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
 
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp)
+                        .align(Alignment.Center)
+                        .padding(horizontal = 84.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -173,7 +142,7 @@ private fun IosPushTopBar(
                     if (!subtitle.isNullOrBlank()) {
                         Text(
                             text = subtitle,
-                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -182,8 +151,8 @@ private fun IosPushTopBar(
                 }
             }
             HorizontalDivider(
-                thickness = 0.6.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
             )
         }
     }
@@ -196,10 +165,10 @@ private fun IosSectionLabel(
 ) {
     Text(
         text = text.uppercase(Locale.getDefault()),
-        modifier = modifier.padding(start = 14.dp, bottom = 6.dp),
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp,
+        modifier = modifier.padding(start = 16.dp, bottom = 6.dp),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.4.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
@@ -213,7 +182,7 @@ private fun IosIconBadge(
     Box(
         modifier = modifier
             .size(30.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(7.dp))
             .background(tint),
         contentAlignment = Alignment.Center
     ) {
@@ -235,9 +204,9 @@ internal fun InfoCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -262,7 +231,7 @@ internal fun InfoCard(
 }
 
 /**
- * Searches locally stored Room messages and conversations in an iOS-inspired grouped list.
+ * Pure iOS 18 local message search across synced Telegram threads.
  */
 @Composable
 fun UnifiedSearchScreen(
@@ -278,7 +247,7 @@ fun UnifiedSearchScreen(
         topBar = {
             IosPushTopBar(
                 title = "Search Messages",
-                subtitle = "Local Room index",
+                subtitle = "Local Luma index",
                 backLabel = "Chats",
                 onBackClick = onBackClick
             )
@@ -289,90 +258,34 @@ fun UnifiedSearchScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search message text or contact...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = {
-                                query = it
-                                onQueryChange(it)
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = query.isNotEmpty(),
-                        enter = scaleIn() + fadeIn(),
-                        exit = scaleOut() + fadeOut()
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f))
-                                .springClickable(pressedScale = 0.85f) {
-                                    query = ""
-                                    onQueryChange("")
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Clear,
-                                contentDescription = "Clear search",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
+            Ios18SearchField(
+                query = query,
+                placeholder = "Search message text or contact",
+                onQueryChange = {
+                    query = it
+                    onQueryChange(it)
                 }
-            }
+            )
 
             if (query.trim().isEmpty()) {
                 InfoCard(
                     title = "Instant Local Search",
-                    body = "Type any keyword to search synced Telegram messages and contacts stored locally on this device."
+                    body = "Type any keyword to search synced Telegram messages stored privately in Luma.",
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             } else if (results.isEmpty()) {
                 InfoCard(
-                    title = "No matching messages",
-                    body = "No locally stored messages matched \"${query.trim()}\"."
+                    title = "No Matches",
+                    body = "No locally stored messages matched \"${query.trim()}\".",
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             } else {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(results, key = { it.messageId }) { hit ->
                         Surface(
@@ -380,9 +293,9 @@ fun UnifiedSearchScreen(
                                 .fillMaxWidth()
                                 .animateItem()
                                 .springClickable(pressedScale = 0.985f) { onResultClick(hit.conversationId) },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                         ) {
                             Row(
                                 modifier = Modifier
@@ -425,7 +338,7 @@ fun UnifiedSearchScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -438,7 +351,7 @@ fun UnifiedSearchScreen(
 }
 
 /**
- * Displays bookmarked/saved messages stored locally in Room.
+ * Pure iOS 18 Saved bookmarks screen with collapsing header and inset grouped cards.
  */
 @Composable
 fun SavedMessagesScreen(
@@ -446,80 +359,109 @@ fun SavedMessagesScreen(
     onOpenConversation: (String) -> Unit,
     onUnsave: (String) -> Unit
 ) {
+    val listState = rememberLazyListState()
+    val isCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
+        }
+    }
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        IosLargeTabHeader(
+        Ios18CollapsingHeader(
             title = "Saved",
-            badgeLabel = if (savedMessages.isEmpty()) null else "${savedMessages.size} bookmarked"
+            isCollapsed = isCollapsed,
+            subtitle = if (savedMessages.isEmpty()) "Bookmarks" else "${savedMessages.size} bookmarked"
         )
 
         if (savedMessages.isEmpty()) {
             InfoCard(
-                title = "No saved messages yet",
-                body = "Long-press or tap the star action on any message bubble inside a chat to bookmark it here.",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                title = "No Saved Messages Yet",
+                body = "Long-press any message bubble inside a chat and tap Save Message to keep it here.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             )
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                state = listState,
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 104.dp + navBottomPadding
+                )
             ) {
-                items(savedMessages, key = { it.messageId }) { saved ->
+                item(key = "saved_group") {
+                    IosSectionLabel("Bookmarked Messages")
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem()
-                            .springClickable(pressedScale = 0.985f) { onOpenConversation(saved.conversationId) },
-                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            IosIconBadge(
-                                icon = Icons.Rounded.Star,
-                                tint = Color(0xFFFF9F0A)
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = saved.contactName,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = saved.messageText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Surface(
-                                modifier = Modifier.springClickable(pressedScale = 0.86f) {
-                                    onUnsave(saved.messageId)
-                                },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = "Remove saved message",
-                                    tint = Color(0xFFFF9F0A),
+                        Column {
+                            savedMessages.forEachIndexed { idx, saved ->
+                                Row(
                                     modifier = Modifier
-                                        .padding(7.dp)
-                                        .size(16.dp)
-                                )
+                                        .fillMaxWidth()
+                                        .springClickable(pressedScale = 0.985f) {
+                                            onOpenConversation(saved.conversationId)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    IosIconBadge(
+                                        icon = Icons.Rounded.Star,
+                                        tint = Color(0xFFFF9F0A)
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = saved.contactName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = saved.messageText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                            .springClickable(pressedScale = 0.85f) {
+                                                onUnsave(saved.messageId)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Star,
+                                            contentDescription = "Remove saved",
+                                            tint = Color(0xFFFF9F0A),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (idx < savedMessages.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 56.dp),
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -530,7 +472,7 @@ fun SavedMessagesScreen(
 }
 
 /**
- * Displays follow-up reminders with an interactive circular check toggle and deletion.
+ * Pure iOS 18 Reminders screen inspired by Apple Reminders circular checkboxes & grouped sections.
  */
 @Composable
 fun RemindersScreen(
@@ -541,29 +483,45 @@ fun RemindersScreen(
 ) {
     val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
     val activeCount = reminders.count { !it.isCompleted }
+    val listState = rememberLazyListState()
+    val isCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
+        }
+    }
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        IosLargeTabHeader(
+        Ios18CollapsingHeader(
             title = "Reminders",
-            badgeLabel = if (reminders.isEmpty()) null else "$activeCount active"
+            isCollapsed = isCollapsed,
+            subtitle = if (reminders.isEmpty()) "Scheduled" else "$activeCount active"
         )
 
         if (reminders.isEmpty()) {
             InfoCard(
-                title = "No follow-up reminders",
-                body = "Open any conversation and tap the calendar icon in the header to set a local follow-up reminder.",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                title = "No Follow-Up Reminders",
+                body = "Open any conversation, tap ••• in the top bar, and choose Schedule Follow-Up Reminder.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             )
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                state = listState,
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 104.dp + navBottomPadding
+                )
             ) {
-                items(reminders, key = { it.id }) { reminder ->
+                item(key = "reminders_header") {
+                    IosSectionLabel("Follow-Ups")
+                }
+                itemsIndexed(reminders, key = { _, r -> r.id }) { index, reminder ->
                     val checkBg by animateColorAsState(
                         targetValue = if (reminder.isCompleted) MaterialTheme.colorScheme.primary else Color.Transparent,
                         label = "reminderCheckBg"
@@ -573,107 +531,125 @@ fun RemindersScreen(
                         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
                         label = "reminderCheckScale"
                     )
+                    val topCorner = if (index == 0) 14.dp else 0.dp
+                    val bottomCorner = if (index == reminders.lastIndex) 14.dp else 0.dp
 
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem()
-                            .springClickable(pressedScale = 0.985f) { onOpenConversation(reminder.conversationId) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                            .springClickable(pressedScale = 0.985f) {
+                                onOpenConversation(reminder.conversationId)
+                            },
+                        shape = RoundedCornerShape(
+                            topStart = topCorner,
+                            topEnd = topCorner,
+                            bottomStart = bottomCorner,
+                            bottomEnd = bottomCorner
+                        ),
+                        color = MaterialTheme.colorScheme.surface
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .graphicsLayer {
-                                        scaleX = checkScale
-                                        scaleY = checkScale
+                        Column {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(23.dp)
+                                        .graphicsLayer {
+                                            scaleX = checkScale
+                                            scaleY = checkScale
+                                        }
+                                        .clip(CircleShape)
+                                        .background(checkBg)
+                                        .border(
+                                            width = 1.6.dp,
+                                            color = if (reminder.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        )
+                                        .springClickable(pressedScale = 0.85f) {
+                                            onToggleComplete(reminder.id, !reminder.isCompleted)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (reminder.isCompleted) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Completed",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
-                                    .clip(CircleShape)
-                                    .background(checkBg)
-                                    .border(
-                                        width = 1.6.dp,
-                                        color = if (reminder.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        shape = CircleShape
-                                    )
-                                    .springClickable(pressedScale = 0.85f) {
-                                        onToggleComplete(reminder.id, !reminder.isCompleted)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (reminder.isCompleted) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Completed",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
                                 }
-                            }
 
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = reminder.contactName,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        textDecoration = if (reminder.isCompleted) TextDecoration.LineThrough else null
-                                    ),
-                                    color = if (reminder.isCompleted) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = reminder.note,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = reminder.contactName,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            textDecoration = if (reminder.isCompleted) TextDecoration.LineThrough else null
+                                        ),
+                                        color = if (reminder.isCompleted) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (reminder.note.isNotBlank()) {
+                                        Text(
+                                            text = reminder.note,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DateRange,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = formatter.format(Date(reminder.dueAtMillis)),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .springClickable(pressedScale = 0.85f) {
+                                            onDeleteReminder(reminder.id)
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DateRange,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = formatter.format(Date(reminder.dueAtMillis)),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete reminder",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .springClickable(pressedScale = 0.85f) {
-                                        onDeleteReminder(reminder.id)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Delete,
-                                    contentDescription = "Delete reminder",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                            if (index < reminders.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 50.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                 )
                             }
                         }
@@ -685,7 +661,7 @@ fun RemindersScreen(
 }
 
 /**
- * Archived conversations screen with one-tap Restore.
+ * Archived conversations screen with iOS push header and one-tap Restore.
  */
 @Composable
 fun ArchivedChatsScreen(
@@ -699,7 +675,7 @@ fun ArchivedChatsScreen(
         topBar = {
             IosPushTopBar(
                 title = "Archived Chats",
-                subtitle = "${archivedConversations.size} hidden from main inbox",
+                subtitle = "${archivedConversations.size} hidden",
                 backLabel = "Settings",
                 onBackClick = onBackClick
             )
@@ -707,8 +683,8 @@ fun ArchivedChatsScreen(
     ) { innerPadding ->
         if (archivedConversations.isEmpty()) {
             InfoCard(
-                title = "No archived conversations",
-                body = "Archive any conversation from its chat header to keep your main inbox focused.",
+                title = "No Archived Chats",
+                body = "Archive any conversation from its chat ••• menu to keep your main inbox focused.",
                 modifier = Modifier
                     .padding(innerPadding)
                     .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -719,7 +695,7 @@ fun ArchivedChatsScreen(
                     .padding(innerPadding)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(archivedConversations, key = { it.id }) { conv ->
                     Surface(
@@ -727,9 +703,9 @@ fun ArchivedChatsScreen(
                             .fillMaxWidth()
                             .animateItem()
                             .springClickable(pressedScale = 0.985f) { onOpenConversation(conv.id) },
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -742,7 +718,7 @@ fun ArchivedChatsScreen(
                             ) {
                                 Text(
                                     text = conv.contactName,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -759,14 +735,14 @@ fun ArchivedChatsScreen(
                                 modifier = Modifier.springClickable(pressedScale = 0.92f) {
                                     onRestore(conv.id)
                                 },
-                                shape = RoundedCornerShape(50),
+                                shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
                                     text = "Restore",
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -778,7 +754,8 @@ fun ArchivedChatsScreen(
 }
 
 /**
- * iOS-inspired grouped Settings & Privacy screen.
+ * Pure iOS 18 Settings screen featuring Luma Apple-ID-style profile card,
+ * inset grouped cells, and iOS 18 alert confirmation.
  */
 @Composable
 fun SettingsScreen(
@@ -794,56 +771,115 @@ fun SettingsScreen(
     onEraseAllData: () -> Unit
 ) {
     var confirmEraseDialog by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val isCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
+        }
+    }
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        IosLargeTabHeader(title = "Settings")
+        Ios18CollapsingHeader(
+            title = "Settings",
+            isCollapsed = isCollapsed
+        )
 
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 4.dp,
+                bottom = 104.dp + navBottomPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            // Apple ID-style Luma profile card
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .springClickable(pressedScale = 0.985f, onClick = onOpenTelegramConnect),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        LumaBrandMark(size = 54.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = telegramAccountLabel,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Luma for Telegram • $telegramStatusLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
             item {
                 Column {
-                    IosSectionLabel("Telegram Account")
+                    IosSectionLabel("Telegram Sync & Chats")
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Column {
                             SettingsNavRow(
                                 icon = Icons.Rounded.AccountCircle,
-                                iconColor = Color(0xFF007AFF),
-                                title = telegramAccountLabel,
-                                subtitle = "TDLib: $telegramStatusLabel",
-                                trailingText = "Manage",
+                                iconColor = Color(0xFF0A84FF),
+                                title = "Telegram Session",
+                                trailingText = telegramStatusLabel,
                                 onClick = onOpenTelegramConnect
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.6.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             SettingsNavRow(
                                 icon = Icons.Rounded.Refresh,
-                                iconColor = Color(0xFF30B0C7),
-                                title = "Sync Telegram Chats",
-                                subtitle = "Pull latest chats & media state",
+                                iconColor = Color(0xFF32ADE6),
+                                title = "Sync Chats Now",
                                 onClick = onSyncTelegramNow
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.6.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             SettingsNavRow(
                                 icon = Icons.Rounded.Info,
-                                iconColor = Color(0xFF5856D6),
+                                iconColor = Color(0xFF5E5CE6),
                                 title = "Archived Conversations",
                                 trailingText = archivedCount.toString(),
                                 onClick = onOpenArchived
@@ -858,14 +894,14 @@ fun SettingsScreen(
                     IosSectionLabel("Appearance")
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -875,12 +911,12 @@ fun SettingsScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Dark Appearance",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                                    text = "Dark Mode",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "True obsidian dark & soft light surfaces",
+                                    text = "True OLED dark & iOS light surfaces",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -890,7 +926,8 @@ fun SettingsScreen(
                                 onCheckedChange = onToggleDarkTheme,
                                 colors = SwitchDefaults.colors(
                                     checkedTrackColor = Color(0xFF30D158),
-                                    checkedThumbColor = Color.White
+                                    checkedThumbColor = Color.White,
+                                    uncheckedBorderColor = Color.Transparent
                                 )
                             )
                         }
@@ -900,12 +937,12 @@ fun SettingsScreen(
 
             item {
                 Column {
-                    IosSectionLabel("Privacy & Local Storage")
+                    IosSectionLabel("Privacy & Storage")
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Column {
                             Row(
@@ -922,12 +959,12 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Keystore AES-256-GCM",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = if (isKeystoreReady) {
-                                            "Active • Local Room database • Auto-backup disabled"
+                                            "Active • Cloud auto-backup disabled"
                                         } else {
                                             "Keystore unavailable on host JVM"
                                         },
@@ -938,8 +975,8 @@ fun SettingsScreen(
                             }
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.6.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             Row(
                                 modifier = Modifier
@@ -955,14 +992,14 @@ fun SettingsScreen(
                                 )
                                 Text(
                                     text = "Erase All Local Cache",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                     color = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -974,41 +1011,15 @@ fun SettingsScreen(
     }
 
     if (confirmEraseDialog) {
-        AlertDialog(
-            onDismissRequest = { confirmEraseDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(22.dp),
-            title = {
-                Text(
-                    text = "Erase all local cache?",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-            },
-            text = {
-                Text(
-                    text = "This clears cached Telegram chats, messages, saved bookmarks, and reminders from local Room storage.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmEraseDialog = false
-                        onEraseAllData()
-                    }
-                ) {
-                    Text(
-                        text = "Erase",
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmEraseDialog = false }) {
-                    Text("Cancel")
-                }
+        Ios18AlertDialog(
+            title = "Erase Local Cache?",
+            message = "This removes cached Telegram chats, messages, bookmarks, and reminders stored locally in Luma.",
+            confirmLabel = "Erase",
+            isDestructive = true,
+            onDismiss = { confirmEraseDialog = false },
+            onConfirm = {
+                confirmEraseDialog = false
+                onEraseAllData()
             }
         )
     }
@@ -1019,7 +1030,6 @@ private fun SettingsNavRow(
     icon: ImageVector,
     iconColor: Color,
     title: String,
-    subtitle: String? = null,
     trailingText: String? = null,
     onClick: () -> Unit
 ) {
@@ -1032,35 +1042,27 @@ private fun SettingsNavRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         IosIconBadge(icon = icon, tint = iconColor)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
         if (!trailingText.isNullOrBlank()) {
             Text(
                 text = trailingText,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
             modifier = Modifier.size(18.dp)
         )
     }

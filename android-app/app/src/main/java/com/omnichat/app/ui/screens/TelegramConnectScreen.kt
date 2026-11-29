@@ -30,8 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
@@ -55,22 +53,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramUiState
+import com.omnichat.app.ui.theme.LumaBrandMark
 import com.omnichat.app.ui.theme.springClickable
 
 /**
- * Telegram TDLib onboarding and account management screen with animated step transitions.
- *
- * Follows the official UpdateAuthorizationState sequence:
- * Credentials -> WaitPhoneNumber -> WaitCode -> WaitPassword (if 2FA) -> Ready.
+ * Pure iOS 18 Luma onboarding & Telegram TDLib session screen with animated step transitions
+ * and Luma dark-mode tinted logo emblem.
  */
 @Composable
 fun TelegramConnectScreen(
@@ -101,28 +99,31 @@ fun TelegramConnectScreen(
         is TelegramAuthStep.Ready -> 4
     }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (!isOnboarding) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    color = headerBg,
                     tonalElevation = 0.dp
                 ) {
                     Column {
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .align(Alignment.CenterStart)
+                                    .clip(CircleShape)
                                     .springClickable(pressedScale = 0.92f, onClick = onBackClick)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -133,20 +134,22 @@ fun TelegramConnectScreen(
                                 )
                                 Text(
                                     text = "Settings",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    fontSize = 16.5.sp,
+                                    fontWeight = FontWeight.Normal,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Text(
-                                text = "Telegram",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = "Telegram Session",
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(start = 10.dp)
+                                modifier = Modifier.align(Alignment.Center)
                             )
                         }
                         HorizontalDivider(
-                            thickness = 0.6.dp,
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                         )
                     }
                 }
@@ -160,8 +163,8 @@ fun TelegramConnectScreen(
                 .then(if (isOnboarding) Modifier.statusBarsPadding() else Modifier)
                 .navigationBarsPadding()
                 .imePadding(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item {
                 Column(
@@ -169,54 +172,33 @@ fun TelegramConnectScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(Color(0xFF409CFF), Color(0xFF007AFF))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (telegramState.authStep is TelegramAuthStep.Ready) {
-                                Icons.Rounded.CheckCircle
-                            } else {
-                                Icons.AutoMirrored.Rounded.Send
-                            },
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
+                    LumaBrandMark(size = 76.dp)
+
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     Text(
                         text = when (val s = telegramState.authStep) {
                             is TelegramAuthStep.Ready -> s.accountLabel
-                            else -> "OMNICHAT for Telegram"
+                            else -> "Luma"
                         },
-                        fontSize = 24.sp,
+                        fontSize = 28.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.4).sp,
+                        letterSpacing = (-0.6).sp,
                         color = MaterialTheme.colorScheme.onBackground
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = telegramState.connectionLabel,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Text(
+                        text = if (telegramState.authStep is TelegramAuthStep.Ready) {
+                            "Telegram TDLib • ${telegramState.connectionLabel}"
+                        } else {
+                            "Fast, fluid Telegram messaging"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     if (telegramState.authStep !is TelegramAuthStep.Ready) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -233,7 +215,7 @@ fun TelegramConnectScreen(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(width = if (step == currentStepIndex) 28.dp else 18.dp, height = 5.dp)
+                                        .size(width = if (step == currentStepIndex) 28.dp else 18.dp, height = 4.dp)
                                         .clip(CircleShape)
                                         .background(barColor)
                                 )
@@ -247,9 +229,9 @@ fun TelegramConnectScreen(
                 AnimatedVisibility(visible = telegramState.errorMessage != null) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -275,9 +257,9 @@ fun TelegramConnectScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                 ) {
                     AnimatedContent(
                         targetState = telegramState.authStep,
@@ -296,12 +278,12 @@ fun TelegramConnectScreen(
                             when (step) {
                                 TelegramAuthStep.CredentialsMissing -> {
                                     Text(
-                                        text = "Telegram API Credentials",
+                                        text = "Telegram API Keys",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Enter your personal api_id and api_hash from my.telegram.org. Stored locally via Android Keystore encryption.",
+                                        text = "Enter your personal api_id and api_hash from my.telegram.org. Encrypted locally via Android Keystore.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -339,12 +321,12 @@ fun TelegramConnectScreen(
                                         )
                                         Column {
                                             Text(
-                                                text = "Starting TDLib Engine",
+                                                text = "Connecting to Telegram",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Connecting securely to Telegram...",
+                                                text = telegramState.connectionLabel,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -370,7 +352,7 @@ fun TelegramConnectScreen(
                                         keyboardType = KeyboardType.Phone
                                     )
                                     IosPrimaryButton(
-                                        text = if (telegramState.isBusy) "Sending Code..." else "Send Verification Code",
+                                        text = if (telegramState.isBusy) "Sending Code..." else "Continue",
                                         enabled = !telegramState.isBusy,
                                         onClick = { onSubmitPhone(phoneInput) }
                                     )
@@ -389,12 +371,12 @@ fun TelegramConnectScreen(
 
                                 TelegramAuthStep.WaitCode -> {
                                     Text(
-                                        text = "Enter Verification Code",
+                                        text = "Verification Code",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "We sent the code to your Telegram app on another device or via SMS.",
+                                        text = "Enter the code sent to your Telegram app or SMS.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -405,7 +387,7 @@ fun TelegramConnectScreen(
                                         keyboardType = KeyboardType.Number
                                     )
                                     IosPrimaryButton(
-                                        text = if (telegramState.isBusy) "Verifying..." else "Verify Code",
+                                        text = if (telegramState.isBusy) "Verifying..." else "Verify",
                                         enabled = !telegramState.isBusy,
                                         onClick = { onSubmitCode(codeInput) }
                                     )
@@ -413,7 +395,7 @@ fun TelegramConnectScreen(
 
                                 is TelegramAuthStep.WaitPassword -> {
                                     Text(
-                                        text = "Two-Step Verification",
+                                        text = "Two-Step Password",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -431,7 +413,7 @@ fun TelegramConnectScreen(
                                         isPassword = true
                                     )
                                     IosPrimaryButton(
-                                        text = if (telegramState.isBusy) "Signing In..." else "Unlock Account",
+                                        text = if (telegramState.isBusy) "Unlocking..." else "Unlock Luma",
                                         enabled = !telegramState.isBusy,
                                         onClick = { onSubmitPassword(passwordInput) }
                                     )
@@ -446,12 +428,12 @@ fun TelegramConnectScreen(
                                         )
                                     }
                                     Text(
-                                        text = "Your Direct chats, Groups, and Channels sync straight into your OMNICHAT Inbox with cached offline viewing.",
+                                        text = "Direct chats, Groups, Channels, and media sync directly into Luma.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     IosPrimaryButton(
-                                        text = if (telegramState.isBusy) "Syncing Chats..." else "Sync Telegram Chats Now",
+                                        text = if (telegramState.isBusy) "Syncing..." else "Sync Telegram Chats",
                                         enabled = !telegramState.isBusy,
                                         leadingIcon = {
                                             Icon(
@@ -470,7 +452,7 @@ fun TelegramConnectScreen(
                                                 pressedScale = 0.97f,
                                                 onClick = { onLogout(false) }
                                             ),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
                                     ) {
                                         Box(
@@ -480,7 +462,7 @@ fun TelegramConnectScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = "Log Out Telegram Session",
+                                                text = "Log Out Session",
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                                 color = MaterialTheme.colorScheme.error
                                             )
@@ -496,12 +478,12 @@ fun TelegramConnectScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(14.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top
                     ) {
@@ -513,12 +495,12 @@ fun TelegramConnectScreen(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Private & Official TDLib Session",
+                                text = "Private & Official TDLib Client",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Uses TDLib (Boost Software License 1.0) directly on device. API keys and local cache stay private on your phone.",
+                                text = "Powered by TDLib (BSL 1.0) on device. Your credentials and Room cache stay private on your phone.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -543,8 +525,8 @@ private fun IosStyledTextField(
         onValueChange = onValueChange,
         label = { Text(label) },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        shape = RoundedCornerShape(12.dp),
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -566,14 +548,14 @@ private fun IosPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = Color.White
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(48.dp)
     ) {
         if (leadingIcon != null) {
             leadingIcon()

@@ -1,5 +1,8 @@
 package com.omnichat.app.ui.chat
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.omnichat.app.integration.ThreadCapabilityResolver
@@ -56,6 +60,8 @@ import com.omnichat.app.integration.telegram.VoicePlaybackState
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
+import com.omnichat.app.ui.theme.Ios18ActionSheet
+import com.omnichat.app.ui.theme.Ios18SheetAction
 import com.omnichat.app.ui.theme.OmniChatTheme
 import com.omnichat.app.ui.theme.springClickable
 import kotlinx.coroutines.launch
@@ -114,6 +120,8 @@ fun ChatScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var zoomedPhotoMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var actionTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    val context = LocalContext.current
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -371,7 +379,8 @@ fun ChatScreen(
                                 { onRetryFailedMessage(message) }
                             } else {
                                 null
-                            }
+                            },
+                            onLongPress = { actionTargetMessage = message }
                         )
                     }
                 }
@@ -418,6 +427,60 @@ fun ChatScreen(
             message = latest,
             fileStates = fileStates,
             onDismiss = { zoomedPhotoMessage = null }
+        )
+    }
+
+    actionTargetMessage?.let { target ->
+        val isSaved = savedMessageIds.contains(target.id)
+        val canReply = TelegramMapper.extractMessageId(target.id) != null
+        val previewTitle = target.text.ifBlank {
+            target.media?.fileName ?: target.media?.type?.name ?: "Message"
+        }
+        val actions = buildList {
+            if (canReply) {
+                add(
+                    Ios18SheetAction(
+                        label = "Reply",
+                        isPrimary = true,
+                        onClick = { replyingToMessage = target }
+                    )
+                )
+            }
+            add(
+                Ios18SheetAction(
+                    label = if (isSaved) "Remove from Saved" else "Save Message",
+                    onClick = { onToggleSaveMessage(target) }
+                )
+            )
+            if (target.text.isNotBlank()) {
+                add(
+                    Ios18SheetAction(
+                        label = "Copy Text",
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Luma message", target.text))
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Copied to clipboard")
+                            }
+                        }
+                    )
+                )
+            }
+            if (target.deliveryStatus == MessageDeliveryStatus.FAILED) {
+                add(
+                    Ios18SheetAction(
+                        label = "Retry Send",
+                        isDestructive = true,
+                        onClick = { onRetryFailedMessage(target) }
+                    )
+                )
+            }
+        }
+        Ios18ActionSheet(
+            title = target.timestamp,
+            subtitle = previewTitle,
+            actions = actions,
+            onDismiss = { actionTargetMessage = null }
         )
     }
 

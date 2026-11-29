@@ -3,56 +3,67 @@ package com.omnichat.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Refined iOS-inspired dark & light color system for OMNICHAT.
+ * Authentic iOS 18 system dark & light color tokens for Luma.
  *
- * - True deep obsidian dark canvas with layered grouped slate cards
- * - Crisp iOS-inspired System Blue primary tint & subtle emerald positive indicators
- * - Hairline separator tokens cleanly separating grouped cards without heavy drop shadows
+ * Dark: True OLED black (#000000), grouped systemGray6 (#1C1C1E), elevated systemGray5 (#2C2C2E),
+ * systemBlue (#0A84FF), and hairline separator (#38383A).
+ * Light: System grouped gray (#F2F2F7), pure white (#FFFFFF) cells, fill (#E5E5EA),
+ * systemBlue (#007AFF), and separator (#C6C6C8).
  */
 object OmniChatColors {
-    // Dark canvas & grouped elevated matte surfaces (inspired by iOS Dark)
+    // Dark canvas & grouped iOS 18 dark surfaces
     val Charcoal950 = Color(0xFF000000)
-    val Charcoal900 = Color(0xFF111318)
-    val Charcoal850 = Color(0xFF1A1D24)
-    val Charcoal800 = Color(0xFF232732)
+    val Charcoal900 = Color(0xFF1C1C1E)
+    val Charcoal850 = Color(0xFF2C2C2E)
+    val Charcoal800 = Color(0xFF3A3A3C)
 
-    // Hairline borders & subtle dividers
-    val BorderSubtle = Color(0xFF262A36)
-    val BorderFocused = Color(0xFF3E475B)
+    // Hairline iOS separators
+    val BorderSubtle = Color(0xFF38383A)
+    val BorderFocused = Color(0xFF48484A)
 
-    // Soft crisp text hierarchy
-    val TextPrimary = Color(0xFFF5F7FA)
-    val TextSecondary = Color(0xFF9BA3B4)
-    val TextMuted = Color(0xFF6B7385)
+    // Dark text hierarchy
+    val TextPrimary = Color(0xFFFFFFFF)
+    val TextSecondary = Color(0x99EBEBF5)
+    val TextMuted = Color(0x5CEBEBF5)
 
-    // Primary accent: iOS-inspired System Blue
-    val MutedBlue = Color(0xFF409CFF)
+    // iOS 18 system accents
+    val MutedBlue = Color(0xFF0A84FF)
     val OnMutedBlue = Color(0xFFFFFFFF)
-    val MutedBlueContainer = Color(0xFF163257)
-    val OnMutedBlueContainer = Color(0xFFD5E8FF)
-    val OutgoingBubbleDark = Color(0xFF1B64D8)
+    val MutedBlueContainer = Color(0xFF112C4E)
+    val OnMutedBlueContainer = Color(0xFFD6E9FF)
+    val SystemCyan = Color(0xFF64D2FF)
+
+    // Outgoing iMessage-style vibrant blues & incoming fills
+    val OutgoingBubbleDark = Color(0xFF0A84FF)
+    val OutgoingBubbleDarkEnd = Color(0xFF006AE6)
     val OutgoingBubbleLight = Color(0xFF007AFF)
+    val OutgoingBubbleLightEnd = Color(0xFF0062CC)
+    val IncomingBubbleDark = Color(0xFF262629)
+    val IncomingBubbleLight = Color(0xFFE9E9EB)
 
-    // Secondary accent: Calm Indigo/Violet & Positive Mint
-    val MutedViolet = Color(0xFF7D7AFF)
+    // Secondary accents & iOS semantic colors
+    val MutedViolet = Color(0xFF5E5CE6)
     val OnMutedViolet = Color(0xFFFFFFFF)
-    val MutedVioletContainer = Color(0xFF221F44)
-    val OnMutedVioletContainer = Color(0xFFE0DFFF)
+    val MutedVioletContainer = Color(0xFF242352)
+    val OnMutedVioletContainer = Color(0xFFE1E0FF)
     val PositiveGreen = Color(0xFF30D158)
+    val SystemOrange = Color(0xFFFF9F0A)
+    val SystemYellow = Color(0xFFFFD60A)
+    val SystemTeal = Color(0xFF40C8E0)
 
-    // Refined semantic error tones
+    // iOS destructive red
     val MutedError = Color(0xFFFF453A)
     val OnMutedError = Color(0xFFFFFFFF)
-    val MutedErrorContainer = Color(0xFF3A181A)
-    val OnMutedErrorContainer = Color(0xFFFFD6D3)
+    val MutedErrorContainer = Color(0xFF3B1514)
+    val OnMutedErrorContainer = Color(0xFFFFD4D1)
 
-    // Light palette (clean iOS grouped off-white + crisp white inset rows)
+    // Light palette (iOS 18 systemGroupedBackground + pure white grouped cells)
     val LightBackground = Color(0xFFF2F2F7)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceVariant = Color(0xFFE9E9EF)
-    val LightTextPrimary = Color(0xFF111216)
-    val LightTextSecondary = Color(0xFF6C6C72)
-    val LightBorderSubtle = Color(0xFFDCDCE2)
+    val LightSurfaceVariant = Color(0xFFE5E5EA)
+    val LightTextPrimary = Color(0xFF000000)
+    val LightTextSecondary = Color(0x993C3C43)
+    val LightBorderSubtle = Color(0xFFC6C6C8)
     val LightBluePrimary = Color(0xFF007AFF)
     val LightBlueContainer = Color(0xFFDCEBFF)
     val LightOnBlueContainer = Color(0xFF003B7E)
