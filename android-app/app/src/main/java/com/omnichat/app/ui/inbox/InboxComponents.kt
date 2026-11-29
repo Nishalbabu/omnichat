@@ -1,6 +1,5 @@
 package com.omnichat.app.ui.inbox
 
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -8,22 +7,15 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,46 +24,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.omnichat.app.ui.theme.Ios18CollapsingHeader
-import com.omnichat.app.ui.theme.springClickable
 
 /**
- * Pure iOS 18 Chats header collapsing smoothly between large title and compact nav strip.
+ * Clean iOS 18 Chats header without redundant top Search/Refresh/Settings buttons
+ * or top unread count clutter. Pull down on the list to sync.
  */
 @Composable
 fun InboxTopBar(
-    unreadTotal: Int,
+    unreadTotal: Int = 0,
     connectionLabel: String,
     isSyncing: Boolean,
     isCollapsed: Boolean = false,
-    onUnifiedSearchClick: () -> Unit,
-    onSyncClick: () -> Unit,
-    onSettingsClick: () -> Unit,
+    onUnifiedSearchClick: () -> Unit = {},
+    onSyncClick: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isConnected = connectionLabel.equals("Connected", ignoreCase = true)
-    val spinAngle = if (isSyncing) {
-        val spinTransition = rememberInfiniteTransition(label = "syncSpin")
-        val angle by spinTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "refreshSpin"
-        )
-        angle
-    } else {
-        0f
-    }
-    val pulseAlpha = if (!isConnected) {
+    val pulseAlpha = if (!isConnected || isSyncing) {
         val pulseTransition = rememberInfiniteTransition(label = "statusPulseTransition")
         val alpha by pulseTransition.animateFloat(
             initialValue = 0.45f,
@@ -87,87 +62,22 @@ fun InboxTopBar(
         1f
     }
 
-    val dotColor = if (isConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-    val statusLine = buildString {
-        append(connectionLabel)
-        if (unreadTotal > 0) append(" • $unreadTotal unread")
+    val dotColor = if (isConnected && !isSyncing) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.primary
     }
+    val statusText = if (isSyncing && isConnected) "Syncing..." else connectionLabel
 
     Ios18CollapsingHeader(
         title = "Chats",
         isCollapsed = isCollapsed,
-        subtitle = statusLine,
+        subtitle = statusText,
         statusDotColor = dotColor,
-        statusPulseAlpha = if (isConnected) 1f else pulseAlpha,
-        trailingContent = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBarActionButton(
-                    onClick = onUnifiedSearchClick,
-                    contentDescription = "Search Luma messages"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                TopBarActionButton(
-                    onClick = onSyncClick,
-                    contentDescription = "Sync Telegram chats",
-                    highlighted = isSyncing
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .graphicsLayer {
-                                rotationZ = if (isSyncing) spinAngle else 0f
-                            }
-                    )
-                }
-                TopBarActionButton(
-                    onClick = onSettingsClick,
-                    contentDescription = "Settings"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        },
+        statusPulseAlpha = pulseAlpha,
+        trailingContent = null,
         modifier = modifier
     )
-}
-
-@Composable
-private fun TopBarActionButton(
-    onClick: () -> Unit,
-    contentDescription: String,
-    highlighted: Boolean = false,
-    content: @Composable () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .size(32.dp)
-            .springClickable(pressedScale = 0.88f, onClick = onClick)
-            .clip(CircleShape),
-        shape = CircleShape,
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-        }
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            content()
-        }
-    }
 }
 
 @Composable
@@ -188,11 +98,11 @@ fun EmptyInboxState(
     when {
         isInboxCompletelyEmpty -> {
             title = "No Chats Synced Yet"
-            subtitle = "Tap below to fetch your latest Telegram chats, groups, and channels into Luma."
+            subtitle = "Pull down to refresh or tap below to fetch your Telegram chats."
         }
         trimmedQuery.isNotEmpty() -> {
             title = "No Matches for \"$trimmedQuery\""
-            subtitle = "Try another keyword or clear the active filter."
+            subtitle = "Try another keyword, clear the filter, or search inside all messages."
         }
         selectedFilter == InboxFilter.UNREAD -> {
             title = "All Caught Up"
@@ -200,7 +110,7 @@ fun EmptyInboxState(
         }
         else -> {
             title = "No ${selectedFilter.label} Chats"
-            subtitle = "Sync Telegram or switch back to All."
+            subtitle = "Pull down to refresh or switch back to All."
         }
     }
 

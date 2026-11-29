@@ -138,6 +138,9 @@ interface MessageDao {
     @Query("UPDATE messages SET mediaPreviewLocalPath = :localPath WHERE mediaPreviewFileId = :fileId AND :fileId > 0")
     suspend fun updateMediaPreviewLocalPath(fileId: Int, localPath: String)
 
+    @Query("UPDATE messages SET senderAvatarLocalPath = :localPath WHERE senderAvatarFileId = :fileId AND :fileId > 0")
+    suspend fun updateSenderAvatarLocalPath(fileId: Int, localPath: String)
+
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND isOutgoing = 1 AND deliveryStatusName = 'SENT'")
     suspend fun getSentOutgoingMessages(conversationId: String): List<MessageEntity>
 

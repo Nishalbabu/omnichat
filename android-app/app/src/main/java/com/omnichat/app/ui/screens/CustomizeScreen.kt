@@ -1,0 +1,633 @@
+package com.omnichat.app.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnichat.app.data.preferences.LumaAccent
+import com.omnichat.app.data.preferences.LumaBubbleStyle
+import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.data.preferences.LumaCustomization
+import com.omnichat.app.data.preferences.LumaMessageTextSize
+import com.omnichat.app.ui.theme.Ios18SegmentedControl
+import com.omnichat.app.ui.theme.OmniChatColors
+import com.omnichat.app.ui.theme.springClickable
+
+/**
+ * Full iOS 18 Customization Studio allowing live tuning of accent colors,
+ * chat wallpapers, bubble geometry, message text size, gestures, and layout density.
+ */
+@Composable
+fun CustomizeScreen(
+    customization: LumaCustomization,
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onSelectAccent: (LumaAccent) -> Unit,
+    onSelectWallpaper: (LumaChatWallpaper) -> Unit,
+    onSelectBubbleStyle: (LumaBubbleStyle) -> Unit,
+    onSelectTextSize: (LumaMessageTextSize) -> Unit,
+    onToggleCompactRows: (Boolean) -> Unit,
+    onToggleSwipeToReply: (Boolean) -> Unit,
+    onToggleGroupAvatars: (Boolean) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onToggleShowTimeInBubbles: (Boolean) -> Unit,
+    onResetDefaults: () -> Unit,
+    onBackClick: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = headerBg,
+                tonalElevation = 0.dp
+            ) {
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 6.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .clip(CircleShape)
+                                .springClickable(pressedScale = 0.92f, onClick = onBackClick)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Settings",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Text(
+                                text = "Settings",
+                                fontSize = 16.5.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = "Personalize Luma",
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // Live chat preview reacting immediately to every option below
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Live Preview")
+                    ChatWallpaperPreviewCard(customization = customization, isDark = isDark)
+                }
+            }
+
+            // Accent & Theme
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Theme & Accent Color")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column {
+                            CustomizeSwitchRow(
+                                title = "Dark Mode",
+                                subtitle = "True OLED black canvas",
+                                checked = customization.isDarkTheme,
+                                onCheckedChange = onToggleDarkTheme
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LumaAccent.entries.forEach { accent ->
+                                    val selected = customization.accent == accent
+                                    val swatchColor = Color(if (isDark) accent.darkColor else accent.lightColor)
+                                    val scale by animateFloatAsState(
+                                        targetValue = if (selected) 1.12f else 1f,
+                                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                        label = "swatchScale"
+                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.springClickable(pressedScale = 0.88f) {
+                                            onSelectAccent(accent)
+                                        }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .graphicsLayer {
+                                                    scaleX = scale
+                                                    scaleY = scale
+                                                }
+                                                .clip(CircleShape)
+                                                .background(swatchColor)
+                                                .then(
+                                                    if (selected) {
+                                                        Modifier.border(2.dp, Color.White, CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = accent.label,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = accent.label,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Chat Wallpaper
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Chat Wallpaper")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Ios18SegmentedControl(
+                            items = LumaChatWallpaper.entries,
+                            selectedItem = customization.wallpaper,
+                            labelOf = { it.label },
+                            onItemSelected = onSelectWallpaper,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            // Bubble Style & Text Size
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Bubbles & Text Size")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Bubble Geometry",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaBubbleStyle.entries,
+                                selectedItem = customization.bubbleStyle,
+                                labelOf = { it.label },
+                                onItemSelected = onSelectBubbleStyle
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 2.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            Text(
+                                text = "Message Font Size",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaMessageTextSize.entries,
+                                selectedItem = customization.textSize,
+                                labelOf = { it.label },
+                                onItemSelected = onSelectTextSize
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Gestures & Comfort Toggles
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Gestures & Layout")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column {
+                            CustomizeSwitchRow(
+                                title = "Swipe Left-to-Right to Reply",
+                                subtitle = "Slide any bubble rightward to quote reply",
+                                checked = customization.swipeToReply,
+                                onCheckedChange = onToggleSwipeToReply
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Group Member Avatars",
+                                subtitle = "Show sender avatar beside group messages",
+                                checked = customization.showGroupAvatars,
+                                onCheckedChange = onToggleGroupAvatars
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Compact Chat Rows",
+                                subtitle = "Fit more conversations in Chats list",
+                                checked = customization.compactRows,
+                                onCheckedChange = onToggleCompactRows
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Message Timestamps",
+                                subtitle = "Show delivery time inside bubbles",
+                                checked = customization.showTimeInBubbles,
+                                onCheckedChange = onToggleShowTimeInBubbles
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Haptic Feedback",
+                                subtitle = "Tactile taps on gestures and menus",
+                                checked = customization.hapticsEnabled,
+                                onCheckedChange = onToggleHaptics
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Reset option
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .springClickable(pressedScale = 0.985f, onClick = onResetDefaults),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset Style to Default",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatWallpaperPreviewCard(
+    customization: LumaCustomization,
+    isDark: Boolean
+) {
+    val accentStart = Color(if (isDark) customization.accent.darkColor else customization.accent.lightColor)
+    val accentEnd = Color(if (isDark) customization.accent.bubbleEndDark else customization.accent.bubbleEndLight)
+    val incomingBg = if (isDark) OmniChatColors.IncomingBubbleDark else OmniChatColors.IncomingBubbleLight
+
+    val cornerDp = when (customization.bubbleStyle) {
+        LumaBubbleStyle.IOS_TAIL -> 18.dp
+        LumaBubbleStyle.PILL_SOFT -> 22.dp
+        LumaBubbleStyle.COMPACT -> 10.dp
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(148.dp),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            LumaChatWallpaperLayer(
+                wallpaper = customization.wallpaper,
+                accentColor = accentStart,
+                isDark = isDark
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (customization.showGroupAvatars) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(Color(0xFF7D7AFF), Color(0xFF5E5CE6)))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("A", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(
+                            topStart = cornerDp,
+                            topEnd = cornerDp,
+                            bottomEnd = cornerDp,
+                            bottomStart = if (customization.bubbleStyle == LumaBubbleStyle.IOS_TAIL) 4.dp else cornerDp
+                        ),
+                        color = incomingBg,
+                        modifier = Modifier.widthIn(max = 220.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            if (customization.showGroupAvatars) {
+                                Text(
+                                    text = "Aarav",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentStart
+                                )
+                            }
+                            Text(
+                                text = "Swipe right to reply looks smooth!",
+                                fontSize = customization.textSize.spValue.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 220.dp)
+                            .clip(
+                                RoundedCornerShape(
+                                    topStart = cornerDp,
+                                    topEnd = cornerDp,
+                                    bottomStart = cornerDp,
+                                    bottomEnd = if (customization.bubbleStyle == LumaBubbleStyle.IOS_TAIL) 4.dp else cornerDp
+                                )
+                            )
+                            .background(Brush.linearGradient(listOf(accentStart, accentEnd)))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Loving Luma on iOS 18 style",
+                                fontSize = customization.textSize.spValue.sp,
+                                color = Color.White
+                            )
+                            if (customization.showTimeInBubbles) {
+                                Text(
+                                    text = "19:20",
+                                    fontSize = 10.sp,
+                                    color = Color.White.copy(alpha = 0.78f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shared dynamic chat wallpaper layer used in both ChatScreen and CustomizeScreen live preview.
+ */
+@Composable
+fun LumaChatWallpaperLayer(
+    wallpaper: LumaChatWallpaper,
+    accentColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val baseBg = if (isDark) Color(0xFF000000) else Color(0xFFF2F2F7)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(baseBg)
+    ) {
+        when (wallpaper) {
+            LumaChatWallpaper.CLASSIC -> Unit
+            LumaChatWallpaper.AURA -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = if (isDark) 0.22f else 0.14f),
+                                    baseBg
+                                ),
+                                radius = 1100f
+                            )
+                        )
+                )
+            }
+            LumaChatWallpaper.MIDNIGHT -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = if (isDark) {
+                                    listOf(Color(0xFF131826), Color(0xFF07090E))
+                                } else {
+                                    listOf(Color(0xFFE7ECF8), Color(0xFFF6F7FB))
+                                }
+                            )
+                        )
+                )
+            }
+            LumaChatWallpaper.DOTTED -> {
+                val dotColor = if (isDark) Color(0x1EFFFFFF) else Color(0x1C000000)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val step = 22.dp.toPx()
+                    var y = step / 2f
+                    while (y < size.height) {
+                        var x = step / 2f
+                        while (x < size.width) {
+                            drawCircle(
+                                color = dotColor,
+                                radius = 1.2.dp.toPx(),
+                                center = Offset(x, y)
+                            )
+                            x += step
+                        }
+                        y += step
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomizeSectionHeader(title: String) {
+    Text(
+        text = title.uppercase(),
+        modifier = Modifier.padding(start = 14.dp),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.4.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun CustomizeDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 14.dp),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    )
+}
+
+@Composable
+private fun CustomizeSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val activeTrack by animateColorAsState(
+        targetValue = Color(0xFF30D158),
+        label = "switchTrack"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = activeTrack,
+                checkedThumbColor = Color.White,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }
+}

@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
+import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18CollapsingHeader
@@ -764,7 +765,9 @@ fun SettingsScreen(
     telegramStatusLabel: String,
     telegramAccountLabel: String,
     archivedCount: Int,
+    customization: LumaCustomization = LumaCustomization(isDarkTheme = isDarkTheme),
     onToggleDarkTheme: (Boolean) -> Unit,
+    onOpenCustomize: () -> Unit = {},
     onOpenTelegramConnect: () -> Unit,
     onSyncTelegramNow: () -> Unit,
     onOpenArchived: () -> Unit,
@@ -827,7 +830,7 @@ fun SettingsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Luma for Telegram • $telegramStatusLabel",
+                                text = "Telegram • $telegramStatusLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -891,45 +894,59 @@ fun SettingsScreen(
 
             item {
                 Column {
-                    IosSectionLabel("Appearance")
+                    IosSectionLabel("Appearance & Customization")
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            IosIconBadge(
+                        Column {
+                            SettingsNavRow(
                                 icon = Icons.Rounded.Star,
-                                tint = Color(0xFF1C1C1E)
+                                iconColor = Color(0xFFFF375F),
+                                title = "Personalize Style & Wallpaper",
+                                trailingText = customization.accent.label,
+                                onClick = onOpenCustomize
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Dark Mode",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-                                    color = MaterialTheme.colorScheme.onSurface
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                IosIconBadge(
+                                    icon = Icons.Rounded.Star,
+                                    tint = Color(0xFF1C1C1E)
                                 )
-                                Text(
-                                    text = "True OLED dark & iOS light surfaces",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Dark Mode",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "True OLED dark & iOS light surfaces",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = isDarkTheme,
+                                    onCheckedChange = onToggleDarkTheme,
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = Color(0xFF30D158),
+                                        checkedThumbColor = Color.White,
+                                        uncheckedBorderColor = Color.Transparent
+                                    )
                                 )
                             }
-                            Switch(
-                                checked = isDarkTheme,
-                                onCheckedChange = onToggleDarkTheme,
-                                colors = SwitchDefaults.colors(
-                                    checkedTrackColor = Color(0xFF30D158),
-                                    checkedThumbColor = Color.White,
-                                    uncheckedBorderColor = Color.Transparent
-                                )
-                            )
                         }
                     }
                 }

@@ -189,7 +189,7 @@ fun TelegramConnectScreen(
 
                     Text(
                         text = if (telegramState.authStep is TelegramAuthStep.Ready) {
-                            "Telegram TDLib • ${telegramState.connectionLabel}"
+                            telegramState.connectionLabel
                         } else {
                             "Fast, fluid Telegram messaging"
                         },
@@ -321,12 +321,12 @@ fun TelegramConnectScreen(
                                         )
                                         Column {
                                             Text(
-                                                text = "Connecting to Telegram",
+                                                text = "Connecting...",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = telegramState.connectionLabel,
+                                                text = "Setting up your Telegram session",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )

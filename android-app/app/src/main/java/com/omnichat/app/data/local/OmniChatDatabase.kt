@@ -31,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -100,6 +100,17 @@ abstract class OmniChatDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds sender name and profile avatar metadata for group chat message rendering.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN senderName TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN senderAvatarFileId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN senderAvatarLocalPath TEXT")
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -110,7 +121,7 @@ abstract class OmniChatDatabase : RoomDatabase() {
                     OmniChatDatabase::class.java,
                     "omnichat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

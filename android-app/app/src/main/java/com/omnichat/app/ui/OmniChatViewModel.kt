@@ -10,6 +10,11 @@ import com.omnichat.app.data.local.entity.FollowUpReminderEntity
 import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
+import com.omnichat.app.data.preferences.LumaAccent
+import com.omnichat.app.data.preferences.LumaBubbleStyle
+import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.data.preferences.LumaCustomization
+import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
@@ -52,6 +57,7 @@ data class OmniChatUiState(
     val reminders: List<FollowUpReminderEntity> = emptyList(),
     val searchQuery: String = "",
     val selectedFilter: InboxFilter = InboxFilter.ALL,
+    val customization: LumaCustomization = LumaCustomization(),
     val isDarkTheme: Boolean = true,
     val isKeystoreReady: Boolean = false
 ) {
@@ -85,7 +91,7 @@ private data class DataBundle(
 private data class MetaBundle(
     val contacts: List<ContactEntity>,
     val accounts: List<PlatformAccountEntity>,
-    val darkTheme: Boolean,
+    val customization: LumaCustomization,
     val controls: QueryControls
 )
 
@@ -150,10 +156,10 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private val metaBundle = combine(
         repository.observeContacts(),
         repository.observePlatformAccounts(),
-        repository.isDarkTheme,
+        repository.customization,
         queryControls
-    ) { contacts, accounts, darkTheme, controls ->
-        MetaBundle(contacts, accounts, darkTheme, controls)
+    ) { contacts, accounts, customization, controls ->
+        MetaBundle(contacts, accounts, customization, controls)
     }
 
     val uiState: StateFlow<OmniChatUiState> = combine(
@@ -171,7 +177,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             reminders = data.reminders,
             searchQuery = meta.controls.searchQuery,
             selectedFilter = meta.controls.selectedFilter,
-            isDarkTheme = meta.darkTheme,
+            customization = meta.customization,
+            isDarkTheme = meta.customization.isDarkTheme,
             isKeystoreReady = keystoreReady
         )
     }.stateIn(
@@ -416,6 +423,17 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun setDarkTheme(enabled: Boolean) {
         repository.setDarkTheme(enabled)
     }
+
+    fun setAccent(accent: LumaAccent) = repository.setAccent(accent)
+    fun setWallpaper(wallpaper: LumaChatWallpaper) = repository.setWallpaper(wallpaper)
+    fun setBubbleStyle(style: LumaBubbleStyle) = repository.setBubbleStyle(style)
+    fun setTextSize(size: LumaMessageTextSize) = repository.setTextSize(size)
+    fun setCompactRows(enabled: Boolean) = repository.setCompactRows(enabled)
+    fun setSwipeToReply(enabled: Boolean) = repository.setSwipeToReply(enabled)
+    fun setShowGroupAvatars(enabled: Boolean) = repository.setShowGroupAvatars(enabled)
+    fun setHapticsEnabled(enabled: Boolean) = repository.setHapticsEnabled(enabled)
+    fun setShowTimeInBubbles(enabled: Boolean) = repository.setShowTimeInBubbles(enabled)
+    fun resetCustomization() = repository.resetCustomization()
 
     fun clearAllLocalData() {
         viewModelScope.launch {

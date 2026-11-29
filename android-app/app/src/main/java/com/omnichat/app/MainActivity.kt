@@ -56,6 +56,7 @@ import com.omnichat.app.ui.OmniChatViewModel
 import com.omnichat.app.ui.chat.ChatScreen
 import com.omnichat.app.ui.inbox.InboxScreen
 import com.omnichat.app.ui.screens.ArchivedChatsScreen
+import com.omnichat.app.ui.screens.CustomizeScreen
 import com.omnichat.app.ui.screens.RemindersScreen
 import com.omnichat.app.ui.screens.SavedMessagesScreen
 import com.omnichat.app.ui.screens.SettingsScreen
@@ -90,6 +91,7 @@ private object Routes {
     const val UNIFIED_SEARCH = "unified_search"
     const val ARCHIVED = "archived"
     const val TELEGRAM_CONNECT = "telegram_connect"
+    const val CUSTOMIZE = "customize"
 
     fun chat(conversationId: String) = "chat/$conversationId"
 }
@@ -98,7 +100,8 @@ private val PUSH_ROUTES = setOf(
     Routes.CHAT,
     Routes.UNIFIED_SEARCH,
     Routes.ARCHIVED,
-    Routes.TELEGRAM_CONNECT
+    Routes.TELEGRAM_CONNECT,
+    Routes.CUSTOMIZE
 )
 
 @Composable
@@ -199,7 +202,10 @@ fun OmniChatApp(
         )
     )
 
-    OmniChatTheme(darkTheme = uiState.isDarkTheme) {
+    OmniChatTheme(
+        darkTheme = uiState.customization.isDarkTheme,
+        customization = uiState.customization
+    ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
@@ -307,11 +313,31 @@ fun OmniChatApp(
                             telegramStatusLabel = telegramState.connectionLabel,
                             telegramAccountLabel = (telegramState.authStep as? TelegramAuthStep.Ready)?.accountLabel ?: "Not signed in",
                             archivedCount = uiState.archivedConversations.size,
+                            customization = uiState.customization,
                             onToggleDarkTheme = viewModel::setDarkTheme,
+                            onOpenCustomize = { navController.navigate(Routes.CUSTOMIZE) },
                             onOpenTelegramConnect = { navController.navigate(Routes.TELEGRAM_CONNECT) },
                             onSyncTelegramNow = viewModel::syncTelegramChats,
                             onOpenArchived = { navController.navigate(Routes.ARCHIVED) },
                             onEraseAllData = viewModel::clearAllLocalData
+                        )
+                    }
+
+                    composable(Routes.CUSTOMIZE) {
+                        CustomizeScreen(
+                            customization = uiState.customization,
+                            onToggleDarkTheme = viewModel::setDarkTheme,
+                            onSelectAccent = viewModel::setAccent,
+                            onSelectWallpaper = viewModel::setWallpaper,
+                            onSelectBubbleStyle = viewModel::setBubbleStyle,
+                            onSelectTextSize = viewModel::setTextSize,
+                            onToggleCompactRows = viewModel::setCompactRows,
+                            onToggleSwipeToReply = viewModel::setSwipeToReply,
+                            onToggleGroupAvatars = viewModel::setShowGroupAvatars,
+                            onToggleHaptics = viewModel::setHapticsEnabled,
+                            onToggleShowTimeInBubbles = viewModel::setShowTimeInBubbles,
+                            onResetDefaults = viewModel::resetCustomization,
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
 

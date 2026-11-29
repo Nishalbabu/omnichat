@@ -1,29 +1,42 @@
 package com.omnichat.app.ui.inbox
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.omnichat.app.ui.theme.Ios18ActionSheet
@@ -31,11 +44,13 @@ import com.omnichat.app.ui.theme.Ios18SearchField
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
 import com.omnichat.app.ui.theme.Ios18SheetAction
 import com.omnichat.app.ui.theme.OmniChatTheme
+import com.omnichat.app.ui.theme.springClickable
 
 /**
- * Pure iOS 18 Chats inbox with collapsing large header, capsule search + animated "Cancel",
- * UISegmentedControl folder bar, edge-to-edge indented hairline rows, and haptic action sheet.
+ * Pure iOS 18 Chats inbox with collapsing title, single capsule search bar + inline deep-search
+ * entry, UISegmentedControl folders, pull-to-refresh sync, and haptic long-press actions.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
     conversations: List<ConversationItem>,
@@ -82,82 +97,129 @@ fun InboxScreen(
             onSettingsClick = onSettingsClick
         )
 
-        LazyColumn(
-            state = listState,
+        PullToRefreshBox(
+            isRefreshing = isSyncing,
+            onRefresh = onSyncClick,
             modifier = Modifier
                 .fillMaxSize()
-                .background(rowSurface),
-            contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp + navBottomPadding)
+                .background(rowSurface)
         ) {
-            item(key = "inbox_search_controls") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Ios18SearchField(
-                        query = searchQuery,
-                        placeholder = "Search chats",
-                        onQueryChange = onSearchQueryChange
-                    )
-
-                    Ios18SegmentedControl(
-                        items = InboxFilter.entries,
-                        selectedItem = selectedFilter,
-                        labelOf = { filter ->
-                            val count = filterCounts[filter] ?: 0
-                            if (count > 0 && filter != InboxFilter.ALL) {
-                                "${filter.label} $count"
-                            } else {
-                                filter.label
-                            }
-                        },
-                        onItemSelected = onFilterSelected
-                    )
-
-                    val trimmedQuery = searchQuery.trim()
-                    if (trimmedQuery.isNotEmpty()) {
-                        val matchWord = if (visibleConversations.size == 1) "result" else "results"
-                        Text(
-                            text = "${visibleConversations.size} $matchWord for \"$trimmedQuery\"",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp + navBottomPadding)
+            ) {
+                item(key = "inbox_search_controls") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Ios18SearchField(
+                            query = searchQuery,
+                            placeholder = "Search",
+                            onQueryChange = onSearchQueryChange
                         )
+
+                        Ios18SegmentedControl(
+                            items = InboxFilter.entries,
+                            selectedItem = selectedFilter,
+                            labelOf = { filter ->
+                                val count = filterCounts[filter] ?: 0
+                                if (count > 0 && filter != InboxFilter.ALL) {
+                                    "${filter.label} $count"
+                                } else {
+                                    filter.label
+                                }
+                            },
+                            onItemSelected = onFilterSelected
+                        )
+
+                        val trimmedQuery = searchQuery.trim()
+                        if (trimmedQuery.isNotEmpty()) {
+                            val matchWord = if (visibleConversations.size == 1) "chat" else "chats"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${visibleConversations.size} $matchWord matched",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .springClickable(pressedScale = 0.98f, onClick = onUnifiedSearchClick),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Search all past messages",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
 
-            if (visibleConversations.isEmpty()) {
-                item(key = "empty_inbox") {
-                    EmptyInboxState(
-                        isInboxCompletelyEmpty = conversations.isEmpty(),
-                        selectedFilter = selectedFilter,
-                        searchQuery = searchQuery,
-                        isSyncing = isSyncing,
-                        onSyncClick = onSyncClick,
-                        onClearSearch = { onSearchQueryChange("") },
-                        onResetFilters = { onFilterSelected(InboxFilter.ALL) }
-                    )
-                }
-            } else {
-                itemsIndexed(
-                    items = visibleConversations,
-                    key = { _, conv -> conv.id }
-                ) { index, conversation ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem()
-                    ) {
-                        ConversationCard(
-                            conversation = conversation,
-                            onClick = { onConversationClick(conversation) },
-                            onTogglePin = { onTogglePin(conversation.id) },
-                            onLongPress = { actionTarget = conversation }
+                if (visibleConversations.isEmpty()) {
+                    item(key = "empty_inbox") {
+                        EmptyInboxState(
+                            isInboxCompletelyEmpty = conversations.isEmpty(),
+                            selectedFilter = selectedFilter,
+                            searchQuery = searchQuery,
+                            isSyncing = isSyncing,
+                            onSyncClick = onSyncClick,
+                            onClearSearch = { onSearchQueryChange("") },
+                            onResetFilters = { onFilterSelected(InboxFilter.ALL) }
                         )
-                        if (index < visibleConversations.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 84.dp, end = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    }
+                } else {
+                    itemsIndexed(
+                        items = visibleConversations,
+                        key = { _, conv -> conv.id }
+                    ) { index, conversation ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem()
+                        ) {
+                            ConversationCard(
+                                conversation = conversation,
+                                onClick = { onConversationClick(conversation) },
+                                onTogglePin = { onTogglePin(conversation.id) },
+                                onLongPress = { actionTarget = conversation }
                             )
+                            if (index < visibleConversations.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 84.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                )
+                            }
                         }
                     }
                 }

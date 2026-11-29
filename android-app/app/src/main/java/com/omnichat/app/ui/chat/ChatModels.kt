@@ -58,7 +58,10 @@ data class ChatMessage(
     val origin: DataOriginLabel = DataOriginLabel.INTEGRATION,
     val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.NONE,
     val errorReason: String? = null,
-    val media: ChatMediaInfo? = null
+    val media: ChatMediaInfo? = null,
+    val senderName: String? = null,
+    val senderAvatarFileId: Int = 0,
+    val senderAvatarLocalPath: String? = null
 )
 
 /**

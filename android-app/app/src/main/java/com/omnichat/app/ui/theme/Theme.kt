@@ -7,16 +7,21 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnichat.app.data.preferences.LumaCustomization
 
-private val OmniChatDarkColorScheme = darkColorScheme(
-    primary = OmniChatColors.MutedBlue,
+val LocalLumaCustomization = staticCompositionLocalOf { LumaCustomization() }
+
+private fun buildDarkColorScheme(customization: LumaCustomization) = darkColorScheme(
+    primary = Color(customization.accent.darkColor),
     onPrimary = OmniChatColors.OnMutedBlue,
-    primaryContainer = OmniChatColors.MutedBlueContainer,
+    primaryContainer = Color(customization.accent.darkColor).copy(alpha = 0.22f),
     onPrimaryContainer = OmniChatColors.OnMutedBlueContainer,
 
     secondary = OmniChatColors.MutedViolet,
@@ -52,10 +57,10 @@ private val OmniChatDarkColorScheme = darkColorScheme(
     onErrorContainer = OmniChatColors.OnMutedErrorContainer
 )
 
-private val OmniChatLightColorScheme = lightColorScheme(
-    primary = OmniChatColors.LightBluePrimary,
+private fun buildLightColorScheme(customization: LumaCustomization) = lightColorScheme(
+    primary = Color(customization.accent.lightColor),
     onPrimary = Color.White,
-    primaryContainer = OmniChatColors.LightBlueContainer,
+    primaryContainer = Color(customization.accent.lightColor).copy(alpha = 0.16f),
     onPrimaryContainer = OmniChatColors.LightOnBlueContainer,
 
     secondary = OmniChatColors.LightVioletSecondary,
@@ -102,80 +107,91 @@ val OmniChatShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-val OmniChatTypography = Typography(
-    headlineLarge = TextStyle(
-        fontSize = 34.sp,
-        lineHeight = 40.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.7).sp
-    ),
-    titleLarge = TextStyle(
-        fontSize = 20.sp,
-        lineHeight = 25.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.35).sp
-    ),
-    titleMedium = TextStyle(
-        fontSize = 16.5.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp
-    ),
-    titleSmall = TextStyle(
-        fontSize = 14.5.sp,
-        lineHeight = 19.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.1).sp
-    ),
-    bodyLarge = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.Normal,
-        letterSpacing = (-0.15).sp
-    ),
-    bodyMedium = TextStyle(
-        fontSize = 14.5.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal,
-        letterSpacing = (-0.1).sp
-    ),
-    bodySmall = TextStyle(
-        fontSize = 12.5.sp,
-        lineHeight = 17.sp,
-        fontWeight = FontWeight.Normal,
-        letterSpacing = 0.sp
-    ),
-    labelLarge = TextStyle(
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.05).sp
-    ),
-    labelMedium = TextStyle(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.sp
-    ),
-    labelSmall = TextStyle(
-        fontSize = 11.sp,
-        lineHeight = 13.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.05.sp
+private fun buildTypography(customization: LumaCustomization): Typography {
+    val msgSp = customization.textSize.spValue
+    return Typography(
+        headlineLarge = TextStyle(
+            fontSize = 34.sp,
+            lineHeight = 40.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.7).sp
+        ),
+        titleLarge = TextStyle(
+            fontSize = 20.sp,
+            lineHeight = 25.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.35).sp
+        ),
+        titleMedium = TextStyle(
+            fontSize = 16.5.sp,
+            lineHeight = 21.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp
+        ),
+        titleSmall = TextStyle(
+            fontSize = 14.5.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.1).sp
+        ),
+        bodyLarge = TextStyle(
+            fontSize = msgSp.sp,
+            lineHeight = (msgSp + 6f).sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = (-0.15).sp
+        ),
+        bodyMedium = TextStyle(
+            fontSize = 14.5.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = (-0.1).sp
+        ),
+        bodySmall = TextStyle(
+            fontSize = 12.5.sp,
+            lineHeight = 17.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 0.sp
+        ),
+        labelLarge = TextStyle(
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.05).sp
+        ),
+        labelMedium = TextStyle(
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.sp
+        ),
+        labelSmall = TextStyle(
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.05.sp
+        )
     )
-)
+}
 
 @Composable
 fun OmniChatTheme(
     darkTheme: Boolean = true,
+    customization: LumaCustomization = LumaCustomization(isDarkTheme = darkTheme),
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) OmniChatDarkColorScheme else OmniChatLightColorScheme
+    val effective = if (customization.isDarkTheme == darkTheme) customization else customization.copy(isDarkTheme = darkTheme)
+    val colorScheme = if (effective.isDarkTheme) {
+        buildDarkColorScheme(effective)
+    } else {
+        buildLightColorScheme(effective)
+    }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = OmniChatTypography,
-        shapes = OmniChatShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalLumaCustomization provides effective) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = buildTypography(effective),
+            shapes = OmniChatShapes,
+            content = content
+        )
+    }
 }

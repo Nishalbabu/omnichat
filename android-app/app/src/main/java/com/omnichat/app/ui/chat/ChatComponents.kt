@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.integration.ThreadCapabilities
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.VoicePlaybackState
@@ -106,10 +107,13 @@ import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.inbox.ContactAvatar
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
+import com.omnichat.app.ui.inbox.MessagingPlatform
+import com.omnichat.app.ui.inbox.buildAvatarInitials
 import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18SheetAction
 import com.omnichat.app.ui.theme.IosReplyIcon
+import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatColors
 import com.omnichat.app.ui.theme.springClickable
 import java.io.File
@@ -358,8 +362,8 @@ private class IosBubbleShape(
 }
 
 /**
- * Pure iOS 18 Messages / Telegram bubble with curved Bezier tails, subtle vibrancy gradient,
- * swipe-left-to-reply gesture with haptic snap, and long-press haptic context overlay support.
+ * Pure iOS 18 Messages / Telegram bubble supporting configurable geometry/accents,
+ * left-to-right swipe-to-reply gesture, group sender avatars, and long-press action menus.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -367,6 +371,7 @@ fun MessageBubble(
     message: ChatMessage,
     isSaved: Boolean,
     onToggleSave: () -> Unit,
+    isGroupChat: Boolean = false,
     isGroupedWithPrev: Boolean = false,
     isGroupedWithNext: Boolean = false,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
@@ -381,6 +386,7 @@ fun MessageBubble(
     onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val customization = LocalLumaCustomization.current
     val isFailed = message.deliveryStatus == MessageDeliveryStatus.FAILED
     val alignment = if (message.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
     val haptic = LocalHapticFeedback.current
@@ -396,11 +402,9 @@ fun MessageBubble(
         label = "swipeReplyOffset"
     )
 
-    val outgoingBrush = if (isDarkTheme) {
-        Brush.linearGradient(listOf(OmniChatColors.OutgoingBubbleDark, OmniChatColors.OutgoingBubbleDarkEnd))
-    } else {
-        Brush.linearGradient(listOf(OmniChatColors.OutgoingBubbleLight, OmniChatColors.OutgoingBubbleLightEnd))
-    }
+    val accentStart = Color(if (isDarkTheme) customization.accent.darkColor else customization.accent.lightColor)
+    val accentEnd = Color(if (isDarkTheme) customization.accent.bubbleEndDark else customization.accent.bubbleEndLight)
+    val outgoingBrush = Brush.linearGradient(listOf(accentStart, accentEnd))
     val incomingColor = if (isDarkTheme) OmniChatColors.IncomingBubbleDark else OmniChatColors.IncomingBubbleLight
 
     val textColor = when {
@@ -414,37 +418,61 @@ fun MessageBubble(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val bubbleShape = remember(message.isOutgoing, isGroupedWithPrev, isGroupedWithNext) {
-        IosBubbleShape(
-            isOutgoing = message.isOutgoing,
-            isGroupedWithPrev = isGroupedWithPrev,
-            isGroupedWithNext = isGroupedWithNext
-        )
+    val bubbleShape: Shape = remember(
+        customization.bubbleStyle,
+        message.isOutgoing,
+        isGroupedWithPrev,
+        isGroupedWithNext
+    ) {
+        when (customization.bubbleStyle) {
+            LumaBubbleStyle.IOS_TAIL -> IosBubbleShape(
+                isOutgoing = message.isOutgoing,
+                isGroupedWithPrev = isGroupedWithPrev,
+                isGroupedWithNext = isGroupedWithNext
+            )
+            LumaBubbleStyle.PILL_SOFT -> RoundedCornerShape(
+                topStart = if (!message.isOutgoing && isGroupedWithPrev) 6.dp else 20.dp,
+                topEnd = if (message.isOutgoing && isGroupedWithPrev) 6.dp else 20.dp,
+                bottomStart = if (!message.isOutgoing && isGroupedWithNext) 6.dp else 20.dp,
+                bottomEnd = if (message.isOutgoing && isGroupedWithNext) 6.dp else 20.dp
+            )
+            LumaBubbleStyle.COMPACT -> RoundedCornerShape(
+                topStart = if (!message.isOutgoing && isGroupedWithPrev) 4.dp else 11.dp,
+                topEnd = if (message.isOutgoing && isGroupedWithPrev) 4.dp else 11.dp,
+                bottomStart = if (!message.isOutgoing && isGroupedWithNext) 4.dp else 11.dp,
+                bottomEnd = if (message.isOutgoing && isGroupedWithNext) 4.dp else 11.dp
+            )
+        }
     }
 
-    val tailPadStart = if (!message.isOutgoing && !isGroupedWithNext) 6.dp else 0.dp
-    val tailPadEnd = if (message.isOutgoing && !isGroupedWithNext) 6.dp else 0.dp
+    val hasTail = customization.bubbleStyle == LumaBubbleStyle.IOS_TAIL && !isGroupedWithNext
+    val tailPadStart = if (!message.isOutgoing && hasTail) 6.dp else 0.dp
+    val tailPadEnd = if (message.isOutgoing && hasTail) 6.dp else 0.dp
     val isStickerOnly = message.media?.type == MessageMediaType.STICKER && message.text.isBlank()
+    val showSenderGutter = isGroupChat && !message.isOutgoing && customization.showGroupAvatars
+    val enableSwipe = onReplyClick != null && customization.swipeToReply
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (onReplyClick != null) {
+                if (enableSwipe) {
                     Modifier.pointerInput(message.id) {
                         detectHorizontalDragGestures(
                             onDragStart = { triggeredSwipeHaptic = false },
                             onHorizontalDrag = { _, dragAmount ->
-                                val next = (dragOffsetPx + dragAmount).coerceIn(-maxSwipePx, 0f)
+                                val next = (dragOffsetPx + dragAmount).coerceIn(0f, maxSwipePx)
                                 dragOffsetPx = next
-                                if (!triggeredSwipeHaptic && -next >= swipeThresholdPx) {
+                                if (!triggeredSwipeHaptic && next >= swipeThresholdPx) {
                                     triggeredSwipeHaptic = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (customization.hapticsEnabled) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
                                 }
                             },
                             onDragEnd = {
-                                if (-dragOffsetPx >= swipeThresholdPx) {
-                                    onReplyClick()
+                                if (dragOffsetPx >= swipeThresholdPx) {
+                                    onReplyClick?.invoke()
                                 }
                                 dragOffsetPx = 0f
                             },
@@ -457,13 +485,13 @@ fun MessageBubble(
             ),
         contentAlignment = alignment
     ) {
-        // Revealed iOS swipe-to-reply circle on right edge
-        val replyRevealFraction = (-animatedOffsetX / swipeThresholdPx).coerceIn(0f, 1f)
+        // Revealed iOS swipe-to-reply pill on the LEFT edge when dragging left -> right
+        val replyRevealFraction = (animatedOffsetX / swipeThresholdPx).coerceIn(0f, 1f)
         if (replyRevealFraction > 0.08f) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 6.dp)
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
                     .size(30.dp)
                     .graphicsLayer {
                         alpha = replyRevealFraction
@@ -481,130 +509,199 @@ fun MessageBubble(
             }
         }
 
-        val bubbleModifier = Modifier
-            .graphicsLayer { translationX = animatedOffsetX }
-            .widthIn(max = 304.dp)
-            .clip(bubbleShape)
-            .then(
-                when {
-                    isStickerOnly -> Modifier
-                    isFailed -> Modifier.background(MaterialTheme.colorScheme.errorContainer)
-                    message.isOutgoing -> Modifier.background(outgoingBrush)
-                    else -> Modifier.background(incomingColor)
-                }
-            )
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (onLongPress != null) {
-                        onLongPress()
-                    } else {
-                        onToggleSave()
+        val bubbleContent: @Composable () -> Unit = {
+            val bubbleModifier = Modifier
+                .widthIn(max = if (showSenderGutter) 278.dp else 304.dp)
+                .clip(bubbleShape)
+                .then(
+                    when {
+                        isStickerOnly -> Modifier
+                        isFailed -> Modifier.background(MaterialTheme.colorScheme.errorContainer)
+                        message.isOutgoing -> Modifier.background(outgoingBrush)
+                        else -> Modifier.background(incomingColor)
                     }
-                }
-            )
-
-        Box(modifier = bubbleModifier) {
-            Column(
-                modifier = Modifier.padding(
-                    start = (if (isStickerOnly) 4.dp else 13.dp) + tailPadStart,
-                    end = (if (isStickerOnly) 4.dp else 13.dp) + tailPadEnd,
-                    top = if (isStickerOnly) 4.dp else 9.dp,
-                    bottom = if (isStickerOnly) 4.dp else 8.dp
                 )
-            ) {
-                message.media?.let { media ->
-                    MessageMediaContent(
-                        message = message,
-                        media = media,
-                        textColor = textColor,
-                        metaColor = metaColor,
-                        fileStates = fileStates,
-                        voicePlaybackState = voicePlaybackState,
-                        onPhotoClick = { onPhotoClick?.invoke(message) },
-                        onDocumentClick = { onDocumentClick?.invoke(message) },
-                        onVoiceToggle = { onVoiceToggle?.invoke(message) },
-                        onRequestDownload = { fileId -> onRequestDownload?.invoke(fileId) }
-                    )
-                    if (message.text.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                    onLongClick = {
+                        if (customization.hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        if (onLongPress != null) {
+                            onLongPress()
+                        } else {
+                            onToggleSave()
+                        }
                     }
-                }
-                if (message.text.isNotBlank()) {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = textColor
+                )
+
+            Box(modifier = bubbleModifier) {
+                Column(
+                    modifier = Modifier.padding(
+                        start = (if (isStickerOnly) 4.dp else 13.dp) + tailPadStart,
+                        end = (if (isStickerOnly) 4.dp else 13.dp) + tailPadEnd,
+                        top = if (isStickerOnly) 4.dp else 9.dp,
+                        bottom = if (isStickerOnly) 4.dp else 8.dp
                     )
-                }
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    modifier = Modifier.align(Alignment.End),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isSaved) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = "Saved",
-                            tint = Color(0xFFFFD60A),
-                            modifier = Modifier.size(11.dp)
+                    if (isGroupChat && !message.isOutgoing && !isGroupedWithPrev && !message.senderName.isNullOrBlank()) {
+                        Text(
+                            text = message.senderName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = groupSenderNameColor(message.senderName, isDarkTheme),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 2.dp)
                         )
                     }
-                    Text(
-                        text = message.timestamp,
-                        fontSize = 10.5.sp,
-                        color = metaColor
-                    )
-                    if (message.deliveryStatus != MessageDeliveryStatus.NONE) {
-                        DeliveryStatusBadge(
-                            status = message.deliveryStatus,
-                            tintColor = metaColor,
-                            isOutgoing = message.isOutgoing
+
+                    message.media?.let { media ->
+                        MessageMediaContent(
+                            message = message,
+                            media = media,
+                            textColor = textColor,
+                            metaColor = metaColor,
+                            fileStates = fileStates,
+                            voicePlaybackState = voicePlaybackState,
+                            onPhotoClick = { onPhotoClick?.invoke(message) },
+                            onDocumentClick = { onDocumentClick?.invoke(message) },
+                            onVoiceToggle = { onVoiceToggle?.invoke(message) },
+                            onRequestDownload = { fileId -> onRequestDownload?.invoke(fileId) }
+                        )
+                        if (message.text.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                    }
+                    if (message.text.isNotBlank()) {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = textColor
                         )
                     }
-                }
-                if (isFailed) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .springClickable(enabled = onRetryClick != null, pressedScale = 0.96f) {
-                                onRetryClick?.invoke()
-                            }
-                            .clip(MaterialTheme.shapes.small),
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
-                    ) {
+                    if (customization.showTimeInBubbles || isSaved || message.deliveryStatus != MessageDeliveryStatus.NONE) {
+                        Spacer(modifier = Modifier.height(3.dp))
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.align(Alignment.End),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Retry send",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = buildString {
-                                    append(message.errorReason ?: "Send failed")
-                                    if (onRetryClick != null) append(" • Tap to retry")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                            if (isSaved) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "Saved",
+                                    tint = Color(0xFFFFD60A),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                            if (customization.showTimeInBubbles) {
+                                Text(
+                                    text = message.timestamp,
+                                    fontSize = 10.5.sp,
+                                    color = metaColor
+                                )
+                            }
+                            if (message.deliveryStatus != MessageDeliveryStatus.NONE) {
+                                DeliveryStatusBadge(
+                                    status = message.deliveryStatus,
+                                    tintColor = metaColor,
+                                    isOutgoing = message.isOutgoing
+                                )
+                            }
+                        }
+                    }
+                    if (isFailed) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .springClickable(enabled = onRetryClick != null, pressedScale = 0.96f) {
+                                    onRetryClick?.invoke()
+                                }
+                                .clip(MaterialTheme.shapes.small),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Retry send",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(message.errorReason ?: "Send failed")
+                                        if (onRetryClick != null) append(" • Tap to retry")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+
+        if (showSenderGutter) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { translationX = animatedOffsetX },
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Box(
+                    modifier = Modifier.width(34.dp),
+                    contentAlignment = Alignment.BottomStart
+                ) {
+                    if (!isGroupedWithNext) {
+                        val senderDisplay = message.senderName?.takeIf { it.isNotBlank() } ?: "Member"
+                        ContactAvatar(
+                            initials = buildAvatarInitials(senderDisplay),
+                            platform = MessagingPlatform.TELEGRAM,
+                            avatarLocalPath = message.senderAvatarLocalPath,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                bubbleContent()
+            }
+        } else {
+            Box(modifier = Modifier.graphicsLayer { translationX = animatedOffsetX }) {
+                bubbleContent()
+            }
+        }
     }
+}
+
+private fun groupSenderNameColor(name: String, isDark: Boolean): Color {
+    val darkPalette = listOf(
+        Color(0xFF5AC8FA),
+        Color(0xFF30D158),
+        Color(0xFFFF9F0A),
+        Color(0xFFBF5AF2),
+        Color(0xFFFF375F),
+        Color(0xFF64D2FF)
+    )
+    val lightPalette = listOf(
+        Color(0xFF007AFF),
+        Color(0xFF248A3D),
+        Color(0xFFC93400),
+        Color(0xFF8944AB),
+        Color(0xFFD70015),
+        Color(0xFF0071A4)
+    )
+    val idx = (name.hashCode() and 0x7FFFFFFF) % darkPalette.size
+    return if (isDark) darkPalette[idx] else lightPalette[idx]
 }
 
 @Composable

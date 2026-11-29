@@ -34,6 +34,12 @@ data class TelegramUiState(
     val errorMessage: String? = null
 )
 
+data class TelegramSenderProfile(
+    val displayName: String,
+    val avatarFileId: Int = 0,
+    val avatarLocalPath: String? = null
+)
+
 data class TelegramFileState(
     val fileId: Int,
     val localPath: String? = null,
@@ -287,7 +293,8 @@ object TelegramMapper {
 
     fun mapMessageToEntity(
         message: TdApi.Message,
-        lastReadOutboxMessageId: Long = 0L
+        lastReadOutboxMessageId: Long = 0L,
+        senderProfile: TelegramSenderProfile? = null
     ): MessageEntity {
         val millis = if (message.date > 0) message.date.toLong() * 1000L else System.currentTimeMillis()
         val deliveryStatus = if (!message.isOutgoing) {
@@ -333,8 +340,17 @@ object TelegramMapper {
             mediaFileName = media?.fileName,
             mediaMimeType = media?.mimeType,
             mediaSizeBytes = media?.sizeBytes ?: 0L,
-            mediaDurationSecs = media?.durationSecs ?: 0
+            mediaDurationSecs = media?.durationSecs ?: 0,
+            senderName = senderProfile?.displayName,
+            senderAvatarFileId = senderProfile?.avatarFileId ?: 0,
+            senderAvatarLocalPath = senderProfile?.avatarLocalPath
         )
+    }
+
+    fun senderKeyOf(sender: TdApi.MessageSender?): String? = when (sender) {
+        is TdApi.MessageSenderUser -> "u_${sender.userId}"
+        is TdApi.MessageSenderChat -> "c_${sender.chatId}"
+        else -> null
     }
 
     fun formatTelegramError(error: Throwable): String {

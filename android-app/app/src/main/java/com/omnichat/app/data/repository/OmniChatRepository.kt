@@ -12,8 +12,13 @@ import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.preferences.AppPreferences
+import com.omnichat.app.data.preferences.LumaAccent
+import com.omnichat.app.data.preferences.LumaBubbleStyle
+import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramMediaDecoder
+import com.omnichat.app.integration.telegram.TelegramSenderProfile
 import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
@@ -46,10 +51,19 @@ class OmniChatRepository(
     private val timeFormatter = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     val isDarkTheme = prefs.isDarkTheme
+    val customization = prefs.customization
 
-    fun setDarkTheme(enabled: Boolean) {
-        prefs.setDarkTheme(enabled)
-    }
+    fun setDarkTheme(enabled: Boolean) = prefs.setDarkTheme(enabled)
+    fun setAccent(accent: LumaAccent) = prefs.setAccent(accent)
+    fun setWallpaper(wallpaper: LumaChatWallpaper) = prefs.setWallpaper(wallpaper)
+    fun setBubbleStyle(style: LumaBubbleStyle) = prefs.setBubbleStyle(style)
+    fun setTextSize(size: LumaMessageTextSize) = prefs.setTextSize(size)
+    fun setCompactRows(enabled: Boolean) = prefs.setCompactRows(enabled)
+    fun setSwipeToReply(enabled: Boolean) = prefs.setSwipeToReply(enabled)
+    fun setShowGroupAvatars(enabled: Boolean) = prefs.setShowGroupAvatars(enabled)
+    fun setHapticsEnabled(enabled: Boolean) = prefs.setHapticsEnabled(enabled)
+    fun setShowTimeInBubbles(enabled: Boolean) = prefs.setShowTimeInBubbles(enabled)
+    fun resetCustomization() = prefs.resetCustomization()
 
     fun observeActiveConversations(): Flow<List<ConversationEntity>> =
         conversationDao.observeActiveConversations()
@@ -209,7 +223,11 @@ class OmniChatRepository(
         )
     }
 
-    suspend fun upsertTelegramChat(chat: TdApi.Chat, latestMessage: TdApi.Message?) {
+    suspend fun upsertTelegramChat(
+        chat: TdApi.Chat,
+        latestMessage: TdApi.Message?,
+        latestSenderProfile: TelegramSenderProfile? = null
+    ) {
         val convId = TelegramMapper.conversationIdFor(chat.id)
         val existing = conversationDao.getById(convId)
         val rawMapped = TelegramMapper.mapChatToEntity(chat)
@@ -226,7 +244,8 @@ class OmniChatRepository(
         if (latestMessage != null) {
             val mappedMsg = TelegramMapper.mapMessageToEntity(
                 message = latestMessage,
-                lastReadOutboxMessageId = chat.lastReadOutboxMessageId
+                lastReadOutboxMessageId = chat.lastReadOutboxMessageId,
+                senderProfile = latestSenderProfile
             )
             if (mappedMsg.isOutgoing) {
                 messageDao.deleteMatchingOptimisticOutgoing(
@@ -252,13 +271,16 @@ class OmniChatRepository(
 
     suspend fun upsertTelegramMessages(
         messages: List<TdApi.Message>,
-        lastReadOutboxMessageId: Long = 0L
+        lastReadOutboxMessageId: Long = 0L,
+        senderProfiles: Map<String, TelegramSenderProfile> = emptyMap()
     ): List<MessageEntity> {
         if (messages.isEmpty()) return emptyList()
         val mapped = messages.map { msg ->
+            val senderKey = TelegramMapper.senderKeyOf(msg.senderId)
             val entity = TelegramMapper.mapMessageToEntity(
                 message = msg,
-                lastReadOutboxMessageId = lastReadOutboxMessageId
+                lastReadOutboxMessageId = lastReadOutboxMessageId,
+                senderProfile = senderKey?.let { senderProfiles[it] }
             )
             preserveExistingLocalPaths(entity)
         }
@@ -275,14 +297,23 @@ class OmniChatRepository(
     }
 
     private suspend fun preserveExistingLocalPaths(entity: MessageEntity): MessageEntity {
-        if (entity.mediaTypeName == MessageMediaType.NONE.name) return entity
-        if (entity.mediaLocalPath != null && entity.mediaPreviewLocalPath != null) return entity
+        val needsMedia = entity.mediaTypeName != MessageMediaType.NONE.name &&
+            (entity.mediaLocalPath == null || entity.mediaPreviewLocalPath == null)
+        val needsSender = !entity.isOutgoing &&
+            (entity.senderName.isNullOrBlank() || (entity.senderAvatarFileId > 0 && entity.senderAvatarLocalPath.isNullOrBlank()))
+        if (!needsMedia && !needsSender) return entity
         val existing = messageDao.getById(entity.id) ?: return entity
         return entity.copy(
             mediaLocalPath = entity.mediaLocalPath
                 ?: existing.mediaLocalPath?.takeIf { existing.mediaFileId == entity.mediaFileId },
             mediaPreviewLocalPath = entity.mediaPreviewLocalPath
-                ?: existing.mediaPreviewLocalPath?.takeIf { existing.mediaPreviewFileId == entity.mediaPreviewFileId }
+                ?: existing.mediaPreviewLocalPath?.takeIf { existing.mediaPreviewFileId == entity.mediaPreviewFileId },
+            senderName = entity.senderName ?: existing.senderName,
+            senderAvatarFileId = if (entity.senderAvatarFileId > 0) entity.senderAvatarFileId else existing.senderAvatarFileId,
+            senderAvatarLocalPath = entity.senderAvatarLocalPath
+                ?: existing.senderAvatarLocalPath?.takeIf {
+                    existing.senderAvatarFileId == (if (entity.senderAvatarFileId > 0) entity.senderAvatarFileId else existing.senderAvatarFileId)
+                }
         )
     }
 
@@ -291,6 +322,7 @@ class OmniChatRepository(
         conversationDao.updateAvatarLocalPath(fileId, localPath)
         messageDao.updateMediaLocalPath(fileId, localPath)
         messageDao.updateMediaPreviewLocalPath(fileId, localPath)
+        messageDao.updateSenderAvatarLocalPath(fileId, localPath)
     }
 
     suspend fun markTelegramOutboxRead(chatId: Long, lastReadOutboxMessageId: Long) {

@@ -60,7 +60,10 @@ data class MessageEntity(
     val mediaFileName: String? = null,
     val mediaMimeType: String? = null,
     val mediaSizeBytes: Long = 0L,
-    val mediaDurationSecs: Int = 0
+    val mediaDurationSecs: Int = 0,
+    val senderName: String? = null,
+    val senderAvatarFileId: Int = 0,
+    val senderAvatarLocalPath: String? = null
 )
 
 /**

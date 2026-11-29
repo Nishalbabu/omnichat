@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,8 +63,10 @@ import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18SheetAction
+import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatTheme
 import com.omnichat.app.ui.theme.springClickable
+import com.omnichat.app.ui.screens.LumaChatWallpaperLayer
 import kotlinx.coroutines.launch
 
 /**
@@ -161,7 +164,7 @@ fun ChatScreen(
                 previousLastId = latest.id
                 previousFirstId = first.id
                 previousSize = messages.size
-                listState.scrollToItem(messages.lastIndex)
+                listState.scrollToItem(messages.size)
             }
             latest.id == previousLastId &&
                 messages.size > previousSize &&
@@ -173,7 +176,7 @@ fun ChatScreen(
                 previousFirstId = first.id
                 previousSize = messages.size
                 if (wasTinyInitialStub) {
-                    listState.scrollToItem(messages.lastIndex)
+                    listState.scrollToItem(messages.size)
                 } else {
                     val anchorIndex = messages.indexOfFirst { it.id == anchorId }
                     if (anchorIndex > 0 && listState.firstVisibleItemIndex <= 4) {
@@ -188,7 +191,7 @@ fun ChatScreen(
                 previousFirstId = first.id
                 previousSize = messages.size
                 if (isNearBottom || latest.isOutgoing) {
-                    listState.animateScrollToItem(messages.lastIndex)
+                    listState.animateScrollToItem(messages.size)
                 }
             }
             else -> {
@@ -213,14 +216,11 @@ fun ChatScreen(
 
     val showJumpToBottom by remember {
         derivedStateOf {
-            if (messages.size < 6) {
-                false
-            } else {
-                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                lastVisible < messages.lastIndex - 3
-            }
+            messages.isNotEmpty() && listState.canScrollForward
         }
     }
+    val customization = LocalLumaCustomization.current
+    val isGroupChat = conversation.category == ConversationCategory.GROUPS
 
     val threadCapabilities = remember(conversation.platform, conversation.origin) {
         ThreadCapabilityResolver.resolve(
@@ -273,6 +273,12 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            LumaChatWallpaperLayer(
+                wallpaper = customization.wallpaper,
+                accentColor = MaterialTheme.colorScheme.primary,
+                isDark = isDarkTheme
+            )
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -335,13 +341,17 @@ fun ChatScreen(
 
                     val showDateHeader = prev == null ||
                         !isSameCalendarDay(prev.sortTimestampMillis, message.sortTimestampMillis)
+                    val sameSenderAsPrev = !isGroupChat || prev?.senderName == message.senderName
+                    val sameSenderAsNext = !isGroupChat || next?.senderName == message.senderName
                     val groupedWithPrev = prev != null &&
                         !showDateHeader &&
                         prev.isOutgoing == message.isOutgoing &&
+                        sameSenderAsPrev &&
                         (message.sortTimestampMillis - prev.sortTimestampMillis) < 180_000L
                     val groupedWithNext = next != null &&
                         isSameCalendarDay(message.sortTimestampMillis, next.sortTimestampMillis) &&
                         next.isOutgoing == message.isOutgoing &&
+                        sameSenderAsNext &&
                         (next.sortTimestampMillis - message.sortTimestampMillis) < 180_000L
 
                     Column(modifier = Modifier.animateItem()) {
@@ -358,6 +368,7 @@ fun ChatScreen(
                             message = message,
                             isSaved = savedMessageIds.contains(message.id),
                             onToggleSave = { onToggleSaveMessage(message) },
+                            isGroupChat = isGroupChat,
                             isGroupedWithPrev = groupedWithPrev,
                             isGroupedWithNext = groupedWithNext,
                             isDarkTheme = isDarkTheme,
@@ -400,14 +411,15 @@ fun ChatScreen(
                         .springClickable(pressedScale = 0.88f) {
                             if (messages.isNotEmpty()) {
                                 coroutineScope.launch {
-                                    listState.animateScrollToItem(messages.lastIndex)
+                                    listState.scrollToItem(messages.size)
                                 }
                             }
                         }
                         .clip(CircleShape),
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    shadowElevation = 4.dp
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                    shadowElevation = 6.dp
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(

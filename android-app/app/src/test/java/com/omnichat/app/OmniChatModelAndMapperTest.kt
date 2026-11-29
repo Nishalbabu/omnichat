@@ -73,7 +73,10 @@ class OmniChatModelAndMapperTest {
                 previewLocalPath = "/data/thumb.jpg",
                 mimeType = "image/jpeg",
                 sizeBytes = 42000L
-            )
+            ),
+            senderName = "Aarav Mehta",
+            senderAvatarFileId = 77,
+            senderAvatarLocalPath = "/data/avatar_77.jpg"
         )
         val roundTrippedMsg = msg.toEntity().toUiModel()
         assertEquals(MessageDeliveryStatus.READ, roundTrippedMsg.deliveryStatus)
@@ -81,6 +84,9 @@ class OmniChatModelAndMapperTest {
         assertEquals(88, roundTrippedMsg.media?.fileId)
         assertEquals("/data/thumb.jpg", roundTrippedMsg.media?.previewLocalPath)
         assertEquals(42000L, roundTrippedMsg.media?.sizeBytes)
+        assertEquals("Aarav Mehta", roundTrippedMsg.senderName)
+        assertEquals(77, roundTrippedMsg.senderAvatarFileId)
+        assertEquals("/data/avatar_77.jpg", roundTrippedMsg.senderAvatarLocalPath)
     }
 
     @Test

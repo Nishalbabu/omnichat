@@ -54,6 +54,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
+import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatTheme
 import com.omnichat.app.ui.theme.springClickable
 
@@ -75,6 +76,7 @@ fun ConversationCard(
     modifier: Modifier = Modifier
 ) {
     val hasUnread = conversation.unreadCount > 0
+    val customization = LocalLumaCustomization.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -83,6 +85,8 @@ fun ConversationCard(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "rowPressScale"
     )
+    val verticalPad = if (customization.compactRows) 7.dp else 11.dp
+    val avatarSize = if (customization.compactRows) 44.dp else 54.dp
 
     Row(
         modifier = modifier
@@ -96,7 +100,9 @@ fun ConversationCard(
                 indication = null,
                 onClick = onClick,
                 onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (customization.hapticsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
                     if (onLongPress != null) {
                         onLongPress()
                     } else {
@@ -104,7 +110,7 @@ fun ConversationCard(
                     }
                 }
             )
-            .padding(start = 6.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
+            .padding(start = 6.dp, end = 16.dp, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Authentic iOS Messages unread dot column
@@ -130,7 +136,7 @@ fun ConversationCard(
             initials = conversation.avatarInitials,
             platform = conversation.platform,
             avatarLocalPath = conversation.avatarLocalPath,
-            modifier = Modifier.size(54.dp)
+            modifier = Modifier.size(avatarSize)
         )
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -196,6 +202,7 @@ fun ConversationCard(
                 MessagePreviewText(
                     message = conversation.lastMessage,
                     hasUnread = hasUnread,
+                    maxLines = if (customization.compactRows) 1 else 2,
                     modifier = Modifier.weight(1f)
                 )
 
@@ -324,6 +331,7 @@ fun ConversationTimestamp(
 fun MessagePreviewText(
     message: String,
     hasUnread: Boolean,
+    maxLines: Int = 2,
     modifier: Modifier = Modifier
 ) {
     Text(
@@ -335,7 +343,7 @@ fun MessagePreviewText(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        maxLines = 2,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
     )

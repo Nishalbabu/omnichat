@@ -96,7 +96,10 @@ fun MessageEntity.toUiModel(): ChatMessage {
         origin = origin,
         deliveryStatus = deliveryStatus,
         errorReason = errorReason,
-        media = media
+        media = media,
+        senderName = senderName,
+        senderAvatarFileId = senderAvatarFileId,
+        senderAvatarLocalPath = senderAvatarLocalPath
     )
 }
 
@@ -118,7 +121,10 @@ fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     mediaFileName = media?.fileName,
     mediaMimeType = media?.mimeType,
     mediaSizeBytes = media?.sizeBytes ?: 0L,
-    mediaDurationSecs = media?.durationSecs ?: 0
+    mediaDurationSecs = media?.durationSecs ?: 0,
+    senderName = senderName,
+    senderAvatarFileId = senderAvatarFileId,
+    senderAvatarLocalPath = senderAvatarLocalPath
 )
 
 /**
