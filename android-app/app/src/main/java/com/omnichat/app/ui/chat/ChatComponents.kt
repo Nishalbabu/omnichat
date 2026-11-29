@@ -1,6 +1,7 @@
 package com.omnichat.app.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -63,12 +64,15 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,7 +120,6 @@ import com.omnichat.app.ui.theme.IosReplyIcon
 import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatColors
 import com.omnichat.app.ui.theme.springClickable
-import java.io.File
 
 /**
  * Authentic iOS 18 Chat navigation bar:
@@ -284,7 +287,7 @@ fun ChatDateSeparator(
     }
 }
 
-private class IosBubbleShape(
+private data class IosBubbleShape(
     private val isOutgoing: Boolean,
     private val isGroupedWithPrev: Boolean,
     private val isGroupedWithNext: Boolean
@@ -361,6 +364,24 @@ private class IosBubbleShape(
     }
 }
 
+private val GROUP_NAME_PALETTE_DARK = listOf(
+    Color(0xFF5AC8FA),
+    Color(0xFF30D158),
+    Color(0xFFFF9F0A),
+    Color(0xFFBF5AF2),
+    Color(0xFFFF375F),
+    Color(0xFF64D2FF)
+)
+
+private val GROUP_NAME_PALETTE_LIGHT = listOf(
+    Color(0xFF007AFF),
+    Color(0xFF248A3D),
+    Color(0xFFC93400),
+    Color(0xFF8944AB),
+    Color(0xFFD70015),
+    Color(0xFF0071A4)
+)
+
 /**
  * Pure iOS 18 Messages / Telegram bubble supporting configurable geometry/accents,
  * left-to-right swipe-to-reply gesture, group sender avatars, and long-press action menus.
@@ -375,8 +396,11 @@ fun MessageBubble(
     isGroupedWithPrev: Boolean = false,
     isGroupedWithNext: Boolean = false,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
-    fileStates: Map<Int, TelegramFileState> = emptyMap(),
-    voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
+    fullFileState: TelegramFileState? = null,
+    previewFileState: TelegramFileState? = null,
+    activeVoicePlaybackState: VoicePlaybackState? = null,
+    precomputedSenderDisplay: String? = null,
+    precomputedSenderInitials: String? = null,
     onPhotoClick: ((ChatMessage) -> Unit)? = null,
     onDocumentClick: ((ChatMessage) -> Unit)? = null,
     onVoiceToggle: ((ChatMessage) -> Unit)? = null,
@@ -391,20 +415,20 @@ fun MessageBubble(
     val alignment = if (message.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val swipeScope = rememberCoroutineScope()
     val swipeThresholdPx = with(density) { 46.dp.toPx() }
     val maxSwipePx = with(density) { 64.dp.toPx() }
 
-    var dragOffsetPx by remember(message.id) { mutableFloatStateOf(0f) }
-    var triggeredSwipeHaptic by remember(message.id) { mutableStateOf(false) }
-    val animatedOffsetX by animateFloatAsState(
-        targetValue = dragOffsetPx,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "swipeReplyOffset"
-    )
+    val dragOffsetAnim = remember(message.id) { Animatable(0f) }
+    val showReplyIndicator by remember(message.id, swipeThresholdPx) {
+        derivedStateOf { (dragOffsetAnim.value / swipeThresholdPx) > 0.08f }
+    }
 
     val accentStart = Color(if (isDarkTheme) customization.accent.darkColor else customization.accent.lightColor)
     val accentEnd = Color(if (isDarkTheme) customization.accent.bubbleEndDark else customization.accent.bubbleEndLight)
-    val outgoingBrush = Brush.linearGradient(listOf(accentStart, accentEnd))
+    val outgoingBrush = remember(accentStart, accentEnd) {
+        Brush.linearGradient(listOf(accentStart, accentEnd))
+    }
     val incomingColor = if (isDarkTheme) OmniChatColors.IncomingBubbleDark else OmniChatColors.IncomingBubbleLight
 
     val textColor = when {
@@ -458,11 +482,12 @@ fun MessageBubble(
             .then(
                 if (enableSwipe) {
                     Modifier.pointerInput(message.id) {
+                        var triggeredSwipeHaptic = false
                         detectHorizontalDragGestures(
                             onDragStart = { triggeredSwipeHaptic = false },
                             onHorizontalDrag = { _, dragAmount ->
-                                val next = (dragOffsetPx + dragAmount).coerceIn(0f, maxSwipePx)
-                                dragOffsetPx = next
+                                val next = (dragOffsetAnim.value + dragAmount).coerceIn(0f, maxSwipePx)
+                                swipeScope.launch { dragOffsetAnim.snapTo(next) }
                                 if (!triggeredSwipeHaptic && next >= swipeThresholdPx) {
                                     triggeredSwipeHaptic = true
                                     if (customization.hapticsEnabled) {
@@ -471,12 +496,24 @@ fun MessageBubble(
                                 }
                             },
                             onDragEnd = {
-                                if (dragOffsetPx >= swipeThresholdPx) {
+                                if (dragOffsetAnim.value >= swipeThresholdPx) {
                                     onReplyClick?.invoke()
                                 }
-                                dragOffsetPx = 0f
+                                swipeScope.launch {
+                                    dragOffsetAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+                                    )
+                                }
                             },
-                            onDragCancel = { dragOffsetPx = 0f }
+                            onDragCancel = {
+                                swipeScope.launch {
+                                    dragOffsetAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+                                    )
+                                }
+                            }
                         )
                     }
                 } else {
@@ -485,18 +522,18 @@ fun MessageBubble(
             ),
         contentAlignment = alignment
     ) {
-        // Revealed iOS swipe-to-reply pill on the LEFT edge when dragging left -> right
-        val replyRevealFraction = (animatedOffsetX / swipeThresholdPx).coerceIn(0f, 1f)
-        if (replyRevealFraction > 0.08f) {
+        if (showReplyIndicator) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 6.dp)
                     .size(30.dp)
                     .graphicsLayer {
-                        alpha = replyRevealFraction
-                        scaleX = 0.75f + 0.25f * replyRevealFraction
-                        scaleY = 0.75f + 0.25f * replyRevealFraction
+                        val fraction = (dragOffsetAnim.value / swipeThresholdPx).coerceIn(0f, 1f)
+                        alpha = fraction
+                        val s = 0.75f + 0.25f * fraction
+                        scaleX = s
+                        scaleY = s
                     }
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
@@ -522,7 +559,7 @@ fun MessageBubble(
                     }
                 )
                 .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = null,
                     indication = null,
                     onClick = {},
                     onLongClick = {
@@ -564,8 +601,9 @@ fun MessageBubble(
                             media = media,
                             textColor = textColor,
                             metaColor = metaColor,
-                            fileStates = fileStates,
-                            voicePlaybackState = voicePlaybackState,
+                            fullLive = fullFileState,
+                            previewLive = previewFileState,
+                            voicePlaybackState = activeVoicePlaybackState,
                             onPhotoClick = { onPhotoClick?.invoke(message) },
                             onDocumentClick = { onDocumentClick?.invoke(message) },
                             onVoiceToggle = { onVoiceToggle?.invoke(message) },
@@ -618,10 +656,10 @@ fun MessageBubble(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .springClickable(enabled = onRetryClick != null, pressedScale = 0.96f) {
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(enabled = onRetryClick != null) {
                                     onRetryClick?.invoke()
-                                }
-                                .clip(MaterialTheme.shapes.small),
+                                },
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                             border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
@@ -656,7 +694,7 @@ fun MessageBubble(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { translationX = animatedOffsetX },
+                    .graphicsLayer { translationX = dragOffsetAnim.value },
                 verticalAlignment = Alignment.Bottom
             ) {
                 Box(
@@ -664,9 +702,10 @@ fun MessageBubble(
                     contentAlignment = Alignment.BottomStart
                 ) {
                     if (!isGroupedWithNext) {
-                        val senderDisplay = message.senderName?.takeIf { it.isNotBlank() } ?: "Member"
+                        val senderInitials = precomputedSenderInitials
+                            ?: buildAvatarInitials(precomputedSenderDisplay ?: message.senderName ?: "Member")
                         ContactAvatar(
-                            initials = buildAvatarInitials(senderDisplay),
+                            initials = senderInitials,
                             platform = MessagingPlatform.TELEGRAM,
                             avatarLocalPath = message.senderAvatarLocalPath,
                             modifier = Modifier.size(28.dp)
@@ -676,7 +715,7 @@ fun MessageBubble(
                 bubbleContent()
             }
         } else {
-            Box(modifier = Modifier.graphicsLayer { translationX = animatedOffsetX }) {
+            Box(modifier = Modifier.graphicsLayer { translationX = dragOffsetAnim.value }) {
                 bubbleContent()
             }
         }
@@ -684,24 +723,8 @@ fun MessageBubble(
 }
 
 private fun groupSenderNameColor(name: String, isDark: Boolean): Color {
-    val darkPalette = listOf(
-        Color(0xFF5AC8FA),
-        Color(0xFF30D158),
-        Color(0xFFFF9F0A),
-        Color(0xFFBF5AF2),
-        Color(0xFFFF375F),
-        Color(0xFF64D2FF)
-    )
-    val lightPalette = listOf(
-        Color(0xFF007AFF),
-        Color(0xFF248A3D),
-        Color(0xFFC93400),
-        Color(0xFF8944AB),
-        Color(0xFFD70015),
-        Color(0xFF0071A4)
-    )
-    val idx = (name.hashCode() and 0x7FFFFFFF) % darkPalette.size
-    return if (isDark) darkPalette[idx] else lightPalette[idx]
+    val idx = (name.hashCode() and 0x7FFFFFFF) % GROUP_NAME_PALETTE_DARK.size
+    return if (isDark) GROUP_NAME_PALETTE_DARK[idx] else GROUP_NAME_PALETTE_LIGHT[idx]
 }
 
 @Composable
@@ -824,19 +847,18 @@ private fun MessageMediaContent(
     media: ChatMediaInfo,
     textColor: Color,
     metaColor: Color,
-    fileStates: Map<Int, TelegramFileState>,
-    voicePlaybackState: VoicePlaybackState,
+    fullLive: TelegramFileState?,
+    previewLive: TelegramFileState?,
+    voicePlaybackState: VoicePlaybackState?,
     onPhotoClick: () -> Unit,
     onDocumentClick: () -> Unit,
     onVoiceToggle: () -> Unit,
     onRequestDownload: (Int) -> Unit
 ) {
-    val fullLive = fileStates[media.fileId]
-    val previewLive = fileStates[media.previewFileId]
     val fullPath = fullLive?.takeIf { it.isCompleted }?.localPath
-        ?: media.localPath?.takeIf { it.isNotBlank() && File(it).exists() }
+        ?: media.localPath?.takeIf { it.isNotBlank() }
     val previewPath = previewLive?.takeIf { it.isCompleted }?.localPath
-        ?: media.previewLocalPath?.takeIf { it.isNotBlank() && File(it).exists() }
+        ?: media.previewLocalPath?.takeIf { it.isNotBlank() }
 
     when (media.type) {
         MessageMediaType.PHOTO -> {
@@ -931,15 +953,15 @@ private fun MessageMediaContent(
         }
 
         MessageMediaType.VOICE_NOTE, MessageMediaType.AUDIO -> {
-            val isThisActive = voicePlaybackState.activeMessageId == message.id
-            val isPlaying = isThisActive && voicePlaybackState.isPlaying
-            val progress = if (isThisActive) voicePlaybackState.progressFraction else 0f
-            val totalSecs = if (isThisActive && voicePlaybackState.durationSecs > 0) {
-                voicePlaybackState.durationSecs
+            val isThisActive = voicePlaybackState?.activeMessageId == message.id
+            val isPlaying = isThisActive && voicePlaybackState?.isPlaying == true
+            val progress = if (isThisActive) voicePlaybackState?.progressFraction ?: 0f else 0f
+            val totalSecs = if (isThisActive && (voicePlaybackState?.durationSecs ?: 0) > 0) {
+                voicePlaybackState?.durationSecs ?: media.durationSecs
             } else {
                 media.durationSecs
             }
-            val posSecs = if (isThisActive) voicePlaybackState.positionSecs else 0
+            val posSecs = if (isThisActive) voicePlaybackState?.positionSecs ?: 0 else 0
             val isDownloading = fullLive?.isDownloading == true && fullPath == null
 
             Row(
@@ -1124,9 +1146,9 @@ fun FullScreenPhotoDialog(
     val fullLive = fileStates[media.fileId]
     val previewLive = fileStates[media.previewFileId]
     val fullPath = fullLive?.takeIf { it.isCompleted }?.localPath
-        ?: media.localPath?.takeIf { it.isNotBlank() && File(it).exists() }
+        ?: media.localPath?.takeIf { it.isNotBlank() }
     val previewPath = previewLive?.takeIf { it.isCompleted }?.localPath
-        ?: media.previewLocalPath?.takeIf { it.isNotBlank() && File(it).exists() }
+        ?: media.previewLocalPath?.takeIf { it.isNotBlank() }
     val bitmap = rememberTelegramBitmap(fullPath ?: previewPath, maxDimPx = 1600)
 
     var scale by remember { mutableFloatStateOf(1f) }

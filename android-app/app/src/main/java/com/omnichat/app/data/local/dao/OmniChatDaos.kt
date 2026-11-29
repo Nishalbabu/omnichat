@@ -23,6 +23,9 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ConversationEntity?
 
+    @Query("SELECT * FROM conversations WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<ConversationEntity>
+
     @Query("SELECT * FROM conversations WHERE notificationKey = :notificationKey LIMIT 1")
     suspend fun findByNotificationKey(notificationKey: String): ConversationEntity?
 
@@ -79,6 +82,9 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MessageEntity?
+
+    @Query("SELECT * FROM messages WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<MessageEntity>
 
     @Query(
         "UPDATE messages SET deliveryStatusName = :deliveryStatusName, errorReason = :errorReason WHERE id = :id"

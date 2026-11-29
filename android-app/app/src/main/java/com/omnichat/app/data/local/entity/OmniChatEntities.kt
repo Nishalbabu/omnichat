@@ -8,7 +8,13 @@ import androidx.room.PrimaryKey
 /**
  * Room table storing unified conversations locally on-device.
  */
-@Entity(tableName = "conversations")
+@Entity(
+    tableName = "conversations",
+    indices = [
+        Index(value = ["isArchived", "isPinned", "sortTimestampMillis"]),
+        Index(value = ["avatarFileId"])
+    ]
+)
 data class ConversationEntity(
     @PrimaryKey val id: String,
     val contactName: String,
@@ -40,7 +46,13 @@ data class ConversationEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("conversationId")]
+    indices = [
+        Index("conversationId"),
+        Index(value = ["conversationId", "sortTimestampMillis"]),
+        Index("mediaFileId"),
+        Index("mediaPreviewFileId"),
+        Index("senderAvatarFileId")
+    ]
 )
 data class MessageEntity(
     @PrimaryKey val id: String,

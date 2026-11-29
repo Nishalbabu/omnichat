@@ -1,5 +1,6 @@
 package com.omnichat.app.integration.telegram
 
+import androidx.compose.runtime.Immutable
 import com.omnichat.app.data.local.entity.ConversationEntity
 import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.ui.chat.ChatMediaInfo
@@ -15,6 +16,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@Immutable
 sealed interface TelegramAuthStep {
     data object CredentialsMissing : TelegramAuthStep
     data object Initializing : TelegramAuthStep
@@ -24,6 +26,7 @@ sealed interface TelegramAuthStep {
     data class Ready(val accountLabel: String, val phoneNumber: String) : TelegramAuthStep
 }
 
+@Immutable
 data class TelegramUiState(
     val authStep: TelegramAuthStep = TelegramAuthStep.CredentialsMissing,
     val connectionLabel: String = "Disconnected",
@@ -34,12 +37,14 @@ data class TelegramUiState(
     val errorMessage: String? = null
 )
 
+@Immutable
 data class TelegramSenderProfile(
     val displayName: String,
     val avatarFileId: Int = 0,
     val avatarLocalPath: String? = null
 )
 
+@Immutable
 data class TelegramFileState(
     val fileId: Int,
     val localPath: String? = null,
@@ -377,6 +382,10 @@ object TelegramMapper {
         return error.message ?: "Unexpected Telegram connection error."
     }
 
+    private val timeFormatThreadLocal = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm", Locale.getDefault())
+    }
+
     private fun formatTime(millis: Long): String =
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(millis))
+        timeFormatThreadLocal.get()!!.format(Date(millis))
 }

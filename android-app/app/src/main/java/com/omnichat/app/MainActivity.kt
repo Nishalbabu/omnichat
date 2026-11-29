@@ -54,6 +54,8 @@ import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.ui.OmniChatViewModel
 import com.omnichat.app.ui.chat.ChatScreen
+import com.omnichat.app.ui.inbox.ConversationCategory
+import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.InboxScreen
 import com.omnichat.app.ui.screens.ArchivedChatsScreen
 import com.omnichat.app.ui.screens.CustomizeScreen
@@ -111,9 +113,6 @@ fun OmniChatApp(
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsState()
     val telegramState by viewModel.telegramState.collectAsState()
-    val fileStates by viewModel.fileStates.collectAsState()
-    val voicePlaybackState by viewModel.voicePlaybackState.collectAsState()
-    val loadingHistoryChatIds by viewModel.loadingHistoryChatIds.collectAsState()
     val unifiedResults by viewModel.unifiedSearchResults.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
@@ -270,10 +269,10 @@ fun OmniChatApp(
                             selectedFilter = uiState.selectedFilter,
                             connectionLabel = telegramState.connectionLabel,
                             isSyncing = telegramState.isBusy,
+                            hasLoadedInitialData = uiState.hasLoadedInitialData,
                             onSearchQueryChange = viewModel::onSearchQueryChange,
                             onFilterSelected = viewModel::onFilterSelected,
                             onConversationClick = { conv ->
-                                viewModel.onConversationOpened(conv.id)
                                 navController.navigate(Routes.chat(conv.id))
                             },
                             onTogglePin = viewModel::togglePin,
@@ -287,7 +286,6 @@ fun OmniChatApp(
                         SavedMessagesScreen(
                             savedMessages = uiState.savedMessages,
                             onOpenConversation = { convId ->
-                                viewModel.onConversationOpened(convId)
                                 navController.navigate(Routes.chat(convId))
                             },
                             onUnsave = viewModel::unsaveMessage
@@ -300,7 +298,6 @@ fun OmniChatApp(
                             onToggleComplete = viewModel::toggleReminderCompleted,
                             onDeleteReminder = viewModel::deleteReminder,
                             onOpenConversation = { convId ->
-                                viewModel.onConversationOpened(convId)
                                 navController.navigate(Routes.chat(convId))
                             }
                         )
@@ -360,7 +357,6 @@ fun OmniChatApp(
                             results = unifiedResults,
                             onQueryChange = viewModel::runUnifiedSearch,
                             onResultClick = { convId ->
-                                viewModel.onConversationOpened(convId)
                                 navController.navigate(Routes.chat(convId))
                             },
                             onBackClick = { navController.popBackStack() }
@@ -372,7 +368,6 @@ fun OmniChatApp(
                             archivedConversations = uiState.archivedConversations,
                             onRestore = { convId -> viewModel.setArchived(convId, archived = false) },
                             onOpenConversation = { convId ->
-                                viewModel.onConversationOpened(convId)
                                 navController.navigate(Routes.chat(convId))
                             },
                             onBackClick = { navController.popBackStack() }
@@ -384,62 +379,21 @@ fun OmniChatApp(
                         arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
                     ) { backStackEntry ->
                         val conversationId = backStackEntry.arguments?.getString("conversationId").orEmpty()
-                        LaunchedEffect(conversationId) {
-                            viewModel.onConversationOpened(conversationId)
+                        val conversation = remember(
+                            conversationId,
+                            uiState.conversations,
+                            uiState.archivedConversations
+                        ) {
+                            uiState.conversations.firstOrNull { it.id == conversationId }
+                                ?: uiState.archivedConversations.firstOrNull { it.id == conversationId }
                         }
-                        DisposableEffect(conversationId) {
-                            onDispose {
-                                viewModel.onConversationClosed(conversationId)
-                            }
-                        }
-                        val conversation = (uiState.conversations + uiState.archivedConversations)
-                            .find { it.id == conversationId }
-                        val messages by viewModel.observeMessages(conversationId)
-                            .collectAsState(initial = emptyList())
-                        val tdChatId = remember(conversationId) {
-                            TelegramMapper.extractChatId(conversationId)
-                        }
-                        val isLoadingOlderHistory = tdChatId != null && loadingHistoryChatIds.contains(tdChatId)
-
-                        ChatScreen(
+                        ChatRouteContent(
+                            conversationId = conversationId,
                             conversation = conversation,
-                            messages = messages,
                             savedMessageIds = uiState.savedMessageIds,
                             isDarkTheme = uiState.isDarkTheme,
-                            isLoadingOlderHistory = isLoadingOlderHistory,
-                            fileStates = fileStates,
-                            voicePlaybackState = voicePlaybackState,
-                            onBackClick = { navController.popBackStack() },
-                            onTogglePin = { viewModel.togglePin(conversationId) },
-                            onToggleArchive = {
-                                conversation?.let {
-                                    viewModel.setArchived(it.id, !it.isArchived)
-                                    navController.popBackStack()
-                                }
-                            },
-                            onToggleSaveMessage = { message ->
-                                conversation?.let { viewModel.toggleSavedMessage(message, it) }
-                            },
-                            onScheduleReminder = { note, delayMinutes ->
-                                conversation?.let {
-                                    viewModel.scheduleReminder(it.id, it.contactName, note, delayMinutes)
-                                }
-                            },
-                            onSendMessage = { text, replyToId ->
-                                conversation?.let { viewModel.sendMessage(it, text, replyToId) }
-                            },
-                            onSendAttachment = { uri, isPhoto ->
-                                conversation?.let { viewModel.sendAttachment(it, uri, isPhoto) }
-                            },
-                            onRequestDownload = viewModel::requestHighPriorityDownload,
-                            onOpenDocumentOrVideo = viewModel::openDocumentOrVideo,
-                            onToggleVoiceOrAudio = viewModel::toggleVoiceOrAudio,
-                            onLoadOlderMessages = { oldest, forceRetry ->
-                                viewModel.loadOlderMessages(conversationId, oldest, forceRetry = forceRetry)
-                            },
-                            onRetryFailedMessage = { message ->
-                                viewModel.retryFailedMessage(message)
-                            }
+                            viewModel = viewModel,
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
                 }
@@ -471,4 +425,82 @@ fun OmniChatApp(
             }
         }
     }
+}
+
+/**
+ * Isolated chat route scope so file download progress and 200ms voice playback ticks
+ * recompose only the active thread without invalidating Inbox or Bottom Navigation.
+ */
+@Composable
+private fun ChatRouteContent(
+    conversationId: String,
+    conversation: ConversationItem?,
+    savedMessageIds: Set<String>,
+    isDarkTheme: Boolean,
+    viewModel: OmniChatViewModel,
+    onBackClick: () -> Unit
+) {
+    LaunchedEffect(conversationId) {
+        viewModel.onConversationOpened(conversationId)
+    }
+    DisposableEffect(conversationId) {
+        onDispose {
+            viewModel.onConversationClosed(conversationId)
+        }
+    }
+
+    val isGroupChat = conversation?.category == ConversationCategory.GROUPS
+    val displayRowsFlow = remember(conversationId, isGroupChat) {
+        viewModel.observeChatDisplayRows(conversationId, isGroupChat)
+    }
+    val displayRows by displayRowsFlow.collectAsState(initial = emptyList())
+    val fileStates by viewModel.fileStates.collectAsState()
+    val voicePlaybackState by viewModel.voicePlaybackState.collectAsState()
+    val loadingHistoryChatIds by viewModel.loadingHistoryChatIds.collectAsState()
+    val tdChatId = remember(conversationId) {
+        TelegramMapper.extractChatId(conversationId)
+    }
+    val isLoadingOlderHistory = tdChatId != null && loadingHistoryChatIds.contains(tdChatId)
+
+    ChatScreen(
+        conversation = conversation,
+        messages = emptyList(),
+        displayRows = displayRows,
+        savedMessageIds = savedMessageIds,
+        isDarkTheme = isDarkTheme,
+        isLoadingOlderHistory = isLoadingOlderHistory,
+        fileStates = fileStates,
+        voicePlaybackState = voicePlaybackState,
+        onBackClick = onBackClick,
+        onTogglePin = { viewModel.togglePin(conversationId) },
+        onToggleArchive = {
+            conversation?.let {
+                viewModel.setArchived(it.id, !it.isArchived)
+                onBackClick()
+            }
+        },
+        onToggleSaveMessage = { message ->
+            conversation?.let { viewModel.toggleSavedMessage(message, it) }
+        },
+        onScheduleReminder = { note, delayMinutes ->
+            conversation?.let {
+                viewModel.scheduleReminder(it.id, it.contactName, note, delayMinutes)
+            }
+        },
+        onSendMessage = { text, replyToId ->
+            conversation?.let { viewModel.sendMessage(it, text, replyToId) }
+        },
+        onSendAttachment = { uri, isPhoto ->
+            conversation?.let { viewModel.sendAttachment(it, uri, isPhoto) }
+        },
+        onRequestDownload = viewModel::requestHighPriorityDownload,
+        onOpenDocumentOrVideo = viewModel::openDocumentOrVideo,
+        onToggleVoiceOrAudio = viewModel::toggleVoiceOrAudio,
+        onLoadOlderMessages = { oldest, forceRetry ->
+            viewModel.loadOlderMessages(conversationId, oldest, forceRetry = forceRetry)
+        },
+        onRetryFailedMessage = { message ->
+            viewModel.retryFailedMessage(message)
+        }
+    )
 }

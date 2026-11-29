@@ -9,6 +9,7 @@ import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.buildChatDisplayRows
 import com.omnichat.app.ui.chat.formatChatDateSection
 import com.omnichat.app.ui.chat.isSameCalendarDay
 import com.omnichat.app.ui.inbox.ConversationCategory
@@ -143,5 +144,60 @@ class OmniChatModelAndMapperTest {
         assertEquals("Recent", formatChatDateSection(0L, nowMillis = jan1Morning))
         assertTrue(formatChatDateSection(earlierSameYear, nowMillis = jan20SameYear).contains("Jan"))
         assertTrue(formatChatDateSection(dec31PrevYear, nowMillis = jan20SameYear).contains("2025"))
+    }
+
+    @Test
+    fun buildChatDisplayRowsPrecomputesGroupingDateHeadersAndGroupAvatarsOnlyOnLastInCluster() {
+        val base = 1764319920000L
+        val msgs = listOf(
+            ChatMessage(
+                id = "tg_msg_10_1",
+                conversationId = "tg_10",
+                text = "First from Aarav",
+                timestamp = "10:00",
+                sortTimestampMillis = base,
+                isOutgoing = false,
+                senderName = "Aarav Mehta"
+            ),
+            ChatMessage(
+                id = "tg_msg_10_2",
+                conversationId = "tg_10",
+                text = "Second from Aarav",
+                timestamp = "10:01",
+                sortTimestampMillis = base + 60_000L,
+                isOutgoing = false,
+                senderName = "Aarav Mehta"
+            ),
+            ChatMessage(
+                id = "tg_msg_10_3",
+                conversationId = "tg_10",
+                text = "Reply from Riya",
+                timestamp = "10:02",
+                sortTimestampMillis = base + 120_000L,
+                isOutgoing = false,
+                senderName = "Riya Sharma"
+            ),
+            ChatMessage(
+                id = "local_1",
+                conversationId = "tg_10",
+                text = "Local draft",
+                timestamp = "10:03",
+                sortTimestampMillis = base + 130_000L,
+                isOutgoing = true
+            )
+        )
+
+        val rows = buildChatDisplayRows(msgs, isGroupChat = true, nowMillis = base + 180_000L)
+        assertEquals(4, rows.size)
+        assertFalse(rows[0].isGroupedWithPrev)
+        assertTrue(rows[0].isGroupedWithNext)
+        assertEquals("", rows[0].senderInitials) // First message in cluster suppresses duplicate avatar
+        assertTrue(rows[1].isGroupedWithPrev)
+        assertFalse(rows[1].isGroupedWithNext) // Riya interrupts Aarav's cluster
+        assertEquals("AM", rows[1].senderInitials)
+        assertTrue(rows[2].canReply)
+        assertEquals("RS", rows[2].senderInitials)
+        assertFalse(rows[3].canReply) // Outgoing local draft cannot be replied via TDLib message ID
+        assertEquals("", rows[3].senderInitials)
     }
 }

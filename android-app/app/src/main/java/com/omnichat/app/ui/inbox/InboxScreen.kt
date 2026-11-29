@@ -61,6 +61,7 @@ fun InboxScreen(
     selectedFilter: InboxFilter,
     connectionLabel: String,
     isSyncing: Boolean,
+    hasLoadedInitialData: Boolean = true,
     onSearchQueryChange: (String) -> Unit,
     onFilterSelected: (InboxFilter) -> Unit,
     onConversationClick: (ConversationItem) -> Unit,
@@ -73,7 +74,7 @@ fun InboxScreen(
     val listState = rememberLazyListState()
     val isCollapsed by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 52
         }
     }
     var actionTarget by remember { mutableStateOf<ConversationItem?>(null) }
@@ -109,7 +110,16 @@ fun InboxScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp + navBottomPadding)
             ) {
-                item(key = "inbox_search_controls") {
+                item(key = "inbox_large_title", contentType = "large_title") {
+                    Text(
+                        text = "Chats",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 6.dp)
+                    )
+                }
+
+                item(key = "inbox_search_controls", contentType = "controls") {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Ios18SearchField(
                             query = searchQuery,
@@ -186,27 +196,26 @@ fun InboxScreen(
                 }
 
                 if (visibleConversations.isEmpty()) {
-                    item(key = "empty_inbox") {
-                        EmptyInboxState(
-                            isInboxCompletelyEmpty = conversations.isEmpty(),
-                            selectedFilter = selectedFilter,
-                            searchQuery = searchQuery,
-                            isSyncing = isSyncing,
-                            onSyncClick = onSyncClick,
-                            onClearSearch = { onSearchQueryChange("") },
-                            onResetFilters = { onFilterSelected(InboxFilter.ALL) }
-                        )
+                    if (hasLoadedInitialData) {
+                        item(key = "empty_inbox") {
+                            EmptyInboxState(
+                                isInboxCompletelyEmpty = conversations.isEmpty(),
+                                selectedFilter = selectedFilter,
+                                searchQuery = searchQuery,
+                                isSyncing = isSyncing,
+                                onSyncClick = onSyncClick,
+                                onClearSearch = { onSearchQueryChange("") },
+                                onResetFilters = { onFilterSelected(InboxFilter.ALL) }
+                            )
+                        }
                     }
                 } else {
                     itemsIndexed(
                         items = visibleConversations,
-                        key = { _, conv -> conv.id }
+                        key = { _, conv -> conv.id },
+                        contentType = { _, conv -> conv.category }
                     ) { index, conversation ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem()
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             ConversationCard(
                                 conversation = conversation,
                                 onClick = { onConversationClick(conversation) },

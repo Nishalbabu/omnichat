@@ -1,6 +1,7 @@
 package com.omnichat.app.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.omnichat.app.data.local.OmniChatDatabase
 import com.omnichat.app.data.local.SampleDatabaseSeed
 import com.omnichat.app.data.local.dao.MessageSearchHit
@@ -19,19 +20,29 @@ import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramMediaDecoder
 import com.omnichat.app.integration.telegram.TelegramSenderProfile
+import com.omnichat.app.ui.chat.ChatDisplayRow
 import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.buildChatDisplayRows
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.drinkless.tdlib.TdApi
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class TelegramChatUpsertEntry(
+    val chat: TdApi.Chat,
+    val latestMessage: TdApi.Message?,
+    val latestSenderProfile: TelegramSenderProfile? = null
+)
 
 /**
  * Single source of truth coordinating Room local storage for Telegram TDLib chats,
@@ -48,7 +59,9 @@ class OmniChatRepository(
     private val savedMessageDao = db.savedMessageDao()
     private val reminderDao = db.followUpReminderDao()
 
-    private val timeFormatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+    private val timeFormatter = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm", Locale.getDefault())
+    }
 
     val isDarkTheme = prefs.isDarkTheme
     val customization = prefs.customization
@@ -74,6 +87,12 @@ class OmniChatRepository(
     fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
         messageDao.observeMessagesForConversation(conversationId)
             .map { list -> list.map { it.toUiModel() } }
+            .flowOn(Dispatchers.Default)
+
+    fun observeChatDisplayRows(conversationId: String, isGroupChat: Boolean): Flow<List<ChatDisplayRow>> =
+        messageDao.observeMessagesForConversation(conversationId)
+            .map { list -> buildChatDisplayRows(list.map { it.toUiModel() }, isGroupChat = isGroupChat) }
+            .flowOn(Dispatchers.Default)
 
     fun observeContacts(): Flow<List<ContactEntity>> = contactDao.observeAll()
 
@@ -135,7 +154,7 @@ class OmniChatRepository(
         if (text.isEmpty() && media == null) return null
 
         val existing = conversationDao.getById(conversationId) ?: return null
-        val formattedTime = timeFormatter.format(Date(nowMillis))
+        val formattedTime = timeFormatter.get()!!.format(Date(nowMillis))
         val message = MessageEntity(
             id = messageId,
             conversationId = conversationId,
@@ -228,45 +247,65 @@ class OmniChatRepository(
         latestMessage: TdApi.Message?,
         latestSenderProfile: TelegramSenderProfile? = null
     ) {
-        val convId = TelegramMapper.conversationIdFor(chat.id)
-        val existing = conversationDao.getById(convId)
-        val rawMapped = TelegramMapper.mapChatToEntity(chat)
-        val preservedAvatarPath = rawMapped.avatarLocalPath ?: existing
-            ?.takeIf { it.avatarFileId == rawMapped.avatarFileId && !it.avatarLocalPath.isNullOrBlank() }
-            ?.avatarLocalPath
-        val mapped = rawMapped.copy(
-            isPinned = existing?.isPinned ?: false,
-            isArchived = existing?.isArchived ?: false,
-            avatarLocalPath = preservedAvatarPath
+        upsertTelegramChatsBatch(
+            listOf(TelegramChatUpsertEntry(chat, latestMessage, latestSenderProfile))
         )
-        conversationDao.upsert(mapped)
+    }
 
-        if (latestMessage != null) {
-            val mappedMsg = TelegramMapper.mapMessageToEntity(
-                message = latestMessage,
-                lastReadOutboxMessageId = chat.lastReadOutboxMessageId,
-                senderProfile = latestSenderProfile
-            )
-            if (mappedMsg.isOutgoing) {
-                messageDao.deleteMatchingOptimisticOutgoing(
-                    conversationId = mappedMsg.conversationId,
-                    text = mappedMsg.text,
-                    mediaTypeName = mappedMsg.mediaTypeName,
-                    timestampMillis = mappedMsg.sortTimestampMillis
-                )
+    suspend fun upsertTelegramChatsBatch(entries: List<TelegramChatUpsertEntry>) {
+        if (entries.isEmpty()) return
+        db.withTransaction {
+            val convIds = entries.map { TelegramMapper.conversationIdFor(it.chat.id) }
+            val existingConvs = HashMap<String, ConversationEntity>(convIds.size)
+            convIds.chunked(450).forEach { chunk ->
+                conversationDao.getByIds(chunk).forEach { existingConvs[it.id] = it }
             }
-            messageDao.insert(preserveExistingLocalPaths(mappedMsg))
-        }
 
-        contactDao.upsert(
-            ContactEntity(
-                id = "contact_$convId",
-                displayName = mapped.contactName,
-                platformName = MessagingPlatform.TELEGRAM.name,
-                handleOrIdentifier = "Telegram ID ${chat.id}",
-                notes = "Synced via Telegram TDLib"
-            )
-        )
+            val convEntities = ArrayList<ConversationEntity>(entries.size)
+            val rawLatestMessages = ArrayList<MessageEntity>(entries.size)
+
+            for (entry in entries) {
+                val rawMapped = TelegramMapper.mapChatToEntity(entry.chat)
+                val existing = existingConvs[rawMapped.id]
+                val preservedAvatarPath = rawMapped.avatarLocalPath ?: existing
+                    ?.takeIf { it.avatarFileId == rawMapped.avatarFileId && !it.avatarLocalPath.isNullOrBlank() }
+                    ?.avatarLocalPath
+                convEntities.add(
+                    rawMapped.copy(
+                        isPinned = existing?.isPinned ?: false,
+                        isArchived = existing?.isArchived ?: false,
+                        avatarLocalPath = preservedAvatarPath
+                    )
+                )
+                entry.latestMessage?.let { latest ->
+                    rawLatestMessages.add(
+                        TelegramMapper.mapMessageToEntity(
+                            message = latest,
+                            lastReadOutboxMessageId = entry.chat.lastReadOutboxMessageId,
+                            senderProfile = entry.latestSenderProfile
+                        )
+                    )
+                }
+            }
+
+            conversationDao.upsertAll(convEntities)
+
+            if (rawLatestMessages.isNotEmpty()) {
+                val existingMsgs = loadExistingMessagesMap(rawLatestMessages.map { it.id })
+                val mergedMsgs = rawLatestMessages.map { mergePreservedPaths(it, existingMsgs[it.id]) }
+                for (msg in mergedMsgs) {
+                    if (msg.isOutgoing) {
+                        messageDao.deleteMatchingOptimisticOutgoing(
+                            conversationId = msg.conversationId,
+                            text = msg.text,
+                            mediaTypeName = msg.mediaTypeName,
+                            timestampMillis = msg.sortTimestampMillis
+                        )
+                    }
+                }
+                messageDao.insertAll(mergedMsgs)
+            }
+        }
     }
 
     suspend fun upsertTelegramMessages(
@@ -275,54 +314,73 @@ class OmniChatRepository(
         senderProfiles: Map<String, TelegramSenderProfile> = emptyMap()
     ): List<MessageEntity> {
         if (messages.isEmpty()) return emptyList()
-        val mapped = messages.map { msg ->
+        val rawEntities = messages.map { msg ->
             val senderKey = TelegramMapper.senderKeyOf(msg.senderId)
-            val entity = TelegramMapper.mapMessageToEntity(
+            TelegramMapper.mapMessageToEntity(
                 message = msg,
                 lastReadOutboxMessageId = lastReadOutboxMessageId,
                 senderProfile = senderKey?.let { senderProfiles[it] }
             )
-            preserveExistingLocalPaths(entity)
         }
-        mapped.filter { it.isOutgoing }.forEach { msg ->
-            messageDao.deleteMatchingOptimisticOutgoing(
-                conversationId = msg.conversationId,
-                text = msg.text,
-                mediaTypeName = msg.mediaTypeName,
-                timestampMillis = msg.sortTimestampMillis
-            )
+        return db.withTransaction {
+            val existingById = loadExistingMessagesMap(rawEntities.map { it.id })
+            val mapped = rawEntities.map { mergePreservedPaths(it, existingById[it.id]) }
+            for (msg in mapped) {
+                if (msg.isOutgoing) {
+                    messageDao.deleteMatchingOptimisticOutgoing(
+                        conversationId = msg.conversationId,
+                        text = msg.text,
+                        mediaTypeName = msg.mediaTypeName,
+                        timestampMillis = msg.sortTimestampMillis
+                    )
+                }
+            }
+            messageDao.insertAll(mapped)
+            mapped
         }
-        messageDao.insertAll(mapped)
-        return mapped
     }
 
-    private suspend fun preserveExistingLocalPaths(entity: MessageEntity): MessageEntity {
-        val needsMedia = entity.mediaTypeName != MessageMediaType.NONE.name &&
-            (entity.mediaLocalPath == null || entity.mediaPreviewLocalPath == null)
-        val needsSender = !entity.isOutgoing &&
-            (entity.senderName.isNullOrBlank() || (entity.senderAvatarFileId > 0 && entity.senderAvatarLocalPath.isNullOrBlank()))
-        if (!needsMedia && !needsSender) return entity
-        val existing = messageDao.getById(entity.id) ?: return entity
+    private suspend fun loadExistingMessagesMap(ids: List<String>): Map<String, MessageEntity> {
+        if (ids.isEmpty()) return emptyMap()
+        val result = HashMap<String, MessageEntity>(ids.size)
+        ids.chunked(450).forEach { chunk ->
+            messageDao.getByIds(chunk).forEach { result[it.id] = it }
+        }
+        return result
+    }
+
+    private fun mergePreservedPaths(entity: MessageEntity, existing: MessageEntity?): MessageEntity {
+        if (existing == null) return entity
+        val resolvedSenderAvatarId = if (entity.senderAvatarFileId > 0) entity.senderAvatarFileId else existing.senderAvatarFileId
         return entity.copy(
             mediaLocalPath = entity.mediaLocalPath
                 ?: existing.mediaLocalPath?.takeIf { existing.mediaFileId == entity.mediaFileId },
             mediaPreviewLocalPath = entity.mediaPreviewLocalPath
                 ?: existing.mediaPreviewLocalPath?.takeIf { existing.mediaPreviewFileId == entity.mediaPreviewFileId },
             senderName = entity.senderName ?: existing.senderName,
-            senderAvatarFileId = if (entity.senderAvatarFileId > 0) entity.senderAvatarFileId else existing.senderAvatarFileId,
+            senderAvatarFileId = resolvedSenderAvatarId,
             senderAvatarLocalPath = entity.senderAvatarLocalPath
-                ?: existing.senderAvatarLocalPath?.takeIf {
-                    existing.senderAvatarFileId == (if (entity.senderAvatarFileId > 0) entity.senderAvatarFileId else existing.senderAvatarFileId)
-                }
+                ?: existing.senderAvatarLocalPath?.takeIf { existing.senderAvatarFileId == resolvedSenderAvatarId }
         )
     }
 
     suspend fun onTelegramFileDownloaded(fileId: Int, localPath: String) {
         if (fileId <= 0 || localPath.isBlank()) return
-        conversationDao.updateAvatarLocalPath(fileId, localPath)
-        messageDao.updateMediaLocalPath(fileId, localPath)
-        messageDao.updateMediaPreviewLocalPath(fileId, localPath)
-        messageDao.updateSenderAvatarLocalPath(fileId, localPath)
+        onTelegramFilesDownloaded(mapOf(fileId to localPath))
+    }
+
+    suspend fun onTelegramFilesDownloaded(updates: Map<Int, String>) {
+        if (updates.isEmpty()) return
+        db.withTransaction {
+            updates.forEach { (fileId, localPath) ->
+                if (fileId > 0 && localPath.isNotBlank()) {
+                    conversationDao.updateAvatarLocalPath(fileId, localPath)
+                    messageDao.updateMediaLocalPath(fileId, localPath)
+                    messageDao.updateMediaPreviewLocalPath(fileId, localPath)
+                    messageDao.updateSenderAvatarLocalPath(fileId, localPath)
+                }
+            }
+        }
     }
 
     suspend fun markTelegramOutboxRead(chatId: Long, lastReadOutboxMessageId: Long) {

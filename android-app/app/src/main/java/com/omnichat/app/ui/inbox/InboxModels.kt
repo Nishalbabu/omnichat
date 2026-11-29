@@ -1,5 +1,7 @@
 package com.omnichat.app.ui.inbox
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Messaging platform identity used across inbox cards and Room persistence.
  * Focused exclusively on official Telegram (TDLib) integration.
@@ -41,6 +43,7 @@ enum class DataOriginLabel(val badgeText: String) {
 /**
  * Immutable UI model representing a single row in the Telegram inbox.
  */
+@Immutable
 data class ConversationItem(
     val id: String,
     val contactName: String,
@@ -84,12 +87,24 @@ fun formatUnreadCount(unreadCount: Int): String? {
  * Computes item counts for each [InboxFilter] chip from the current conversation list.
  */
 fun computeFilterCounts(conversations: List<ConversationItem>): Map<InboxFilter, Int> {
+    var unread = 0
+    var personal = 0
+    var groups = 0
+    var work = 0
+    for (item in conversations) {
+        if (item.unreadCount > 0) unread++
+        when (item.category) {
+            ConversationCategory.PERSONAL -> personal++
+            ConversationCategory.GROUPS -> groups++
+            ConversationCategory.WORK -> work++
+        }
+    }
     return mapOf(
         InboxFilter.ALL to conversations.size,
-        InboxFilter.UNREAD to conversations.count { it.unreadCount > 0 },
-        InboxFilter.PERSONAL to conversations.count { it.category == ConversationCategory.PERSONAL },
-        InboxFilter.GROUPS to conversations.count { it.category == ConversationCategory.GROUPS },
-        InboxFilter.WORK to conversations.count { it.category == ConversationCategory.WORK }
+        InboxFilter.UNREAD to unread,
+        InboxFilter.PERSONAL to personal,
+        InboxFilter.GROUPS to groups,
+        InboxFilter.WORK to work
     )
 }
 

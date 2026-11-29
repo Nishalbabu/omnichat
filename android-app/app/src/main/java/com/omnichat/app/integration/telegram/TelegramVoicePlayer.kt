@@ -2,6 +2,7 @@ package com.omnichat.app.integration.telegram
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,6 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
+@Immutable
 data class VoicePlaybackState(
     val activeMessageId: String? = null,
     val isPlaying: Boolean = false,

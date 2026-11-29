@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.data.repository.OmniChatRepository
+import com.omnichat.app.data.repository.TelegramChatUpsertEntry
 import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.inbox.ConversationCategory
 import io.github.tdlibandroid.ktx.TdClient
@@ -14,6 +15,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,12 +52,19 @@ class TelegramIntegrationManager(
     private val lastFileEmitMs = ConcurrentHashMap<Int, Long>()
     private val loadingOlderChats = ConcurrentHashMap.newKeySet<Long>()
     private val syncingInitialChats = ConcurrentHashMap.newKeySet<Long>()
+    private val syncedSessionChats = ConcurrentHashMap.newKeySet<Long>()
     private val exhaustedChats = ConcurrentHashMap.newKeySet<Long>()
     private val groupChatIds = ConcurrentHashMap.newKeySet<Long>()
     private val senderProfileCache = ConcurrentHashMap<String, TelegramSenderProfile>()
+    private val interactiveFileIds = ConcurrentHashMap.newKeySet<Int>()
+    private val pendingDbFileUpdates = ConcurrentHashMap<Int, String>()
+    private val pendingChatLastUpdates = ConcurrentHashMap<Long, TdApi.Message?>()
 
     @Volatile
     private var activeOpenChatId: Long? = null
+
+    @Volatile
+    private var isBulkSyncingChats: Boolean = false
 
     private val _state = MutableStateFlow(TelegramUiState())
     val state: StateFlow<TelegramUiState> = _state.asStateFlow()
@@ -68,6 +79,9 @@ class TelegramIntegrationManager(
     private var client: TdClient? = null
     private var updatesJob: Job? = null
     private var errorsJob: Job? = null
+    private var fileDbFlushJob: Job? = null
+    private var fileStateFlushJob: Job? = null
+    private var chatUpdateFlushJob: Job? = null
 
     init {
         val hasHint = credentialsStore.hasStoredCredentialsHint()
@@ -170,47 +184,81 @@ class TelegramIntegrationManager(
             }
             is TdApi.UpdateNewMessage -> {
                 if (_state.value.authStep is TelegramAuthStep.Ready) {
-                    val chat = runCatching { tdClient.send(TdApi.GetChat(update.message.chatId)) }.getOrNull()
-                    if (chat != null) {
-                        recordChatType(chat)
-                        lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
-                        val profiles = resolveGroupSenderProfiles(tdClient, chat.id, listOf(update.message))
-                        val senderKey = TelegramMapper.senderKeyOf(update.message.senderId)
-                        val senderProfile = senderKey?.let { profiles[it] }
-                        repository.upsertTelegramChat(chat, update.message, senderProfile)
-                        enqueueChatAvatarPrefetch(chat)
-                        enqueueMessageMediaPrefetch(
-                            TelegramMapper.mapMessageToEntity(
-                                update.message,
-                                chat.lastReadOutboxMessageId,
-                                senderProfile
-                            )
-                        )
-                    } else {
-                        val lastRead = lastReadOutboxByChat[update.message.chatId] ?: 0L
-                        val profiles = resolveGroupSenderProfiles(tdClient, update.message.chatId, listOf(update.message))
-                        val inserted = repository.upsertTelegramMessages(listOf(update.message), lastRead, profiles)
-                        inserted.forEach { enqueueMessageMediaPrefetch(it) }
+                    if (update.message.chatId == activeOpenChatId) {
+                        val msg = update.message
+                        scope.launch {
+                            val chat = runCatching { tdClient.send(TdApi.GetChat(msg.chatId)) }.getOrNull()
+                            if (chat != null) {
+                                recordChatType(chat)
+                                lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
+                                val profiles = resolveGroupSenderProfiles(tdClient, chat.id, listOf(msg))
+                                val senderKey = TelegramMapper.senderKeyOf(msg.senderId)
+                                val senderProfile = senderKey?.let { profiles[it] }
+                                repository.upsertTelegramChat(chat, msg, senderProfile)
+                                enqueueChatAvatarPrefetch(chat)
+                                enqueueMessageMediaPrefetch(
+                                    TelegramMapper.mapMessageToEntity(msg, chat.lastReadOutboxMessageId, senderProfile)
+                                )
+                            } else {
+                                val lastRead = lastReadOutboxByChat[msg.chatId] ?: 0L
+                                val profiles = resolveGroupSenderProfiles(tdClient, msg.chatId, listOf(msg))
+                                val inserted = repository.upsertTelegramMessages(listOf(msg), lastRead, profiles)
+                                inserted.forEach { enqueueMessageMediaPrefetch(it) }
+                            }
+                        }
+                    } else if (!isBulkSyncingChats) {
+                        enqueueCoalescedChatUpdate(tdClient, update.message.chatId, update.message)
                     }
                 }
             }
             is TdApi.UpdateChatLastMessage -> {
-                if (_state.value.authStep is TelegramAuthStep.Ready) {
-                    val chat = runCatching { tdClient.send(TdApi.GetChat(update.chatId)) }.getOrNull()
-                    if (chat != null) {
-                        recordChatType(chat)
-                        lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
-                        val lastMsg = update.lastMessage
-                        val senderProfile = if (lastMsg != null) {
-                            val profiles = resolveGroupSenderProfiles(tdClient, chat.id, listOf(lastMsg))
-                            TelegramMapper.senderKeyOf(lastMsg.senderId)?.let { profiles[it] }
-                        } else {
-                            null
-                        }
-                        repository.upsertTelegramChat(chat, lastMsg, senderProfile)
-                        enqueueChatAvatarPrefetch(chat)
-                    }
+                if (_state.value.authStep is TelegramAuthStep.Ready && !isBulkSyncingChats) {
+                    enqueueCoalescedChatUpdate(tdClient, update.chatId, update.lastMessage)
                 }
+            }
+        }
+    }
+
+    private fun enqueueCoalescedChatUpdate(tdClient: TdClient, chatId: Long, lastMessage: TdApi.Message?) {
+        pendingChatLastUpdates[chatId] = lastMessage
+        if (chatUpdateFlushJob?.isActive == true) return
+        chatUpdateFlushJob = scope.launch {
+            delay(CHAT_UPDATE_COALESCE_MS)
+            val snapshot = HashMap<Long, TdApi.Message?>(pendingChatLastUpdates.size)
+            for (k in pendingChatLastUpdates.keys.toList()) {
+                if (pendingChatLastUpdates.containsKey(k)) {
+                    snapshot[k] = pendingChatLastUpdates.remove(k)
+                }
+            }
+            if (snapshot.isEmpty()) return@launch
+            val entries = ArrayList<TelegramChatUpsertEntry>(snapshot.size)
+            val prefetched = ArrayList<TdApi.Chat>(snapshot.size)
+            snapshot.entries.chunked(8).forEach { chunk ->
+                val resolved = coroutineScope {
+                    chunk.map { (cId, msg) ->
+                        async {
+                            val chat = runCatching { tdClient.send(TdApi.GetChat(cId)) }.getOrNull() ?: return@async null
+                            recordChatType(chat)
+                            lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
+                            val latestMsg = msg ?: chat.lastMessage
+                            val senderProfile = if (latestMsg != null && groupChatIds.contains(chat.id)) {
+                                val profiles = resolveGroupSenderProfiles(tdClient, chat.id, listOf(latestMsg))
+                                TelegramMapper.senderKeyOf(latestMsg.senderId)?.let { profiles[it] }
+                            } else {
+                                null
+                            }
+                            chat to TelegramChatUpsertEntry(chat, latestMsg, senderProfile)
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                resolved.forEach { (chat, entry) ->
+                    prefetched.add(chat)
+                    entries.add(entry)
+                }
+            }
+            if (entries.isNotEmpty()) {
+                repository.upsertTelegramChatsBatch(entries)
+                prefetched.forEach { enqueueChatAvatarPrefetch(it) }
             }
         }
     }
@@ -236,6 +284,7 @@ class TelegramIntegrationManager(
 
         val now = System.currentTimeMillis()
         val lastEmit = lastFileEmitMs[file.id] ?: 0L
+        val isInteractive = interactiveFileIds.contains(file.id)
         val completionJustFinished = isCompleted && prev?.isCompleted != true
         val shouldEmitUi = completionJustFinished ||
             prev == null ||
@@ -244,17 +293,57 @@ class TelegramIntegrationManager(
 
         if (shouldEmitUi) {
             lastFileEmitMs[file.id] = now
-            _fileStates.value = HashMap(fileCache)
+            scheduleFileStateEmit(immediate = isInteractive && completionJustFinished)
         }
 
         if (completionJustFinished && !next.localPath.isNullOrBlank()) {
             val completedPath = next.localPath
+            interactiveFileIds.remove(file.id)
             senderProfileCache.entries.forEach { entry ->
                 if (entry.value.avatarFileId == file.id) {
                     entry.setValue(entry.value.copy(avatarLocalPath = completedPath))
                 }
             }
-            repository.onTelegramFileDownloaded(file.id, completedPath)
+            pendingDbFileUpdates[file.id] = completedPath
+            scheduleDbFileFlush(immediate = isInteractive)
+        }
+    }
+
+    private fun scheduleFileStateEmit(immediate: Boolean = false) {
+        if (immediate) {
+            fileStateFlushJob?.cancel()
+            _fileStates.value = HashMap(fileCache)
+            return
+        }
+        if (fileStateFlushJob?.isActive == true) return
+        fileStateFlushJob = scope.launch {
+            delay(FILE_STATE_COALESCE_MS)
+            _fileStates.value = HashMap(fileCache)
+        }
+    }
+
+    private fun scheduleDbFileFlush(immediate: Boolean = false) {
+        if (immediate) {
+            fileDbFlushJob?.cancel()
+            scope.launch { flushPendingDbFiles() }
+            return
+        }
+        if (fileDbFlushJob?.isActive == true) return
+        fileDbFlushJob = scope.launch {
+            delay(FILE_DB_COALESCE_MS)
+            flushPendingDbFiles()
+        }
+    }
+
+    private suspend fun flushPendingDbFiles() {
+        if (pendingDbFileUpdates.isEmpty()) return
+        val snapshot = HashMap<Int, String>(pendingDbFileUpdates.size)
+        val keys = pendingDbFileUpdates.keys.toList()
+        for (k in keys) {
+            pendingDbFileUpdates.remove(k)?.let { snapshot[k] = it }
+        }
+        if (snapshot.isNotEmpty()) {
+            repository.onTelegramFilesDownloaded(snapshot)
         }
     }
 
@@ -339,6 +428,7 @@ class TelegramIntegrationManager(
         _state.update { it.copy(connectionLabel = label) }
         if (connectionState is TdApi.ConnectionStateReady) {
             exhaustedChats.clear()
+            syncedSessionChats.clear()
             activeOpenChatId?.let { syncChatHistory(it) }
         }
     }
@@ -398,6 +488,7 @@ class TelegramIntegrationManager(
         val activeClient = client ?: return
         if (_state.value.authStep !is TelegramAuthStep.Ready) return
         scope.launch {
+            isBulkSyncingChats = true
             _state.update { it.copy(isBusy = true, errorMessage = null) }
             try {
                 for (round in 0 until 3) {
@@ -409,37 +500,54 @@ class TelegramIntegrationManager(
                 }
 
                 val chats = activeClient.send(TdApi.GetChats(TdApi.ChatListMain(), 100))
-                val ids = chats.chatIds ?: LongArray(0)
-                for (chatId in ids) {
-                    val chat = runCatching { activeClient.send(TdApi.GetChat(chatId)) }.getOrNull()
-                    if (chat != null) {
-                        recordChatType(chat)
-                        lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
-                        val lastMsg = chat.lastMessage
-                        val senderProfile = if (lastMsg != null) {
-                            val profiles = resolveGroupSenderProfiles(activeClient, chat.id, listOf(lastMsg))
-                            TelegramMapper.senderKeyOf(lastMsg.senderId)?.let { profiles[it] }
-                        } else {
-                            null
+                val ids = chats.chatIds?.toList().orEmpty()
+                val fetchedChats = ArrayList<TdApi.Chat>(ids.size)
+                ids.chunked(24).forEach { batchIds ->
+                    val batchEntries = ArrayList<TelegramChatUpsertEntry>(batchIds.size)
+                    batchIds.chunked(8).forEach { rpcChunk ->
+                        val chunkChats = coroutineScope {
+                            rpcChunk.map { chatId ->
+                                async { runCatching { activeClient.send(TdApi.GetChat(chatId)) }.getOrNull() }
+                            }.awaitAll().filterNotNull()
                         }
-                        repository.upsertTelegramChat(chat, lastMsg, senderProfile)
-                        enqueueChatAvatarPrefetch(chat)
+                        chunkChats.forEach { chat ->
+                            recordChatType(chat)
+                            lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
+                            val lastMsg = chat.lastMessage
+                            val cachedProfile = if (lastMsg != null && groupChatIds.contains(chat.id)) {
+                                TelegramMapper.senderKeyOf(lastMsg.senderId)?.let { senderProfileCache[it] }
+                            } else {
+                                null
+                            }
+                            batchEntries.add(TelegramChatUpsertEntry(chat, lastMsg, cachedProfile))
+                            fetchedChats.add(chat)
+                        }
+                    }
+                    if (batchEntries.isNotEmpty()) {
+                        repository.upsertTelegramChatsBatch(batchEntries)
                     }
                 }
+                fetchedChats.take(60).forEach { enqueueChatAvatarPrefetch(it) }
                 _state.update { it.copy(isBusy = false) }
             } catch (e: Exception) {
                 Log.w(TAG, "syncMainChats failed", e)
                 _state.update {
                     it.copy(isBusy = false, errorMessage = TelegramMapper.formatTelegramError(e))
                 }
+            } finally {
+                isBulkSyncingChats = false
             }
         }
     }
 
-    fun syncChatHistory(tdChatId: Long) {
+    fun syncChatHistory(tdChatId: Long, force: Boolean = false) {
         val activeClient = client ?: return
         if (_state.value.authStep !is TelegramAuthStep.Ready) return
         activeOpenChatId = tdChatId
+        if (!force && syncedSessionChats.contains(tdChatId)) {
+            scope.launch { runCatching { activeClient.send(TdApi.OpenChat(tdChatId)) } }
+            return
+        }
         exhaustedChats.remove(tdChatId)
         if (!syncingInitialChats.add(tdChatId)) return
 
@@ -499,6 +607,9 @@ class TelegramIntegrationManager(
                     if (oldestId <= 0L || oldestId == fromMessageId) break
                     fromMessageId = oldestId
                     if (totalSynced >= INITIAL_HISTORY_TARGET) break
+                }
+                if (totalSynced > 0) {
+                    syncedSessionChats.add(tdChatId)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "syncChatHistory failed for chat=$tdChatId", e)
@@ -580,9 +691,12 @@ class TelegramIntegrationManager(
     fun requestFileDownload(fileId: Int, priority: Int = 24, forceEvenIfCached: Boolean = false) {
         if (fileId <= 0) return
         val activeClient = client ?: return
+        if (priority >= 24 || forceEvenIfCached) {
+            interactiveFileIds.add(fileId)
+        }
         val existing = fileCache[fileId]
         if (!forceEvenIfCached && existing != null) {
-            if (existing.isCompleted && !existing.localPath.isNullOrBlank() && File(existing.localPath).exists()) {
+            if (existing.isCompleted && !existing.localPath.isNullOrBlank()) {
                 return
             }
             if (existing.isDownloading) {
@@ -592,7 +706,9 @@ class TelegramIntegrationManager(
 
         val pending = (existing ?: TelegramFileState(fileId)).copy(isDownloading = true, isCompleted = false)
         fileCache[fileId] = pending
-        _fileStates.value = HashMap(fileCache)
+        if (priority >= 20 || forceEvenIfCached) {
+            scheduleFileStateEmit(immediate = forceEvenIfCached)
+        }
 
         scope.launch {
             runCatching {
@@ -600,9 +716,10 @@ class TelegramIntegrationManager(
                 handleFileUpdate(result)
             }.onFailure { err ->
                 Log.w(TAG, "DownloadFile failed for id=$fileId", err)
+                interactiveFileIds.remove(fileId)
                 fileCache[fileId]?.let { stale ->
                     fileCache[fileId] = stale.copy(isDownloading = false)
-                    _fileStates.value = HashMap(fileCache)
+                    scheduleFileStateEmit()
                 }
             }
         }
@@ -628,11 +745,12 @@ class TelegramIntegrationManager(
         }
 
         val result = HashMap<String, TelegramSenderProfile>()
+        val uncached = LinkedHashMap<String, TdApi.MessageSender>()
         for (msg in messages) {
             if (msg.isOutgoing) continue
             val sender = msg.senderId ?: continue
             val key = TelegramMapper.senderKeyOf(sender) ?: continue
-            if (result.containsKey(key)) continue
+            if (result.containsKey(key) || uncached.containsKey(key)) continue
 
             val cached = senderProfileCache[key]
             if (cached != null) {
@@ -646,51 +764,64 @@ class TelegramIntegrationManager(
                     }
                 }
                 result[key] = cached
-                continue
+            } else {
+                uncached[key] = sender
             }
+        }
 
-            val profile = when (sender) {
-                is TdApi.MessageSenderUser -> {
-                    val user = runCatching { tdClient.send(TdApi.GetUser(sender.userId)) }.getOrNull()
-                    if (user != null) {
-                        val name = listOfNotNull(
-                            user.firstName?.takeIf { it.isNotBlank() },
-                            user.lastName?.takeIf { it.isNotBlank() }
-                        ).joinToString(" ").ifBlank { "Member" }
-                        val small = user.profilePhoto?.small
-                        val fileId = small?.id ?: 0
-                        val localPath = TelegramMapper.completedPathOf(small)
-                            ?: fileCache[fileId]?.takeIf { it.isCompleted }?.localPath
-                        if (localPath == null && fileId > 0) {
-                            requestFileDownload(fileId, priority = 10)
+        if (uncached.isNotEmpty()) {
+            uncached.entries.chunked(6).forEach { chunk ->
+                val resolvedChunk = coroutineScope {
+                    chunk.map { (key, sender) ->
+                        async {
+                            val profile = when (sender) {
+                                is TdApi.MessageSenderUser -> {
+                                    val user = runCatching { tdClient.send(TdApi.GetUser(sender.userId)) }.getOrNull()
+                                    if (user != null) {
+                                        val name = listOfNotNull(
+                                            user.firstName?.takeIf { it.isNotBlank() },
+                                            user.lastName?.takeIf { it.isNotBlank() }
+                                        ).joinToString(" ").ifBlank { "Member" }
+                                        val small = user.profilePhoto?.small
+                                        val fileId = small?.id ?: 0
+                                        val localPath = TelegramMapper.completedPathOf(small)
+                                            ?: fileCache[fileId]?.takeIf { it.isCompleted }?.localPath
+                                        if (localPath == null && fileId > 0) {
+                                            requestFileDownload(fileId, priority = 10)
+                                        }
+                                        TelegramSenderProfile(name, fileId, localPath)
+                                    } else {
+                                        null
+                                    }
+                                }
+                                is TdApi.MessageSenderChat -> {
+                                    val senderChat = runCatching { tdClient.send(TdApi.GetChat(sender.chatId)) }.getOrNull()
+                                    if (senderChat != null) {
+                                        val title = senderChat.title?.takeIf { it.isNotBlank() } ?: "Group"
+                                        val small = senderChat.photo?.small
+                                        val fileId = small?.id ?: 0
+                                        val localPath = TelegramMapper.completedPathOf(small)
+                                            ?: fileCache[fileId]?.takeIf { it.isCompleted }?.localPath
+                                        if (localPath == null && fileId > 0) {
+                                            requestFileDownload(fileId, priority = 10)
+                                        }
+                                        TelegramSenderProfile(title, fileId, localPath)
+                                    } else {
+                                        null
+                                    }
+                                }
+                                else -> null
+                            }
+                            key to profile
                         }
-                        TelegramSenderProfile(name, fileId, localPath)
-                    } else {
-                        null
+                    }.awaitAll()
+                }
+                for ((key, profile) in resolvedChunk) {
+                    if (profile != null) {
+                        senderProfileCache[key] = profile
+                        result[key] = profile
                     }
                 }
-                is TdApi.MessageSenderChat -> {
-                    val senderChat = runCatching { tdClient.send(TdApi.GetChat(sender.chatId)) }.getOrNull()
-                    if (senderChat != null) {
-                        val title = senderChat.title?.takeIf { it.isNotBlank() } ?: "Group"
-                        val small = senderChat.photo?.small
-                        val fileId = small?.id ?: 0
-                        val localPath = TelegramMapper.completedPathOf(small)
-                            ?: fileCache[fileId]?.takeIf { it.isCompleted }?.localPath
-                        if (localPath == null && fileId > 0) {
-                            requestFileDownload(fileId, priority = 10)
-                        }
-                        TelegramSenderProfile(title, fileId, localPath)
-                    } else {
-                        null
-                    }
-                }
-                else -> null
-            }
-
-            if (profile != null) {
-                senderProfileCache[key] = profile
-                result[key] = profile
             }
         }
         return result
@@ -838,9 +969,17 @@ class TelegramIntegrationManager(
             lastReadOutboxByChat.clear()
             loadingOlderChats.clear()
             syncingInitialChats.clear()
+            syncedSessionChats.clear()
             exhaustedChats.clear()
             groupChatIds.clear()
             senderProfileCache.clear()
+            interactiveFileIds.clear()
+            pendingDbFileUpdates.clear()
+            pendingChatLastUpdates.clear()
+            isBulkSyncingChats = false
+            fileDbFlushJob?.cancel()
+            fileStateFlushJob?.cancel()
+            chatUpdateFlushJob?.cancel()
             activeOpenChatId = null
             _loadingHistoryChatIds.value = emptySet()
             _fileStates.value = emptyMap()
@@ -863,6 +1002,9 @@ class TelegramIntegrationManager(
     fun shutdownClient() {
         updatesJob?.cancel()
         errorsJob?.cancel()
+        fileDbFlushJob?.cancel()
+        fileStateFlushJob?.cancel()
+        chatUpdateFlushJob?.cancel()
         updatesJob = null
         errorsJob = null
         client?.close()
@@ -872,9 +1014,12 @@ class TelegramIntegrationManager(
     companion object {
         private const val TAG = "OmniChatTelegram"
         private const val FILE_UI_THROTTLE_MS = 180L
+        private const val FILE_STATE_COALESCE_MS = 90L
+        private const val FILE_DB_COALESCE_MS = 130L
+        private const val CHAT_UPDATE_COALESCE_MS = 160L
         private const val AUTO_VOICE_PREFETCH_BYTES = 2 * 1024 * 1024L
-        private const val HISTORY_PAGE_SIZE = 100
-        private const val MAX_INITIAL_HISTORY_PAGES = 15
-        private const val INITIAL_HISTORY_TARGET = 500
+        private const val HISTORY_PAGE_SIZE = 60
+        private const val MAX_INITIAL_HISTORY_PAGES = 5
+        private const val INITIAL_HISTORY_TARGET = 180
     }
 }

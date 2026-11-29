@@ -1,6 +1,8 @@
 package com.omnichat.app.ui.chat
 
+import androidx.compose.runtime.Immutable
 import com.omnichat.app.ui.inbox.DataOriginLabel
+import com.omnichat.app.ui.inbox.buildAvatarInitials
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -36,6 +38,7 @@ enum class MessageMediaType {
  * Immutable lightweight media descriptor carried on [ChatMessage] for fast UI rendering
  * and on-demand TDLib file downloads without blocking main-thread scrolling.
  */
+@Immutable
 data class ChatMediaInfo(
     val type: MessageMediaType,
     val fileId: Int = 0,
@@ -48,6 +51,7 @@ data class ChatMediaInfo(
     val durationSecs: Int = 0
 )
 
+@Immutable
 data class ChatMessage(
     val id: String,
     val conversationId: String,
@@ -63,6 +67,62 @@ data class ChatMessage(
     val senderAvatarFileId: Int = 0,
     val senderAvatarLocalPath: String? = null
 )
+
+/**
+ * Precomputed immutable timeline row so LazyColumn scrolling skips Calendar lookups,
+ * date formatting, and grouping neighbor math on the UI thread.
+ */
+@Immutable
+data class ChatDisplayRow(
+    val message: ChatMessage,
+    val dateHeaderLabel: String?,
+    val isGroupedWithPrev: Boolean,
+    val isGroupedWithNext: Boolean,
+    val canReply: Boolean,
+    val senderDisplay: String,
+    val senderInitials: String
+)
+
+fun buildChatDisplayRows(
+    messages: List<ChatMessage>,
+    isGroupChat: Boolean,
+    nowMillis: Long = System.currentTimeMillis()
+): List<ChatDisplayRow> {
+    if (messages.isEmpty()) return emptyList()
+    val size = messages.size
+    return List(size) { index ->
+        val msg = messages[index]
+        val prev = if (index > 0) messages[index - 1] else null
+        val next = if (index + 1 < size) messages[index + 1] else null
+        val showDateHeader = prev == null || !isSameCalendarDay(prev.sortTimestampMillis, msg.sortTimestampMillis)
+        val sameSenderAsPrev = !isGroupChat || prev?.senderName == msg.senderName
+        val sameSenderAsNext = !isGroupChat || next?.senderName == msg.senderName
+        val groupedWithPrev = prev != null &&
+            !showDateHeader &&
+            prev.isOutgoing == msg.isOutgoing &&
+            sameSenderAsPrev &&
+            (msg.sortTimestampMillis - prev.sortTimestampMillis) < 180_000L
+        val groupedWithNext = next != null &&
+            isSameCalendarDay(msg.sortTimestampMillis, next.sortTimestampMillis) &&
+            next.isOutgoing == msg.isOutgoing &&
+            sameSenderAsNext &&
+            (next.sortTimestampMillis - msg.sortTimestampMillis) < 180_000L
+        val senderDisplay = msg.senderName?.takeIf { it.isNotBlank() } ?: "Member"
+        ChatDisplayRow(
+            message = msg,
+            dateHeaderLabel = if (showDateHeader) formatChatDateSection(msg.sortTimestampMillis, nowMillis) else null,
+            isGroupedWithPrev = groupedWithPrev,
+            isGroupedWithNext = groupedWithNext,
+            canReply = msg.id.startsWith("tg_msg_") && msg.id.substringAfterLast('_').toLongOrNull() != null,
+            senderDisplay = senderDisplay,
+            senderInitials = if (isGroupChat && !msg.isOutgoing && !groupedWithNext) {
+                buildAvatarInitials(senderDisplay)
+            } else {
+                ""
+            }
+        )
+    }
+}
 
 /**
  * Supported Telegram TDLib attachment actions triggered from the chat composer.
@@ -89,37 +149,44 @@ fun formatMediaDuration(seconds: Int): String {
     return "$mins:${secs.toString().padStart(2, '0')}"
 }
 
+private val chatDateSameYearFormat = ThreadLocal.withInitial {
+    SimpleDateFormat("EEE, MMM d", Locale.getDefault())
+}
+private val chatDateOtherYearFormat = ThreadLocal.withInitial {
+    SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+}
+private val calAThreadLocal = ThreadLocal.withInitial { Calendar.getInstance() }
+private val calBThreadLocal = ThreadLocal.withInitial { Calendar.getInstance() }
+
 fun formatChatDateSection(
     timestampMillis: Long,
     nowMillis: Long = System.currentTimeMillis()
 ): String {
     if (timestampMillis <= 0L) return "Recent"
-    val msgCal = Calendar.getInstance().apply { timeInMillis = timestampMillis }
-    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val msgCal = calAThreadLocal.get()!!.apply { timeInMillis = timestampMillis }
+    val nowCal = calBThreadLocal.get()!!.apply { timeInMillis = nowMillis }
 
     val sameYear = msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR)
     val msgDay = msgCal.get(Calendar.DAY_OF_YEAR)
     val nowDay = nowCal.get(Calendar.DAY_OF_YEAR)
 
-    val yesterdayCal = Calendar.getInstance().apply {
-        timeInMillis = nowMillis
-        add(Calendar.DAY_OF_YEAR, -1)
-    }
-    val isYesterday = msgCal.get(Calendar.YEAR) == yesterdayCal.get(Calendar.YEAR) &&
-        msgDay == yesterdayCal.get(Calendar.DAY_OF_YEAR)
+    if (sameYear && msgDay == nowDay) return "Today"
+
+    nowCal.add(Calendar.DAY_OF_YEAR, -1)
+    val isYesterday = msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+        msgDay == nowCal.get(Calendar.DAY_OF_YEAR)
 
     return when {
-        sameYear && msgDay == nowDay -> "Today"
         isYesterday -> "Yesterday"
-        sameYear -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(timestampMillis))
-        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(timestampMillis))
+        sameYear -> chatDateSameYearFormat.get()!!.format(Date(timestampMillis))
+        else -> chatDateOtherYearFormat.get()!!.format(Date(timestampMillis))
     }
 }
 
 fun isSameCalendarDay(aMillis: Long, bMillis: Long): Boolean {
     if (aMillis <= 0L || bMillis <= 0L) return true
-    val calA = Calendar.getInstance().apply { timeInMillis = aMillis }
-    val calB = Calendar.getInstance().apply { timeInMillis = bMillis }
+    val calA = calAThreadLocal.get()!!.apply { timeInMillis = aMillis }
+    val calB = calBThreadLocal.get()!!.apply { timeInMillis = bMillis }
     return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
         calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
 }

@@ -1,45 +1,131 @@
 package com.omnichat.app.ui.theme
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.invalidatePlacement
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Tactile iOS-inspired spring press feedback (`scale` on press down, bouncy release)
- * rendered via GPU `graphicsLayer` with zero layout re-measure cost.
+ * implemented as a zero-allocation [Modifier.Node] with GPU layer placement and zero idle coroutines.
  */
 fun Modifier.springClickable(
     enabled: Boolean = true,
     pressedScale: Float = 0.97f,
     onClick: () -> Unit
-): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "springPressScale"
+): Modifier = this
+    .then(
+        if (enabled) SpringScaleElement(pressedScale) else Modifier
     )
-    this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+    .clickable(
+        interactionSource = null,
+        indication = null,
+        enabled = enabled,
+        onClick = onClick
+    )
+
+private data class SpringScaleElement(
+    val pressedScale: Float
+) : ModifierNodeElement<SpringScaleNode>() {
+    override fun create(): SpringScaleNode = SpringScaleNode(pressedScale)
+
+    override fun update(node: SpringScaleNode) {
+        node.pressedScale = pressedScale
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "springScale"
+        properties["pressedScale"] = pressedScale
+    }
+}
+
+private class SpringScaleNode(
+    var pressedScale: Float
+) : Modifier.Node(), PointerInputModifierNode, LayoutModifierNode {
+
+    private var scaleAnim: Animatable<Float, *>? = null
+    private var animJob: Job? = null
+    private var isPressed = false
+
+    private val springSpec = spring<Float>(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = Spring.StiffnessMedium
+    )
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            val s = scaleAnim?.value ?: 1f
+            if (s == 1f) {
+                placeable.place(0, 0)
+            } else {
+                placeable.placeWithLayer(0, 0) {
+                    scaleX = s
+                    scaleY = s
+                }
+            }
         }
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            enabled = enabled,
-            onClick = onClick
-        )
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize
+    ) {
+        if (pass != PointerEventPass.Main) return
+        val anyPressed = pointerEvent.changes.any { it.pressed }
+        if (anyPressed && !isPressed) {
+            isPressed = true
+            animateToScale(pressedScale)
+        } else if (!anyPressed && isPressed) {
+            isPressed = false
+            animateToScale(1f)
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (isPressed) {
+            isPressed = false
+            animateToScale(1f)
+        }
+    }
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+        isPressed = false
+        super.onDetach()
+    }
+
+    private fun animateToScale(target: Float) {
+        if (!isAttached) return
+        val anim = scaleAnim ?: Animatable(1f).also { scaleAnim = it }
+        animJob?.cancel()
+        animJob = coroutineScope.launch {
+            anim.animateTo(target, springSpec) {
+                if (isAttached) invalidatePlacement()
+            }
+            if (target == 1f && anim.value == 1f && isAttached) {
+                invalidatePlacement()
+            }
+        }
+    }
 }

@@ -24,7 +24,10 @@ import java.util.concurrent.ConcurrentHashMap
  * for TDLib avatars, inline photo previews, and zoomed media views.
  */
 object TelegramMediaDecoder {
-    private const val MAX_CACHE_BYTES = 16 * 1024 * 1024 // 16 MiB cap prevents OOM during long scroll
+    private const val MAX_CACHE_BYTES = 32 * 1024 * 1024 // 32 MiB cap keeps avatars & media hot during fast scroll
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val decodeDispatcher = Dispatchers.IO.limitedParallelism(3)
 
     private val memoryCache = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
@@ -43,7 +46,7 @@ object TelegramMediaDecoder {
         val key = cacheKey(localPath, maxDimPx)
         memoryCache.get(key)?.let { return it }
 
-        return withContext(Dispatchers.IO) {
+        return withContext(decodeDispatcher) {
             val lock = decodeLocks.computeIfAbsent(key) { Any() }
             synchronized(lock) {
                 memoryCache.get(key)?.let { return@synchronized it }
@@ -97,13 +100,11 @@ fun rememberTelegramBitmap(localPath: String?, maxDimPx: Int): ImageBitmap? {
     val cached = remember(localPath, maxDimPx) {
         TelegramMediaDecoder.getCachedBitmap(localPath, maxDimPx)
     }
-    val decoded by produceState(initialValue = cached, key1 = localPath, key2 = maxDimPx) {
-        if (localPath.isNullOrBlank()) {
-            value = null
-            return@produceState
-        }
-        val existing = TelegramMediaDecoder.getCachedBitmap(localPath, maxDimPx)
-        value = existing ?: TelegramMediaDecoder.decodeSampledBitmap(localPath, maxDimPx)
+    if (cached != null || localPath.isNullOrBlank()) {
+        return cached
+    }
+    val decoded by produceState<ImageBitmap?>(initialValue = null, key1 = localPath, key2 = maxDimPx) {
+        value = TelegramMediaDecoder.decodeSampledBitmap(localPath, maxDimPx)
     }
     return decoded
 }

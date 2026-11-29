@@ -1,19 +1,10 @@
 package com.omnichat.app.ui.inbox
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,14 +26,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -56,15 +45,21 @@ import androidx.compose.ui.unit.sp
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatTheme
-import com.omnichat.app.ui.theme.springClickable
+
+private val AVATAR_MONOG_BRUSHES = listOf(
+    Brush.linearGradient(listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF))),
+    Brush.linearGradient(listOf(Color(0xFF7D7AFF), Color(0xFF5E5CE6))),
+    Brush.linearGradient(listOf(Color(0xFF63E6BE), Color(0xFF30D158))),
+    Brush.linearGradient(listOf(Color(0xFFFFB340), Color(0xFFFF9500))),
+    Brush.linearGradient(listOf(Color(0xFFA0A8B8), Color(0xFF6E7787)))
+)
 
 /**
- * Full-bleed iOS 18 Messages / Telegram conversation row:
- * - Subtle blue unread indicator dot on left edge
- * - Large crisp circular contact photo or Apple-style gradient monogram
+ * Full-bleed iOS 18 Messages / Telegram conversation row optimized for zero-allocation LazyColumn scroll:
+ * - Blue unread indicator dot on left edge
+ * - Crisp circular contact photo or pre-cached Apple-style gradient monogram
  * - Contact title, subtle category badge, right timestamp & chevron
- * - 2-line preview, subtle pinned indicator, animated unread badge
- * - Spring press feedback + long-press haptic context menu
+ * - 2-line preview, subtle pinned indicator, unread badge
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -78,26 +73,13 @@ fun ConversationCard(
     val hasUnread = conversation.unreadCount > 0
     val customization = LocalLumaCustomization.current
     val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val rowScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "rowPressScale"
-    )
     val verticalPad = if (customization.compactRows) 7.dp else 11.dp
     val avatarSize = if (customization.compactRows) 44.dp else 54.dp
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = rowScale
-                scaleY = rowScale
-            }
             .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick,
                 onLongClick = {
                     if (customization.hapticsEnabled) {
@@ -118,11 +100,7 @@ fun ConversationCard(
             modifier = Modifier.width(12.dp),
             contentAlignment = Alignment.Center
         ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = hasUnread,
-                enter = scaleIn() + fadeIn(),
-                exit = scaleOut() + fadeOut()
-            ) {
+            if (hasUnread) {
                 Box(
                     modifier = Modifier
                         .size(8.dp)
@@ -214,7 +192,9 @@ fun ConversationCard(
                 ) {
                     if (conversation.isPinned) {
                         Surface(
-                            modifier = Modifier.springClickable(pressedScale = 0.9f, onClick = onTogglePin),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onTogglePin),
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                         ) {
@@ -228,11 +208,7 @@ fun ConversationCard(
                             )
                         }
                     }
-                    AnimatedVisibility(
-                        visible = hasUnread,
-                        enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
-                        exit = scaleOut() + fadeOut()
-                    ) {
+                    if (hasUnread) {
                         UnreadBadge(count = conversation.unreadCount)
                     }
                 }
@@ -254,15 +230,7 @@ fun ContactAvatar(
     val avatarBitmap = rememberTelegramBitmap(avatarLocalPath, maxDimPx = 160)
     val monogramBrush = remember(initials) {
         val hash = initials.hashCode() and 0x7FFFFFFF
-        val palettes = listOf(
-            listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF)),
-            listOf(Color(0xFF7D7AFF), Color(0xFF5E5CE6)),
-            listOf(Color(0xFF63E6BE), Color(0xFF30D158)),
-            listOf(Color(0xFFFFB340), Color(0xFFFF9500)),
-            listOf(Color(0xFFA0A8B8), Color(0xFF6E7787))
-        )
-        val pair = palettes[hash % palettes.size]
-        Brush.linearGradient(colors = pair)
+        AVATAR_MONOG_BRUSHES[hash % AVATAR_MONOG_BRUSHES.size]
     }
 
     Box(

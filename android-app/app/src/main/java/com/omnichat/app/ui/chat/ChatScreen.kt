@@ -82,6 +82,7 @@ fun ChatScreen(
     isLoadingOlderHistory: Boolean = false,
     fileStates: Map<Int, TelegramFileState> = emptyMap(),
     voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
+    displayRows: List<ChatDisplayRow>? = null,
     onBackClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
@@ -146,6 +147,12 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
+    val customization = LocalLumaCustomization.current
+    val isGroupChat = conversation.category == ConversationCategory.GROUPS
+    val resolvedRows = displayRows ?: remember(messages, isGroupChat) {
+        buildChatDisplayRows(messages, isGroupChat)
+    }
+
     var hasPerformedInitialScroll by remember(conversation.id) { mutableStateOf(false) }
     var previousLastId by remember(conversation.id) { mutableStateOf<String?>(null) }
     var previousFirstId by remember(conversation.id) { mutableStateOf<String?>(null) }
@@ -154,31 +161,32 @@ fun ChatScreen(
     // Scroll cleanly to the newest message on open (including when sync expands a 1-message cache
     // stub into full history), anchor the reader's item when older history prepends above, and
     // auto-follow only new tail arrivals near the bottom.
-    LaunchedEffect(messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id) {
-        if (messages.isEmpty()) return@LaunchedEffect
-        val first = messages.first()
-        val latest = messages.last()
+    LaunchedEffect(resolvedRows.size, resolvedRows.firstOrNull()?.message?.id, resolvedRows.lastOrNull()?.message?.id) {
+        if (resolvedRows.isEmpty()) return@LaunchedEffect
+        val first = resolvedRows.first().message
+        val latest = resolvedRows.last().message
+        val total = resolvedRows.size
         when {
             !hasPerformedInitialScroll -> {
                 hasPerformedInitialScroll = true
                 previousLastId = latest.id
                 previousFirstId = first.id
-                previousSize = messages.size
-                listState.scrollToItem(messages.size)
+                previousSize = total
+                listState.scrollToItem(total)
             }
             latest.id == previousLastId &&
-                messages.size > previousSize &&
+                total > previousSize &&
                 previousFirstId != null &&
                 first.id != previousFirstId -> {
                 val anchorId = previousFirstId
                 val wasTinyInitialStub = previousSize <= 10 && listState.firstVisibleItemIndex <= 2
                 previousLastId = latest.id
                 previousFirstId = first.id
-                previousSize = messages.size
+                previousSize = total
                 if (wasTinyInitialStub) {
-                    listState.scrollToItem(messages.size)
+                    listState.scrollToItem(total)
                 } else {
-                    val anchorIndex = messages.indexOfFirst { it.id == anchorId }
+                    val anchorIndex = resolvedRows.indexOfFirst { it.message.id == anchorId }
                     if (anchorIndex > 0 && listState.firstVisibleItemIndex <= 4) {
                         listState.scrollToItem(anchorIndex + 1)
                     }
@@ -189,38 +197,36 @@ fun ChatScreen(
                 val isNearBottom = lastVisible >= (previousSize - 5).coerceAtLeast(0)
                 previousLastId = latest.id
                 previousFirstId = first.id
-                previousSize = messages.size
+                previousSize = total
                 if (isNearBottom || latest.isOutgoing) {
-                    listState.animateScrollToItem(messages.size)
+                    listState.animateScrollToItem(total)
                 }
             }
             else -> {
                 previousLastId = latest.id
                 previousFirstId = first.id
-                previousSize = messages.size
+                previousSize = total
             }
         }
     }
 
-    // Trigger pagination seamlessly as user scrolls near the top of loaded history.
+    // Trigger pagination cleanly on manual upward scroll once enough initial items are present.
     val nearTop by remember {
         derivedStateOf {
-            messages.isNotEmpty() && listState.firstVisibleItemIndex <= 3
+            resolvedRows.size >= 15 && !isLoadingOlderHistory && listState.firstVisibleItemIndex <= 3
         }
     }
-    LaunchedEffect(nearTop, messages.firstOrNull()?.id) {
-        if (nearTop && hasPerformedInitialScroll && messages.isNotEmpty()) {
-            onLoadOlderMessages(messages.firstOrNull(), false)
+    LaunchedEffect(nearTop, resolvedRows.firstOrNull()?.message?.id) {
+        if (nearTop && hasPerformedInitialScroll) {
+            onLoadOlderMessages(resolvedRows.firstOrNull()?.message, false)
         }
     }
 
     val showJumpToBottom by remember {
         derivedStateOf {
-            messages.isNotEmpty() && listState.canScrollForward
+            resolvedRows.isNotEmpty() && listState.canScrollForward
         }
     }
-    val customization = LocalLumaCustomization.current
-    val isGroupChat = conversation.category == ConversationCategory.GROUPS
 
     val threadCapabilities = remember(conversation.platform, conversation.origin) {
         ThreadCapabilityResolver.resolve(
@@ -304,8 +310,8 @@ fun ChatScreen(
                             )
                         }
                     }
-                } else if (messages.isNotEmpty()) {
-                    item(key = "load_older_pill") {
+                } else if (resolvedRows.isNotEmpty()) {
+                    item(key = "load_older_pill", contentType = "loader_pill") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -315,7 +321,7 @@ fun ChatScreen(
                             Surface(
                                 modifier = Modifier
                                     .springClickable(pressedScale = 0.94f) {
-                                        onLoadOlderMessages(messages.firstOrNull(), true)
+                                        onLoadOlderMessages(resolvedRows.firstOrNull()?.message, true)
                                     },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
@@ -332,48 +338,44 @@ fun ChatScreen(
                 }
 
                 itemsIndexed(
-                    items = messages,
-                    key = { _, msg -> msg.id },
-                    contentType = { _, msg -> msg.media?.type ?: MessageMediaType.NONE }
-                ) { index, message ->
-                    val prev = messages.getOrNull(index - 1)
-                    val next = messages.getOrNull(index + 1)
+                    items = resolvedRows,
+                    key = { _, row -> row.message.id },
+                    contentType = { _, row -> row.message.media?.type ?: MessageMediaType.NONE }
+                ) { _, row ->
+                    val message = row.message
+                    val media = message.media
+                    val fullFileState = if (media != null && media.fileId > 0) fileStates[media.fileId] else null
+                    val previewFileState = if (media != null && media.previewFileId > 0) fileStates[media.previewFileId] else null
+                    val activeVoiceState = if (
+                        media != null &&
+                        (media.type == MessageMediaType.VOICE_NOTE || media.type == MessageMediaType.AUDIO) &&
+                        voicePlaybackState.activeMessageId == message.id
+                    ) {
+                        voicePlaybackState
+                    } else {
+                        null
+                    }
 
-                    val showDateHeader = prev == null ||
-                        !isSameCalendarDay(prev.sortTimestampMillis, message.sortTimestampMillis)
-                    val sameSenderAsPrev = !isGroupChat || prev?.senderName == message.senderName
-                    val sameSenderAsNext = !isGroupChat || next?.senderName == message.senderName
-                    val groupedWithPrev = prev != null &&
-                        !showDateHeader &&
-                        prev.isOutgoing == message.isOutgoing &&
-                        sameSenderAsPrev &&
-                        (message.sortTimestampMillis - prev.sortTimestampMillis) < 180_000L
-                    val groupedWithNext = next != null &&
-                        isSameCalendarDay(message.sortTimestampMillis, next.sortTimestampMillis) &&
-                        next.isOutgoing == message.isOutgoing &&
-                        sameSenderAsNext &&
-                        (next.sortTimestampMillis - message.sortTimestampMillis) < 180_000L
-
-                    Column(modifier = Modifier.animateItem()) {
-                        if (showDateHeader) {
-                            ChatDateSeparator(
-                                label = formatChatDateSection(message.sortTimestampMillis)
-                            )
+                    Column {
+                        if (row.dateHeaderLabel != null) {
+                            ChatDateSeparator(label = row.dateHeaderLabel)
                         } else {
-                            Spacer(modifier = Modifier.height(if (groupedWithPrev) 3.dp else 10.dp))
+                            Spacer(modifier = Modifier.height(if (row.isGroupedWithPrev) 3.dp else 10.dp))
                         }
 
-                        val canReply = TelegramMapper.extractMessageId(message.id) != null
                         MessageBubble(
                             message = message,
                             isSaved = savedMessageIds.contains(message.id),
                             onToggleSave = { onToggleSaveMessage(message) },
                             isGroupChat = isGroupChat,
-                            isGroupedWithPrev = groupedWithPrev,
-                            isGroupedWithNext = groupedWithNext,
+                            isGroupedWithPrev = row.isGroupedWithPrev,
+                            isGroupedWithNext = row.isGroupedWithNext,
                             isDarkTheme = isDarkTheme,
-                            fileStates = fileStates,
-                            voicePlaybackState = voicePlaybackState,
+                            fullFileState = fullFileState,
+                            previewFileState = previewFileState,
+                            activeVoicePlaybackState = activeVoiceState,
+                            precomputedSenderDisplay = row.senderDisplay,
+                            precomputedSenderInitials = row.senderInitials,
                             onPhotoClick = { clicked ->
                                 clicked.media?.fileId?.takeIf { it > 0 }?.let { onRequestDownload(it) }
                                 zoomedPhotoMessage = clicked
@@ -381,7 +383,7 @@ fun ChatScreen(
                             onDocumentClick = { onOpenDocumentOrVideo(it) },
                             onVoiceToggle = { onToggleVoiceOrAudio(it) },
                             onRequestDownload = onRequestDownload,
-                            onReplyClick = if (canReply) {
+                            onReplyClick = if (row.canReply) {
                                 { replyingToMessage = message }
                             } else {
                                 null
@@ -409,9 +411,9 @@ fun ChatScreen(
                     modifier = Modifier
                         .size(40.dp)
                         .springClickable(pressedScale = 0.88f) {
-                            if (messages.isNotEmpty()) {
+                            if (resolvedRows.isNotEmpty()) {
                                 coroutineScope.launch {
-                                    listState.scrollToItem(messages.size)
+                                    listState.scrollToItem(resolvedRows.size)
                                 }
                             }
                         }
@@ -434,7 +436,7 @@ fun ChatScreen(
     }
 
     zoomedPhotoMessage?.let { target ->
-        val latest = messages.firstOrNull { it.id == target.id } ?: target
+        val latest = resolvedRows.firstOrNull { it.message.id == target.id }?.message ?: target
         FullScreenPhotoDialog(
             message = latest,
             fileStates = fileStates,

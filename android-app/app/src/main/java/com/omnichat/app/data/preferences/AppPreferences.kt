@@ -1,6 +1,7 @@
 package com.omnichat.app.data.preferences
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +40,7 @@ enum class LumaMessageTextSize(val label: String, val spValue: Float) {
     LARGE("Large", 18f)
 }
 
+@Immutable
 data class LumaCustomization(
     val isDarkTheme: Boolean = true,
     val accent: LumaAccent = LumaAccent.BLUE,

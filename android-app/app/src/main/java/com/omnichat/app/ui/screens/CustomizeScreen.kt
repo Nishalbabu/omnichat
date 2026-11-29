@@ -41,9 +41,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
@@ -548,22 +551,35 @@ fun LumaChatWallpaperLayer(
             }
             LumaChatWallpaper.DOTTED -> {
                 val dotColor = if (isDark) Color(0x1EFFFFFF) else Color(0x1C000000)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val step = 22.dp.toPx()
-                    var y = step / 2f
-                    while (y < size.height) {
-                        var x = step / 2f
-                        while (x < size.width) {
-                            drawCircle(
-                                color = dotColor,
-                                radius = 1.2.dp.toPx(),
-                                center = Offset(x, y)
-                            )
-                            x += step
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val step = 22.dp.toPx()
+                            val strokePx = 2.4.dp.toPx()
+                            val cols = ((size.width / step).toInt() + 1).coerceAtLeast(1)
+                            val rows = ((size.height / step).toInt() + 1).coerceAtLeast(1)
+                            val points = ArrayList<Offset>(cols * rows)
+                            var y = step / 2f
+                            while (y < size.height) {
+                                var x = step / 2f
+                                while (x < size.width) {
+                                    points.add(Offset(x, y))
+                                    x += step
+                                }
+                                y += step
+                            }
+                            onDrawBehind {
+                                drawPoints(
+                                    points = points,
+                                    pointMode = PointMode.Points,
+                                    color = dotColor,
+                                    strokeWidth = strokePx,
+                                    cap = StrokeCap.Round
+                                )
+                            }
                         }
-                        y += step
-                    }
-                }
+                )
             }
         }
     }

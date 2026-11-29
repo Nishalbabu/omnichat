@@ -2,8 +2,10 @@ package com.omnichat.app.ui
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.omnichat.app.LumaApplication
 import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.ContactEntity
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
@@ -29,6 +31,7 @@ import com.omnichat.app.messaging.RoomOutgoingMessageStore
 import com.omnichat.app.messaging.TelegramMessageTransport
 import com.omnichat.app.notifications.ReminderScheduler
 import com.omnichat.app.security.KeystoreCryptoManager
+import com.omnichat.app.ui.chat.ChatDisplayRow
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
@@ -43,13 +46,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
+@Immutable
 data class OmniChatUiState(
+    val hasLoadedInitialData: Boolean = false,
     val conversations: List<ConversationItem> = emptyList(),
     val archivedConversations: List<ConversationItem> = emptyList(),
+    val visibleConversations: List<ConversationItem> = emptyList(),
+    val filterCounts: Map<InboxFilter, Int> = emptyMap(),
+    val totalUnread: Int = 0,
     val contacts: List<ContactEntity> = emptyList(),
     val platformAccounts: List<PlatformAccountEntity> = emptyList(),
     val savedMessages: List<SavedMessageEntity> = emptyList(),
@@ -60,20 +70,7 @@ data class OmniChatUiState(
     val customization: LumaCustomization = LumaCustomization(),
     val isDarkTheme: Boolean = true,
     val isKeystoreReady: Boolean = false
-) {
-    val filterCounts: Map<InboxFilter, Int>
-        get() = computeFilterCounts(conversations)
-
-    val visibleConversations: List<ConversationItem>
-        get() = filterAndSortConversations(
-            conversations = conversations,
-            selectedFilter = selectedFilter,
-            searchQuery = searchQuery
-        )
-
-    val totalUnread: Int
-        get() = conversations.sumOf { it.unreadCount }
-}
+)
 
 private data class QueryControls(
     val searchQuery: String = "",
@@ -89,7 +86,6 @@ private data class DataBundle(
 )
 
 private data class MetaBundle(
-    val contacts: List<ContactEntity>,
     val accounts: List<PlatformAccountEntity>,
     val customization: LumaCustomization,
     val controls: QueryControls
@@ -154,12 +150,11 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     private val metaBundle = combine(
-        repository.observeContacts(),
         repository.observePlatformAccounts(),
         repository.customization,
         queryControls
-    ) { contacts, accounts, customization, controls ->
-        MetaBundle(contacts, accounts, customization, controls)
+    ) { accounts, customization, controls ->
+        MetaBundle(accounts, customization, controls)
     }
 
     val uiState: StateFlow<OmniChatUiState> = combine(
@@ -167,10 +162,22 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         metaBundle,
         keystoreReadyFlow
     ) { data, meta, keystoreReady ->
+        val activeItems = data.active.map { it.toUiModel().copy(isArchived = false) }
+        val archivedItems = data.archived.map { it.toUiModel().copy(isArchived = true) }
+        val visible = filterAndSortConversations(
+            conversations = activeItems,
+            selectedFilter = meta.controls.selectedFilter,
+            searchQuery = meta.controls.searchQuery
+        )
+        val counts = computeFilterCounts(activeItems)
+        val unread = activeItems.sumOf { it.unreadCount }
         OmniChatUiState(
-            conversations = data.active.map { it.toUiModel().copy(isArchived = false) },
-            archivedConversations = data.archived.map { it.toUiModel().copy(isArchived = true) },
-            contacts = meta.contacts,
+            hasLoadedInitialData = true,
+            conversations = activeItems,
+            archivedConversations = archivedItems,
+            visibleConversations = visible,
+            filterCounts = counts,
+            totalUnread = unread,
             platformAccounts = meta.accounts,
             savedMessages = data.savedList,
             savedMessageIds = data.savedIds,
@@ -181,16 +188,28 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             isDarkTheme = meta.customization.isDarkTheme,
             isKeystoreReady = keystoreReady
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = OmniChatUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = OmniChatUiState(
+                customization = repository.customization.value,
+                isDarkTheme = repository.customization.value.isDarkTheme
+            )
+        )
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.ensureInitialSeed()
-            keystoreReadyFlow.value = keystoreCrypto.isKeystoreReady()
+            val lumaApp = appContext as? LumaApplication
+            val prewarmed = lumaApp?.prewarmedKeystoreReady
+            if (prewarmed != null) {
+                keystoreReadyFlow.value = prewarmed
+            } else {
+                repository.ensureInitialSeed()
+                keystoreReadyFlow.value = keystoreCrypto.isKeystoreReady()
+            }
         }
         viewModelScope.launch {
             fileStates.collect { states ->
@@ -219,6 +238,9 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
         repository.observeMessages(conversationId)
+
+    fun observeChatDisplayRows(conversationId: String, isGroupChat: Boolean): Flow<List<ChatDisplayRow>> =
+        repository.observeChatDisplayRows(conversationId, isGroupChat)
 
     fun onSearchQueryChange(query: String) {
         queryControls.value = queryControls.value.copy(searchQuery = query)

@@ -31,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -111,6 +111,32 @@ abstract class OmniChatDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds query & file-lookup indexes for instant chat opens and batched avatar/media updates.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_conversations_isArchived_isPinned_sortTimestampMillis` ON `conversations` (`isArchived`, `isPinned`, `sortTimestampMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_conversations_avatarFileId` ON `conversations` (`avatarFileId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_messages_conversationId_sortTimestampMillis` ON `messages` (`conversationId`, `sortTimestampMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_messages_mediaFileId` ON `messages` (`mediaFileId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_messages_mediaPreviewFileId` ON `messages` (`mediaPreviewFileId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_messages_senderAvatarFileId` ON `messages` (`senderAvatarFileId`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -121,7 +147,8 @@ abstract class OmniChatDatabase : RoomDatabase() {
                     OmniChatDatabase::class.java,
                     "omnichat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

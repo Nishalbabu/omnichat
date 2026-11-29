@@ -292,7 +292,6 @@ fun UnifiedSearchScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem()
                                 .springClickable(pressedScale = 0.985f) { onResultClick(hit.conversationId) },
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -538,7 +537,6 @@ fun RemindersScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem()
                             .springClickable(pressedScale = 0.985f) {
                                 onOpenConversation(reminder.conversationId)
                             },
@@ -702,7 +700,6 @@ fun ArchivedChatsScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem()
                             .springClickable(pressedScale = 0.985f) { onOpenConversation(conv.id) },
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
