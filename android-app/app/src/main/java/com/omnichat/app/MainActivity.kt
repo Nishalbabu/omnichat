@@ -45,6 +45,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -374,6 +375,11 @@ fun OmniChatApp(
                         LaunchedEffect(conversationId) {
                             viewModel.onConversationOpened(conversationId)
                         }
+                        DisposableEffect(conversationId) {
+                            onDispose {
+                                viewModel.onConversationClosed(conversationId)
+                            }
+                        }
                         val conversation = (uiState.conversations + uiState.archivedConversations)
                             .find { it.id == conversationId }
                         val messages by viewModel.observeMessages(conversationId)
@@ -416,8 +422,8 @@ fun OmniChatApp(
                             onRequestDownload = viewModel::requestHighPriorityDownload,
                             onOpenDocumentOrVideo = viewModel::openDocumentOrVideo,
                             onToggleVoiceOrAudio = viewModel::toggleVoiceOrAudio,
-                            onLoadOlderMessages = { oldest ->
-                                viewModel.loadOlderMessages(conversationId, oldest)
+                            onLoadOlderMessages = { oldest, forceRetry ->
+                                viewModel.loadOlderMessages(conversationId, oldest, forceRetry = forceRetry)
                             },
                             onRetryFailedMessage = { message ->
                                 viewModel.retryFailedMessage(message)

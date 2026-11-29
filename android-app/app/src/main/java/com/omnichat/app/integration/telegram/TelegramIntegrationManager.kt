@@ -46,7 +46,11 @@ class TelegramIntegrationManager(
     private val fileCache = ConcurrentHashMap<Int, TelegramFileState>()
     private val lastFileEmitMs = ConcurrentHashMap<Int, Long>()
     private val loadingOlderChats = ConcurrentHashMap.newKeySet<Long>()
+    private val syncingInitialChats = ConcurrentHashMap.newKeySet<Long>()
     private val exhaustedChats = ConcurrentHashMap.newKeySet<Long>()
+
+    @Volatile
+    private var activeOpenChatId: Long? = null
 
     private val _state = MutableStateFlow(TelegramUiState())
     val state: StateFlow<TelegramUiState> = _state.asStateFlow()
@@ -299,6 +303,10 @@ class TelegramIntegrationManager(
             else -> "Connecting..."
         }
         _state.update { it.copy(connectionLabel = label) }
+        if (connectionState is TdApi.ConnectionStateReady) {
+            exhaustedChats.clear()
+            activeOpenChatId?.let { syncChatHistory(it) }
+        }
     }
 
     fun submitPhoneNumber(phoneNumber: String) {
@@ -389,7 +397,10 @@ class TelegramIntegrationManager(
     fun syncChatHistory(tdChatId: Long) {
         val activeClient = client ?: return
         if (_state.value.authStep !is TelegramAuthStep.Ready) return
+        activeOpenChatId = tdChatId
         exhaustedChats.remove(tdChatId)
+        if (!syncingInitialChats.add(tdChatId)) return
+
         scope.launch {
             try {
                 runCatching { activeClient.send(TdApi.OpenChat(tdChatId)) }
@@ -400,49 +411,78 @@ class TelegramIntegrationManager(
                 }
 
                 // TDLib returns locally cached items first when onlyLocal=false; loop backwards
-                // from oldest messageId so full server conversation history streams cleanly.
+                // from the oldest returned messageId so full server history streams cleanly.
                 var fromMessageId = 0L
                 var totalSynced = 0
                 var emptyRetryCount = 0
                 val seenIds = HashSet<Long>()
 
                 for (page in 0 until MAX_INITIAL_HISTORY_PAGES) {
-                    val history = activeClient.send(TdApi.GetChatHistory(tdChatId, fromMessageId, 0, 50, false))
+                    val history = activeClient.send(
+                        TdApi.GetChatHistory(tdChatId, fromMessageId, 0, HISTORY_PAGE_SIZE, false)
+                    )
                     val rawList = history.messages?.toList().orEmpty()
-                    val fresh = rawList.filter { seenIds.add(it.id) }
-                    if (fresh.isEmpty()) {
-                        if (rawList.isEmpty() && emptyRetryCount < 2) {
+                    if (rawList.isEmpty()) {
+                        if (emptyRetryCount < 3) {
                             emptyRetryCount++
-                            delay(160L)
+                            delay(250L)
                             continue
+                        }
+                        if (_state.value.connectionLabel == "Connected") {
+                            exhaustedChats.add(tdChatId)
                         }
                         break
                     }
+                    emptyRetryCount = 0
 
-                    val persisted = repository.upsertTelegramMessages(fresh, lastReadOutbox)
-                    persisted.forEach { enqueueMessageMediaPrefetch(it) }
-                    totalSynced += fresh.size
+                    val fresh = rawList.filter { seenIds.add(it.id) }
+                    if (fresh.isNotEmpty()) {
+                        val persisted = repository.upsertTelegramMessages(fresh, lastReadOutbox)
+                        persisted.forEach { enqueueMessageMediaPrefetch(it) }
+                        totalSynced += fresh.size
 
-                    val msgIds = fresh.map { it.id }.toLongArray()
-                    runCatching {
-                        activeClient.send(TdApi.ViewMessages(tdChatId, msgIds, null, true))
+                        val msgIds = fresh.map { it.id }.toLongArray()
+                        runCatching {
+                            activeClient.send(TdApi.ViewMessages(tdChatId, msgIds, null, true))
+                        }
                     }
 
-                    val oldestId = fresh.minOf { it.id }
-                    if (oldestId == fromMessageId) break
+                    val oldestId = rawList.lastOrNull()?.id ?: fresh.minOfOrNull { it.id } ?: 0L
+                    Log.i(
+                        TAG,
+                        "syncChatHistory chat=$tdChatId page=$page from=$fromMessageId got=${rawList.size} fresh=${fresh.size} oldest=$oldestId total=$totalSynced"
+                    )
+                    if (oldestId <= 0L || oldestId == fromMessageId) break
                     fromMessageId = oldestId
                     if (totalSynced >= INITIAL_HISTORY_TARGET) break
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "syncChatHistory failed for chat=$tdChatId", e)
+            } finally {
+                syncingInitialChats.remove(tdChatId)
             }
         }
     }
 
-    fun loadOlderChatHistory(tdChatId: Long, oldestMessageId: Long) {
+    fun onChatClosed(tdChatId: Long) {
+        if (activeOpenChatId == tdChatId) {
+            activeOpenChatId = null
+        }
+        val activeClient = client ?: return
+        scope.launch {
+            runCatching { activeClient.send(TdApi.CloseChat(tdChatId)) }
+        }
+    }
+
+    fun loadOlderChatHistory(tdChatId: Long, oldestMessageId: Long, forceRetry: Boolean = false) {
         val activeClient = client ?: return
         if (_state.value.authStep !is TelegramAuthStep.Ready) return
-        if (oldestMessageId <= 0L || exhaustedChats.contains(tdChatId)) return
+        if (oldestMessageId <= 0L) return
+        if (forceRetry) {
+            exhaustedChats.remove(tdChatId)
+        } else if (exhaustedChats.contains(tdChatId)) {
+            return
+        }
         if (!loadingOlderChats.add(tdChatId)) return
 
         _loadingHistoryChatIds.update { it + tdChatId }
@@ -453,24 +493,31 @@ class TelegramIntegrationManager(
                 var loadedCount = 0
                 var retries = 0
 
-                for (page in 0 until 2) {
-                    val history = activeClient.send(TdApi.GetChatHistory(tdChatId, cursorId, 0, 50, false))
-                    val batch = history.messages?.toList().orEmpty().filter { it.id < cursorId }
+                for (page in 0 until 4) {
+                    val history = activeClient.send(
+                        TdApi.GetChatHistory(tdChatId, cursorId, 0, HISTORY_PAGE_SIZE, false)
+                    )
+                    val rawList = history.messages?.toList().orEmpty()
+                    val batch = rawList.filter { it.id < cursorId }
                     if (batch.isEmpty()) {
-                        if (retries == 0) {
+                        if (rawList.isEmpty() && retries < 2) {
                             retries++
-                            delay(160L)
+                            delay(250L)
                             continue
                         }
-                        exhaustedChats.add(tdChatId)
+                        if (_state.value.connectionLabel == "Connected") {
+                            exhaustedChats.add(tdChatId)
+                        }
                         break
                     }
+                    retries = 0
                     val persisted = repository.upsertTelegramMessages(batch, lastReadOutbox)
                     persisted.forEach { enqueueMessageMediaPrefetch(it) }
                     loadedCount += batch.size
-                    cursorId = batch.minOf { it.id }
+                    cursorId = batch.lastOrNull()?.id ?: batch.minOf { it.id }
+                    Log.i(TAG, "loadOlderChatHistory chat=$tdChatId page=$page got=${rawList.size} batch=${batch.size} nextCursor=$cursorId")
                 }
-                if (loadedCount == 0 && retries > 0) {
+                if (loadedCount == 0 && retries >= 2 && _state.value.connectionLabel == "Connected") {
                     exhaustedChats.add(tdChatId)
                 }
             } catch (e: Exception) {
@@ -654,7 +701,9 @@ class TelegramIntegrationManager(
             lastFileEmitMs.clear()
             lastReadOutboxByChat.clear()
             loadingOlderChats.clear()
+            syncingInitialChats.clear()
             exhaustedChats.clear()
+            activeOpenChatId = null
             _loadingHistoryChatIds.value = emptySet()
             _fileStates.value = emptyMap()
             repository.clearTelegramIntegrationData()
@@ -686,7 +735,8 @@ class TelegramIntegrationManager(
         private const val TAG = "OmniChatTelegram"
         private const val FILE_UI_THROTTLE_MS = 180L
         private const val AUTO_VOICE_PREFETCH_BYTES = 2 * 1024 * 1024L
-        private const val MAX_INITIAL_HISTORY_PAGES = 6
-        private const val INITIAL_HISTORY_TARGET = 150
+        private const val HISTORY_PAGE_SIZE = 100
+        private const val MAX_INITIAL_HISTORY_PAGES = 15
+        private const val INITIAL_HISTORY_TARGET = 500
     }
 }

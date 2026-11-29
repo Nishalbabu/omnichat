@@ -72,7 +72,9 @@ data class MessageSearchHit(
 
 @Dao
 interface MessageDao {
-    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY sortTimestampMillis ASC")
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY sortTimestampMillis ASC, LENGTH(id) ASC, id ASC"
+    )
     fun observeMessagesForConversation(conversationId: String): Flow<List<MessageEntity>>
 
     @Query("SELECT * FROM messages WHERE id = :id LIMIT 1")

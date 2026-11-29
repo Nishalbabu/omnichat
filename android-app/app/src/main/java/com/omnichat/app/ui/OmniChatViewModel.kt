@@ -244,10 +244,19 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun loadOlderMessages(conversationId: String, oldestMessage: ChatMessage?) {
+    fun onConversationClosed(conversationId: String) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        telegramManager.onChatClosed(tdChatId)
+    }
+
+    fun loadOlderMessages(
+        conversationId: String,
+        oldestMessage: ChatMessage?,
+        forceRetry: Boolean = false
+    ) {
         val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
         val oldestTdId = oldestMessage?.let { TelegramMapper.extractMessageId(it.id) } ?: return
-        telegramManager.loadOlderChatHistory(tdChatId, oldestTdId)
+        telegramManager.loadOlderChatHistory(tdChatId, oldestTdId, forceRetry = forceRetry)
     }
 
     fun sendMessage(

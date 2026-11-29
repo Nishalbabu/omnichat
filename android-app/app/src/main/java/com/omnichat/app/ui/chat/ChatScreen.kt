@@ -83,7 +83,7 @@ fun ChatScreen(
     onRequestDownload: (Int) -> Unit = {},
     onOpenDocumentOrVideo: (ChatMessage) -> Unit = {},
     onToggleVoiceOrAudio: (ChatMessage) -> Unit = {},
-    onLoadOlderMessages: (ChatMessage?) -> Unit = {},
+    onLoadOlderMessages: (ChatMessage?, Boolean) -> Unit = { _, _ -> },
     onRetryFailedMessage: (ChatMessage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -137,22 +137,56 @@ fun ChatScreen(
 
     var hasPerformedInitialScroll by remember(conversation.id) { mutableStateOf(false) }
     var previousLastId by remember(conversation.id) { mutableStateOf<String?>(null) }
+    var previousFirstId by remember(conversation.id) { mutableStateOf<String?>(null) }
+    var previousSize by remember(conversation.id) { mutableStateOf(0) }
 
-    // Scroll cleanly to the newest message once on open, and follow new tail arrivals without
-    // yanking the user back to the bottom while they read/paginate older history above.
-    LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
+    // Scroll cleanly to the newest message on open (including when sync expands a 1-message cache
+    // stub into full history), anchor the reader's item when older history prepends above, and
+    // auto-follow only new tail arrivals near the bottom.
+    LaunchedEffect(messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id) {
         if (messages.isEmpty()) return@LaunchedEffect
+        val first = messages.first()
         val latest = messages.last()
-        if (!hasPerformedInitialScroll) {
-            hasPerformedInitialScroll = true
-            previousLastId = latest.id
-            listState.scrollToItem(messages.lastIndex)
-        } else if (latest.id != previousLastId) {
-            previousLastId = latest.id
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val isNearBottom = lastVisible >= (messages.size - 5).coerceAtLeast(0)
-            if (isNearBottom || latest.isOutgoing) {
-                listState.animateScrollToItem(messages.lastIndex)
+        when {
+            !hasPerformedInitialScroll -> {
+                hasPerformedInitialScroll = true
+                previousLastId = latest.id
+                previousFirstId = first.id
+                previousSize = messages.size
+                listState.scrollToItem(messages.lastIndex)
+            }
+            latest.id == previousLastId &&
+                messages.size > previousSize &&
+                previousFirstId != null &&
+                first.id != previousFirstId -> {
+                val anchorId = previousFirstId
+                val wasTinyInitialStub = previousSize <= 10 && listState.firstVisibleItemIndex <= 2
+                previousLastId = latest.id
+                previousFirstId = first.id
+                previousSize = messages.size
+                if (wasTinyInitialStub) {
+                    listState.scrollToItem(messages.lastIndex)
+                } else {
+                    val anchorIndex = messages.indexOfFirst { it.id == anchorId }
+                    if (anchorIndex > 0 && listState.firstVisibleItemIndex <= 4) {
+                        listState.scrollToItem(anchorIndex + 1)
+                    }
+                }
+            }
+            latest.id != previousLastId -> {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                val isNearBottom = lastVisible >= (previousSize - 5).coerceAtLeast(0)
+                previousLastId = latest.id
+                previousFirstId = first.id
+                previousSize = messages.size
+                if (isNearBottom || latest.isOutgoing) {
+                    listState.animateScrollToItem(messages.lastIndex)
+                }
+            }
+            else -> {
+                previousLastId = latest.id
+                previousFirstId = first.id
+                previousSize = messages.size
             }
         }
     }
@@ -164,8 +198,8 @@ fun ChatScreen(
         }
     }
     LaunchedEffect(nearTop, messages.firstOrNull()?.id) {
-        if (nearTop && hasPerformedInitialScroll && messages.size >= 15) {
-            onLoadOlderMessages(messages.firstOrNull())
+        if (nearTop && hasPerformedInitialScroll && messages.isNotEmpty()) {
+            onLoadOlderMessages(messages.firstOrNull(), false)
         }
     }
 
@@ -254,6 +288,31 @@ fun ChatScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                } else if (messages.isNotEmpty()) {
+                    item(key = "load_older_pill") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .springClickable(pressedScale = 0.94f) {
+                                        onLoadOlderMessages(messages.firstOrNull(), true)
+                                    },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
+                            ) {
+                                Text(
+                                    text = "Load earlier messages",
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
