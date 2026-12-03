@@ -179,7 +179,8 @@ fun ChatTopBar(
         color = headerBg
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            val barHeight = lerp(74.dp, 56.dp, morphProgress)
+            // Fixed height prevents Scaffold innerPadding / LazyColumn viewport feedback loops at bottom of chat
+            val barHeight = 74.dp
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -217,7 +218,7 @@ fun ChatTopBar(
                 val restAvatarX = (maxWidth - avatarSize) / 2f
                 val scrolledAvatarX = 40.dp
                 val avatarX = lerp(restAvatarX, scrolledAvatarX, morphProgress)
-                val avatarY = lerp(5.dp, (barHeight - avatarSize) / 2f, morphProgress)
+                val avatarY = lerp(4.dp, (barHeight - avatarSize) / 2f, morphProgress)
 
                 val avatarClickableMod = if (onAvatarClick != null && customization.highQualityProfilePreview) {
                     Modifier.clickable(onClick = onAvatarClick)
@@ -247,7 +248,7 @@ fun ChatTopBar(
                 val restTextWidth = (maxWidth - restTextX * 2f).coerceAtLeast(110.dp)
                 val scrolledTextWidth = (maxWidth - scrolledTextX - 46.dp).coerceAtLeast(120.dp)
                 val textBlockWidth = lerp(restTextWidth, scrolledTextWidth, morphProgress)
-                val textY = lerp(38.dp, 10.dp, morphProgress)
+                val textY = lerp(36.dp, 18.dp, morphProgress)
 
                 Column(
                     modifier = Modifier

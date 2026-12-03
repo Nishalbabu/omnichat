@@ -198,7 +198,7 @@ fun ChatScreen(
                 previousLastId = latest.id
                 previousFirstId = first.id
                 previousSize = total
-                listState.scrollToItem(total)
+                listState.scrollToItem(total + 1)
             }
             latest.id == previousLastId &&
                 total > previousSize &&
@@ -210,7 +210,7 @@ fun ChatScreen(
                 previousFirstId = first.id
                 previousSize = total
                 if (wasTinyInitialStub) {
-                    listState.scrollToItem(total)
+                    listState.scrollToItem(total + 1)
                 } else {
                     val anchorIndex = resolvedRows.indexOfFirst { it.message.id == anchorId }
                     if (anchorIndex > 0 && listState.firstVisibleItemIndex <= 4) {
@@ -220,12 +220,12 @@ fun ChatScreen(
             }
             latest.id != previousLastId -> {
                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                val isNearBottom = lastVisible >= (previousSize - 5).coerceAtLeast(0)
+                val isNearBottom = lastVisible >= (previousSize - 4).coerceAtLeast(0)
                 previousLastId = latest.id
                 previousFirstId = first.id
                 previousSize = total
                 if (isNearBottom || latest.isOutgoing) {
-                    listState.animateScrollToItem(total)
+                    listState.scrollToItem(total + 1)
                 }
             }
             else -> {
@@ -265,17 +265,29 @@ fun ChatScreen(
         }
     }
 
-    val showJumpToBottom by remember {
+    val isAwayFromBottom by remember {
         derivedStateOf {
-            hasMessagesState.value && listState.canScrollForward
+            if (!hasMessagesState.value) {
+                false
+            } else {
+                val info = listState.layoutInfo
+                val totalCount = info.totalItemsCount
+                val lastVisible = info.visibleItemsInfo.lastOrNull()
+                if (totalCount == 0 || lastVisible == null) {
+                    false
+                } else if (lastVisible.index < totalCount - 1) {
+                    true
+                } else {
+                    val bottomEdge = lastVisible.offset + lastVisible.size
+                    val remainingPx = bottomEdge - (info.viewportEndOffset - info.afterContentPadding)
+                    remainingPx > 28
+                }
+            }
         }
     }
 
-    val isChatScrolled by remember {
-        derivedStateOf {
-            hasMessagesState.value && (listState.isScrollInProgress || listState.canScrollForward)
-        }
-    }
+    val showJumpToBottom = isAwayFromBottom
+    val isChatScrolled = isAwayFromBottom
 
     val threadCapabilities = remember(conversation.platform, conversation.origin) {
         ThreadCapabilityResolver.resolve(
@@ -575,6 +587,12 @@ fun ChatScreen(
                         )
                     }
                 }
+
+                if (resolvedRows.isNotEmpty()) {
+                    item(key = "chat_bottom_anchor", contentType = "bottom_anchor") {
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                }
             }
 
             AnimatedVisibility(
@@ -591,7 +609,7 @@ fun ChatScreen(
                         .springClickable(pressedScale = 0.88f) {
                             if (resolvedRows.isNotEmpty()) {
                                 coroutineScope.launch {
-                                    listState.scrollToItem(resolvedRows.size)
+                                    listState.scrollToItem(resolvedRows.size + 1)
                                 }
                             }
                         }
