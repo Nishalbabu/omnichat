@@ -31,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -137,6 +137,15 @@ abstract class OmniChatDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds persisted message reaction metadata for Telegram emoji reactions.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN reactionsJson TEXT")
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -148,7 +157,13 @@ abstract class OmniChatDatabase : RoomDatabase() {
                     "omnichat.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     .build()
                     .also { instance = it }
             }

@@ -80,6 +80,7 @@ import com.omnichat.app.ui.screens.ArchivedChatsScreen
 import com.omnichat.app.ui.screens.CustomizeScreen
 import com.omnichat.app.ui.screens.DownloadsScreen
 import com.omnichat.app.ui.screens.GroupsChannelsScreen
+import com.omnichat.app.ui.screens.ProfileScreen
 import com.omnichat.app.ui.screens.RemindersScreen
 import com.omnichat.app.ui.screens.SavedMessagesScreen
 import com.omnichat.app.ui.screens.SettingsScreen
@@ -131,6 +132,7 @@ private object Routes {
     const val INBOX = "inbox"
     const val GROUPS_CHANNELS = "groups_channels"
     const val DOWNLOADS = "downloads"
+    const val PROFILE = "profile"
     const val SAVED = "saved"
     const val REMINDERS = "reminders"
     const val SETTINGS = "settings"
@@ -151,7 +153,8 @@ private val PUSH_ROUTES = setOf(
     Routes.CUSTOMIZE,
     Routes.SAVED,
     Routes.REMINDERS,
-    Routes.DOWNLOADS
+    Routes.DOWNLOADS,
+    Routes.PROFILE
 )
 
 @Composable
@@ -169,6 +172,11 @@ fun OmniChatApp(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val deviceDownloads by viewModel.deviceDownloads.collectAsState()
+    val downloadableMedia by viewModel.downloadableMedia.collectAsState()
+    val savedDownloadFileIds by viewModel.savedDownloadFileIds.collectAsState()
+    val myTelegramProfile by viewModel.myTelegramProfile.collectAsState()
+    val profileBusy by viewModel.profileBusy.collectAsState()
+    val profileFeedback by viewModel.profileFeedback.collectAsState()
     val activeProfilePreview by viewModel.activeProfilePreview.collectAsState()
     val activeProfileDetails by viewModel.activeProfileDetails.collectAsState()
     val profileFileStates by viewModel.fileStates.collectAsState()
@@ -269,54 +277,69 @@ fun OmniChatApp(
         uiState.groupsAndChannelsUnread,
         uiState.reminders,
         customization.separateGroupsChannelsTab,
-        customization.showDownloadsTab
+        customization.showDownloadsTab,
+        customization.showProfileTab
     ) {
-        listOf(
-            IosTabDestination(
-                route = Routes.INBOX,
-                label = "Chats",
-                icon = Icons.Rounded.Home,
-                badgeCount = uiState.totalUnread
-            ),
-            if (customization.separateGroupsChannelsTab) {
+        buildList {
+            add(
                 IosTabDestination(
-                    route = Routes.GROUPS_CHANNELS,
-                    label = "Groups",
-                    icon = Icons.Rounded.Person,
-                    badgeCount = uiState.groupsAndChannelsUnread,
-                    customGlyph = LumaTabVectorGlyph.GROUPS_CHANNELS
+                    route = Routes.INBOX,
+                    label = "Chats",
+                    icon = Icons.Rounded.Home,
+                    badgeCount = uiState.totalUnread
+                )
+            )
+            if (customization.separateGroupsChannelsTab) {
+                add(
+                    IosTabDestination(
+                        route = Routes.GROUPS_CHANNELS,
+                        label = "Groups",
+                        icon = Icons.Rounded.Person,
+                        badgeCount = uiState.groupsAndChannelsUnread,
+                        customGlyph = LumaTabVectorGlyph.GROUPS_CHANNELS
+                    )
+                )
+            }
+            if (customization.showDownloadsTab) {
+                add(
+                    IosTabDestination(
+                        route = Routes.DOWNLOADS,
+                        label = "Downloads",
+                        icon = Icons.Rounded.Info,
+                        badgeCount = 0,
+                        customGlyph = LumaTabVectorGlyph.DOWNLOADS
+                    )
                 )
             } else {
+                add(
+                    IosTabDestination(
+                        route = Routes.REMINDERS,
+                        label = "Reminders",
+                        icon = Icons.Rounded.DateRange,
+                        badgeCount = uiState.reminders.count { !it.isCompleted }
+                    )
+                )
+            }
+            if (customization.showProfileTab) {
+                add(
+                    IosTabDestination(
+                        route = Routes.PROFILE,
+                        label = "Profile",
+                        icon = Icons.Rounded.Person,
+                        badgeCount = 0,
+                        customGlyph = LumaTabVectorGlyph.PROFILE
+                    )
+                )
+            }
+            add(
                 IosTabDestination(
-                    route = Routes.SAVED,
-                    label = "Saved",
-                    icon = Icons.Rounded.Star,
+                    route = Routes.SETTINGS,
+                    label = "Settings",
+                    icon = Icons.Rounded.Settings,
                     badgeCount = 0
                 )
-            },
-            if (customization.showDownloadsTab) {
-                IosTabDestination(
-                    route = Routes.DOWNLOADS,
-                    label = "Downloads",
-                    icon = Icons.Rounded.Info,
-                    badgeCount = 0,
-                    customGlyph = LumaTabVectorGlyph.DOWNLOADS
-                )
-            } else {
-                IosTabDestination(
-                    route = Routes.REMINDERS,
-                    label = "Reminders",
-                    icon = Icons.Rounded.DateRange,
-                    badgeCount = uiState.reminders.count { !it.isCompleted }
-                )
-            },
-            IosTabDestination(
-                route = Routes.SETTINGS,
-                label = "Settings",
-                icon = Icons.Rounded.Settings,
-                badgeCount = 0
             )
-        )
+        }
     }
     val pagerState = rememberPagerState(initialPage = 0) { tabs.size }
     val coroutineScope = rememberCoroutineScope()
@@ -474,9 +497,48 @@ fun OmniChatApp(
                                 )
                                 Routes.DOWNLOADS -> DownloadsScreen(
                                     files = deviceDownloads,
+                                    availableMedia = downloadableMedia,
+                                    fileStates = profileFileStates,
+                                    savedDownloadFileIds = savedDownloadFileIds,
                                     onRefresh = viewModel::refreshDeviceDownloads,
                                     onOpenFile = viewModel::openDeviceDownload,
-                                    onDeleteFile = viewModel::deleteDeviceDownloadFile
+                                    onDeleteFile = viewModel::deleteDeviceDownloadFile,
+                                    onDownloadAvailableHit = viewModel::downloadMediaHit,
+                                    onCancelDownload = viewModel::cancelMediaDownload
+                                )
+                                Routes.PROFILE -> ProfileScreen(
+                                    telegramState = telegramState,
+                                    myProfile = myTelegramProfile,
+                                    syncedChatCount = uiState.conversations.size,
+                                    savedDownloadsCount = deviceDownloads.size,
+                                    savedMessagesCount = uiState.savedMessages.size,
+                                    separateGroupsChannelsTab = customization.separateGroupsChannelsTab,
+                                    profileBusy = profileBusy,
+                                    profileFeedback = profileFeedback,
+                                    onRefreshProfile = viewModel::refreshMyProfile,
+                                    onUpdatePhoto = viewModel::updateMyProfilePhoto,
+                                    onUpdateName = viewModel::updateMyProfileName,
+                                    onUpdateBio = viewModel::updateMyProfileBio,
+                                    onUpdateUsername = viewModel::updateMyProfileUsername,
+                                    onUpdateBirthdate = viewModel::updateMyProfileBirthdate,
+                                    onToggleMergeGroups = viewModel::setSeparateGroupsChannelsTab,
+                                    onOpenSavedMessages = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.SAVED)
+                                    },
+                                    onOpenDownloads = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.DOWNLOADS)
+                                    },
+                                    onOpenCustomize = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.CUSTOMIZE)
+                                    },
+                                    onOpenTelegramAuth = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.TELEGRAM_CONNECT)
+                                    },
+                                    onDismissFeedback = viewModel::clearProfileFeedback
                                 )
                                 Routes.SAVED -> SavedMessagesScreen(
                                     savedMessages = uiState.savedMessages,
@@ -531,6 +593,7 @@ fun OmniChatApp(
                                     onSelectInAppTone = viewModel::setInAppTone,
                                     onToggleSeparateGroupsTab = viewModel::setSeparateGroupsChannelsTab,
                                     onToggleShowDownloadsTab = viewModel::setShowDownloadsTab,
+                                    onToggleShowProfileTab = viewModel::setShowProfileTab,
                                     onToggleDirectDownloadStorage = viewModel::setSaveDownloadsDirectToStorage,
                                     onToggleHideUnstartedChats = viewModel::setHideUnstartedChats,
                                     onToggleAnimateDpOnScroll = viewModel::setAnimateDpOnChatScroll,
@@ -539,6 +602,17 @@ fun OmniChatApp(
                                     onOpenTelegramConnect = {
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.TELEGRAM_CONNECT)
+                                    },
+                                    onOpenProfile = {
+                                        val profileTabIdx = tabs.indexOfFirst { it.route == Routes.PROFILE }
+                                        if (profileTabIdx >= 0) {
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(profileTabIdx)
+                                            }
+                                        } else {
+                                            suppressNextPopTransition = false
+                                            navController.navigate(Routes.PROFILE)
+                                        }
                                     },
                                     onSyncTelegramNow = viewModel::syncTelegramChats,
                                     onOpenArchived = {
@@ -579,9 +653,51 @@ fun OmniChatApp(
                     composable(Routes.DOWNLOADS) {
                         DownloadsScreen(
                             files = deviceDownloads,
+                            availableMedia = downloadableMedia,
+                            fileStates = profileFileStates,
+                            savedDownloadFileIds = savedDownloadFileIds,
                             onRefresh = viewModel::refreshDeviceDownloads,
                             onOpenFile = viewModel::openDeviceDownload,
-                            onDeleteFile = viewModel::deleteDeviceDownloadFile
+                            onDeleteFile = viewModel::deleteDeviceDownloadFile,
+                            onDownloadAvailableHit = viewModel::downloadMediaHit,
+                            onCancelDownload = viewModel::cancelMediaDownload
+                        )
+                    }
+
+                    composable(Routes.PROFILE) {
+                        ProfileScreen(
+                            telegramState = telegramState,
+                            myProfile = myTelegramProfile,
+                            syncedChatCount = uiState.conversations.size,
+                            savedDownloadsCount = deviceDownloads.size,
+                            savedMessagesCount = uiState.savedMessages.size,
+                            separateGroupsChannelsTab = customization.separateGroupsChannelsTab,
+                            profileBusy = profileBusy,
+                            profileFeedback = profileFeedback,
+                            onRefreshProfile = viewModel::refreshMyProfile,
+                            onUpdatePhoto = viewModel::updateMyProfilePhoto,
+                            onUpdateName = viewModel::updateMyProfileName,
+                            onUpdateBio = viewModel::updateMyProfileBio,
+                            onUpdateUsername = viewModel::updateMyProfileUsername,
+                            onUpdateBirthdate = viewModel::updateMyProfileBirthdate,
+                            onToggleMergeGroups = viewModel::setSeparateGroupsChannelsTab,
+                            onOpenSavedMessages = {
+                                suppressNextPopTransition = false
+                                navController.navigate(Routes.SAVED)
+                            },
+                            onOpenDownloads = {
+                                suppressNextPopTransition = false
+                                navController.navigate(Routes.DOWNLOADS)
+                            },
+                            onOpenCustomize = {
+                                suppressNextPopTransition = false
+                                navController.navigate(Routes.CUSTOMIZE)
+                            },
+                            onOpenTelegramAuth = {
+                                suppressNextPopTransition = false
+                                navController.navigate(Routes.TELEGRAM_CONNECT)
+                            },
+                            onDismissFeedback = viewModel::clearProfileFeedback
                         )
                     }
 
@@ -600,6 +716,7 @@ fun OmniChatApp(
                             onToggleShowTimeInBubbles = viewModel::setShowTimeInBubbles,
                             onToggleSeparateGroupsTab = viewModel::setSeparateGroupsChannelsTab,
                             onToggleShowDownloadsTab = viewModel::setShowDownloadsTab,
+                            onToggleShowProfileTab = viewModel::setShowProfileTab,
                             onToggleDirectDownloadStorage = viewModel::setSaveDownloadsDirectToStorage,
                             onToggleHideUnstartedChats = viewModel::setHideUnstartedChats,
                             onToggleAnimateDpOnScroll = viewModel::setAnimateDpOnChatScroll,
@@ -822,6 +939,15 @@ private fun ChatRouteContent(
         },
         onRetryFailedMessage = { message ->
             viewModel.retryFailedMessage(message)
+        },
+        onToggleReaction = { message, emoji ->
+            conversation?.let { viewModel.toggleMessageReaction(it, message, emoji) }
+        },
+        onDownloadSelectedMedia = { messages ->
+            viewModel.downloadSelectedMedia(messages)
+        },
+        onDeleteMessages = { messages, revoke ->
+            conversation?.let { viewModel.deleteSelectedMessages(it, messages, revoke) }
         }
     )
 }

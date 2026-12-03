@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,13 +19,17 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +58,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -86,6 +92,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -102,9 +109,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -122,6 +135,7 @@ import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.MessagingPlatform
 import com.omnichat.app.ui.inbox.buildAvatarInitials
+import com.omnichat.app.ui.screens.formatTransferSpeed
 import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18SheetAction
@@ -446,7 +460,7 @@ private val GROUP_NAME_PALETTE_LIGHT = listOf(
  * Pure iOS 18 Messages / Telegram bubble supporting configurable geometry/accents,
  * left-to-right swipe-to-reply gesture, group sender avatars, and long-press action menus.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MessageBubble(
     message: ChatMessage,
@@ -462,6 +476,10 @@ fun MessageBubble(
     isMediaSavedToDownloads: Boolean = false,
     precomputedSenderDisplay: String? = null,
     precomputedSenderInitials: String? = null,
+    isMultiSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onReactionClick: ((String) -> Unit)? = null,
     onPhotoClick: ((ChatMessage) -> Unit)? = null,
     onDocumentClick: ((ChatMessage) -> Unit)? = null,
     onDownloadMediaClick: ((ChatMessage) -> Unit)? = null,
@@ -537,12 +555,67 @@ fun MessageBubble(
     val tailPadEnd = if (message.isOutgoing && hasTail) 6.dp else 0.dp
     val isStickerOnly = message.media?.type == MessageMediaType.STICKER && message.text.isBlank()
     val showSenderGutter = isGroupChat && !message.isOutgoing && customization.showGroupAvatars
-    val enableSwipe = onReplyClick != null && customization.swipeToReply
+    val enableSwipe = onReplyClick != null && customization.swipeToReply && !isMultiSelectMode
 
-    Box(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = alignment
+    val rowBgColor = if (isMultiSelectMode && isSelected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+    } else {
+        Color.Transparent
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(rowBgColor)
+            .let { base ->
+                if (isMultiSelectMode) {
+                    base.clickable { onToggleSelect?.invoke() }
+                } else {
+                    base
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (isMultiSelectMode) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                    )
+                    .let { circleMod ->
+                        if (isSelected) {
+                            circleMod
+                        } else {
+                            circleMod.clickable { onToggleSelect?.invoke() }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.size(20.dp),
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                    ) {}
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = alignment
+        ) {
         if (showReplyIndicator) {
             Box(
                 modifier = Modifier
@@ -623,12 +696,18 @@ fun MessageBubble(
                 .combinedClickable(
                     interactionSource = null,
                     indication = null,
-                    onClick = {},
+                    onClick = {
+                        if (isMultiSelectMode) {
+                            onToggleSelect?.invoke()
+                        }
+                    },
                     onLongClick = {
                         if (customization.hapticsEnabled) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
-                        if (onLongPress != null) {
+                        if (isMultiSelectMode) {
+                            onToggleSelect?.invoke()
+                        } else if (onLongPress != null) {
                             onLongPress()
                         } else {
                             onToggleSave()
@@ -685,9 +764,13 @@ fun MessageBubble(
                         }
                     }
                     if (message.text.isNotBlank()) {
+                        val linkColor = if (message.isOutgoing) Color(0xFFD6F0FF) else MaterialTheme.colorScheme.primary
+                        val annotated = remember(message.text, linkColor) {
+                            buildLinkifiedMessageText(message.text, linkColor)
+                        }
                         Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyLarge,
+                            text = annotated,
+                            style = MaterialTheme.typography.bodyLarge.copy(color = textColor),
                             color = textColor
                         )
                     }
@@ -719,6 +802,53 @@ fun MessageBubble(
                                     tintColor = metaColor,
                                     isOutgoing = message.isOutgoing
                                 )
+                            }
+                        }
+                    }
+                    if (message.reactions.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            message.reactions.forEach { reaction ->
+                                val pillBg = when {
+                                    reaction.isChosen && message.isOutgoing -> Color.White.copy(alpha = 0.28f)
+                                    reaction.isChosen -> accentStart.copy(alpha = 0.18f)
+                                    message.isOutgoing -> Color.Black.copy(alpha = 0.15f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                }
+                                val pillBorder = when {
+                                    reaction.isChosen && message.isOutgoing -> Color.White.copy(alpha = 0.75f)
+                                    reaction.isChosen -> accentStart.copy(alpha = 0.65f)
+                                    else -> Color.Transparent
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = pillBg,
+                                    border = if (pillBorder != Color.Transparent) BorderStroke(0.9.dp, pillBorder) else null,
+                                    modifier = Modifier.springClickable(pressedScale = 0.90f) {
+                                        if (isMultiSelectMode) {
+                                            onToggleSelect?.invoke()
+                                        } else {
+                                            onReactionClick?.invoke(reaction.emoji)
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(text = reaction.emoji, fontSize = 14.sp)
+                                        Text(
+                                            text = reaction.count.toString(),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (reaction.isChosen) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -789,6 +919,7 @@ fun MessageBubble(
             Box(modifier = Modifier.graphicsLayer { translationX = dragOffsetAnim.value }) {
                 bubbleContent()
             }
+        }
         }
     }
 }
@@ -1135,18 +1266,23 @@ private fun MessageMediaContent(
             val sizeLabel = formatFileSize(media.sizeBytes)
             val expectedBytes = fullLive?.expectedBytes?.takeIf { it > 0L } ?: media.sizeBytes
             val downloadedBytes = fullLive?.downloadedBytes ?: 0L
+            val speedStr = formatTransferSpeed(fullLive?.speedBytesPerSec ?: 0L)
+            val pct = (fullLive?.progress?.times(100)?.toInt() ?: 0).coerceIn(0, 100)
             val statusSubtext = when {
                 isDownloading && expectedBytes > 0L -> {
                     val dlStr = formatFileSize(downloadedBytes).ifEmpty { "0 B" }
                     val totStr = formatFileSize(expectedBytes)
-                    "$dlStr / $totStr • ${(fullLive?.progress?.times(100)?.toInt() ?: 0)}%"
+                    buildString {
+                        append("$dlStr / $totStr • $pct%")
+                        if (speedStr.isNotEmpty()) append(" • $speedStr")
+                    }
                 }
-                isDownloading -> "Downloading..."
+                isDownloading -> "Downloading${if (speedStr.isNotEmpty()) " • $speedStr" else "..."}"
                 isMediaSavedToDownloads -> {
                     "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Downloads/Telegram"
                 }
                 isDownloaded -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Tap to open"
-                else -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Tap to download"
+                else -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Ready to download"
             }
 
             val cardAction: () -> Unit = {
@@ -1172,39 +1308,56 @@ private fun MessageMediaContent(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        // Centered Telegram download/progress/play overlay badge on thumbnail
+                        // Original Luma frosted capsule overlay badge on thumbnail
                         Surface(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(44.dp),
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.56f)
+                            modifier = Modifier.align(Alignment.Center),
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.66f),
+                            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.28f))
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 when {
                                     isDownloading -> {
-                                        CircularProgressIndicator(
-                                            progress = { (fullLive?.progress ?: 0.06f).coerceAtLeast(0.06f) },
-                                            modifier = Modifier.size(38.dp),
-                                            strokeWidth = 2.5.dp,
+                                        Canvas(modifier = Modifier.size(9.dp)) {
+                                            drawRoundRect(
+                                                color = Color(0xFFFF453A),
+                                                topLeft = Offset.Zero,
+                                                size = Size(size.width, size.height),
+                                                cornerRadius = CornerRadius(2.dp.toPx())
+                                            )
+                                        }
+                                        Text(
+                                            text = if (speedStr.isNotEmpty()) "$pct% • $speedStr" else "$pct% • Stop",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = Color.White
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Cancel download",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                     !isDownloaded -> {
-                                        IosDownloadIcon(tint = Color.White, size = 20.dp)
+                                        IosDownloadIcon(tint = Color.White, size = 15.dp, withTray = true)
+                                        Text(
+                                            text = if (sizeLabel.isNotEmpty()) "Get • $sizeLabel" else "Get",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
                                     }
                                     media.type == MessageMediaType.VIDEO -> {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
                                             contentDescription = "Play video",
                                             tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Play",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
                                         )
                                     }
                                 }
@@ -1220,101 +1373,156 @@ private fun MessageMediaContent(
                     shape = RoundedCornerShape(12.dp),
                     color = if (message.isOutgoing) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        val badgeBg = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer
-                        val badgeFg = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
-                        Surface(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .springClickable(pressedScale = 0.90f, onClick = cardAction),
-                            shape = CircleShape,
-                            color = badgeBg
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                when {
-                                    isDownloading -> {
-                                        CircularProgressIndicator(
-                                            progress = { (fullLive?.progress ?: 0.06f).coerceAtLeast(0.06f) },
-                                            modifier = Modifier.size(34.dp),
-                                            strokeWidth = 2.5.dp,
-                                            color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Cancel download",
-                                            tint = badgeFg,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    !isDownloaded -> {
-                                        IosDownloadIcon(tint = badgeFg, size = 19.dp)
-                                    }
-                                    media.type != MessageMediaType.VIDEO && fileExtBadge != null -> {
-                                        Text(
-                                            text = fileExtBadge,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = badgeFg,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    else -> {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            tint = badgeFg,
-                                            modifier = Modifier.size(19.dp)
-                                        )
+                            val badgeBg = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer
+                            val badgeFg = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                            Surface(
+                                modifier = Modifier.size(40.dp),
+                                shape = RoundedCornerShape(11.dp),
+                                color = badgeBg
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    when {
+                                        media.type != MessageMediaType.VIDEO && fileExtBadge != null -> {
+                                            Text(
+                                                text = fileExtBadge,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = badgeFg,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                tint = badgeFg,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = media.fileName ?: if (media.type == MessageMediaType.VIDEO) "Video" else "Document",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = statusSubtext,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = metaColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (isDownloaded) {
-                            if (isMediaSavedToDownloads) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Saved in Downloads/Telegram",
-                                    tint = if (message.isOutgoing) Color(0xFFA7F3D0) else Color(0xFF34C759),
-                                    modifier = Modifier.size(16.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = media.fileName ?: if (media.type == MessageMediaType.VIDEO) "Video" else "Document",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = textColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            } else {
-                                Surface(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .springClickable(pressedScale = 0.88f, onClick = onDownloadClick)
-                                        .clip(CircleShape),
-                                    shape = CircleShape,
-                                    color = if (message.isOutgoing) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        IosDownloadIcon(
-                                            tint = textColor,
-                                            size = 15.dp,
-                                            withTray = true
-                                        )
+                                Text(
+                                    text = statusSubtext,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = metaColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            when {
+                                isDownloading -> {
+                                    Surface(
+                                        modifier = Modifier.springClickable(pressedScale = 0.90f) {
+                                            onCancelDownload(media.fileId)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFFFF453A).copy(alpha = 0.20f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Canvas(modifier = Modifier.size(8.dp)) {
+                                                drawRoundRect(
+                                                    color = if (message.isOutgoing) Color.White else Color(0xFFFF3B30),
+                                                    topLeft = Offset.Zero,
+                                                    size = Size(size.width, size.height),
+                                                    cornerRadius = CornerRadius(1.5.dp.toPx())
+                                                )
+                                            }
+                                            Text(
+                                                text = "Stop",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (message.isOutgoing) Color.White else Color(0xFFFF3B30)
+                                            )
+                                        }
+                                    }
+                                }
+                                isMediaSavedToDownloads -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (message.isOutgoing) Color.White.copy(alpha = 0.20f) else Color(0xFF34C759).copy(alpha = 0.16f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Saved in Downloads/Telegram",
+                                                tint = if (message.isOutgoing) Color(0xFFA7F3D0) else Color(0xFF34C759),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Saved",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (message.isOutgoing) Color(0xFFA7F3D0) else Color(0xFF34C759)
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    Surface(
+                                        modifier = Modifier.springClickable(pressedScale = 0.90f, onClick = onDownloadClick),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (message.isOutgoing) {
+                                            Color.White.copy(alpha = 0.22f)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            IosDownloadIcon(
+                                                tint = Color.White,
+                                                size = 13.dp,
+                                                withTray = true
+                                            )
+                                            Text(
+                                                text = if (isDownloaded) "Save" else "Get",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
+                        if (isDownloading) {
+                            LinearProgressIndicator(
+                                progress = { (fullLive?.progress ?: 0.04f).coerceIn(0.04f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary,
+                                trackColor = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant
+                            )
                         }
                     }
                 }
@@ -1731,6 +1939,257 @@ fun ScheduleReminderDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private val LUMA_LINK_PATTERN = Regex(
+    "(https?://[^\\s<>()]+|www\\.[^\\s<>()]+|t\\.me/[A-Za-z0-9_/+]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|(?<![A-Za-z0-9._])@[A-Za-z0-9_]{5,})"
+)
+
+/**
+ * Converts URLs, `t.me/` handles, `@usernames`, and emails into interactive [LinkAnnotation.Url] spans
+ * without intercepting long-press gestures on surrounding message text.
+ */
+fun buildLinkifiedMessageText(text: String, linkColor: Color): AnnotatedString {
+    return buildAnnotatedString {
+        append(text)
+        LUMA_LINK_PATTERN.findAll(text).forEach { match ->
+            var raw = match.value
+            var end = match.range.last + 1
+            while (raw.isNotEmpty() && raw.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')')) {
+                raw = raw.dropLast(1)
+                end--
+            }
+            if (raw.isEmpty()) return@forEach
+            val targetUrl = when {
+                raw.startsWith("http://", ignoreCase = true) ||
+                    raw.startsWith("https://", ignoreCase = true) -> raw
+                raw.startsWith("www.", ignoreCase = true) -> "https://$raw"
+                raw.startsWith("t.me/", ignoreCase = true) -> "https://$raw"
+                raw.startsWith("@") -> "https://t.me/${raw.removePrefix("@")}"
+                raw.contains("@") -> "mailto:$raw"
+                else -> "https://$raw"
+            }
+            addLink(
+                url = LinkAnnotation.Url(
+                    url = targetUrl,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                ),
+                start = match.range.first,
+                end = end
+            )
+        }
+    }
+}
+
+/**
+ * Frosted iOS 18 emoji reaction pill bar displayed above the long-press message action sheet.
+ */
+@Composable
+fun Ios18ReactionBar(
+    chosenEmojis: Set<String>,
+    onSelectEmoji: (String) -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val pillBg = if (isDark) Color(0xF5252529) else Color(0xF8FFFFFF)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = pillBg,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        shadowElevation = 10.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IOS_REACTION_EMOJIS.forEach { emoji ->
+                val active = chosenEmojis.contains(emoji)
+                Surface(
+                    shape = CircleShape,
+                    color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+                    border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                    modifier = Modifier.springClickable(pressedScale = 0.85f) { onSelectEmoji(emoji) }
+                ) {
+                    Text(
+                        text = emoji,
+                        fontSize = 23.sp,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Top bar displayed during multi-select chat mode.
+ */
+@Composable
+fun MultiSelectTopBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onCancel: () -> Unit,
+    onSelectAllToggle: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val glassBg = if (isDark) Color(0xEC161618) else Color(0xF5FAFAFC)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = glassBg,
+        shadowElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(52.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.springClickable { onCancel() }
+            ) {
+                Text(
+                    text = "Cancel",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            Text(
+                text = "$selectedCount Selected",
+                fontSize = 16.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                modifier = Modifier.springClickable { onSelectAllToggle() }
+            ) {
+                Text(
+                    text = if (allSelected) "Clear" else "Select All",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Bottom batch-action dock displayed when selecting multiple messages in a chat.
+ */
+@Composable
+fun MultiSelectBottomBar(
+    hasText: Boolean,
+    hasMedia: Boolean,
+    onCopy: () -> Unit,
+    onSaveBookmarks: () -> Unit,
+    onDownloadMedia: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val glassBg = if (isDark) Color(0xF01C1C1F) else Color(0xF7FFFFFF)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = glassBg,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shadowElevation = 10.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MultiSelectDockItem(
+                label = "Copy",
+                enabled = hasText,
+                tint = MaterialTheme.colorScheme.primary,
+                onClick = onCopy
+            ) {
+                Text("Copy", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (hasText) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+            }
+            MultiSelectDockItem(
+                label = "Bookmark",
+                enabled = true,
+                tint = Color(0xFFFFCC00),
+                onClick = onSaveBookmarks
+            ) {
+                Icon(Icons.Rounded.Star, contentDescription = "Save", tint = Color(0xFFFFB300), modifier = Modifier.size(18.dp))
+            }
+            MultiSelectDockItem(
+                label = "Save File",
+                enabled = hasMedia,
+                tint = Color(0xFF34C759),
+                onClick = onDownloadMedia
+            ) {
+                IosDownloadIcon(
+                    tint = if (hasMedia) Color(0xFF34C759) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    size = 17.dp,
+                    withTray = true
+                )
+            }
+            MultiSelectDockItem(
+                label = "Delete",
+                enabled = true,
+                tint = Color(0xFFFF3B30),
+                onClick = onDelete
+            ) {
+                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiSelectDockItem(
+    label: String,
+    enabled: Boolean,
+    tint: Color,
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (enabled) tint.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        modifier = if (enabled) Modifier.springClickable(pressedScale = 0.92f, onClick = onClick) else Modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            iconContent()
+            if (label != "Copy") {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                )
             }
         }
     }

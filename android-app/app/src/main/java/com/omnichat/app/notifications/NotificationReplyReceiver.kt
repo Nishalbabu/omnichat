@@ -1,0 +1,71 @@
+package com.omnichat.app.notifications
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.RemoteInput
+import com.omnichat.app.data.repository.OmniChatRepository
+import com.omnichat.app.integration.telegram.TelegramIntegrationManager
+import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.ui.inbox.ConversationCategory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/**
+ * Handles inline Direct Reply and Mark-as-Read quick actions directly from Luma notifications.
+ */
+class NotificationReplyReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        val conversationId = intent.getStringExtra(LumaNotificationCenter.EXTRA_OPEN_CONVERSATION_ID) ?: return
+        val tdChatId = intent.getLongExtra(LumaNotificationCenter.EXTRA_TD_CHAT_ID, 0L)
+            .takeIf { it != 0L }
+            ?: TelegramMapper.extractChatId(conversationId)
+            ?: return
+        val tdMessageId = intent.getLongExtra(LumaNotificationCenter.EXTRA_TD_MESSAGE_ID, 0L)
+
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val repository = OmniChatRepository.getInstance(appContext)
+                val telegram = TelegramIntegrationManager.getInstance(appContext, repository)
+                when (action) {
+                    LumaNotificationCenter.ACTION_INLINE_REPLY -> {
+                        val replyText = RemoteInput.getResultsFromIntent(intent)
+                            ?.getCharSequence(LumaNotificationCenter.KEY_TEXT_REPLY)
+                            ?.toString()
+                            ?.trim()
+                            .orEmpty()
+                        if (replyText.isNotEmpty()) {
+                            telegram.sendTelegramMessage(tdChatId, replyText)
+                            telegram.markChatRead(tdChatId, tdMessageId)
+                            val title = intent.getStringExtra(LumaNotificationCenter.EXTRA_TITLE) ?: "Chat"
+                            val catName = intent.getStringExtra(LumaNotificationCenter.EXTRA_CATEGORY)
+                            val category = ConversationCategory.entries.firstOrNull { it.name == catName }
+                                ?: ConversationCategory.PERSONAL
+                            LumaNotificationCenter.appendOutgoingReplyNotification(
+                                context = appContext,
+                                conversationId = conversationId,
+                                tdChatId = tdChatId,
+                                tdMessageId = tdMessageId,
+                                title = title,
+                                replyText = replyText,
+                                category = category,
+                                customization = repository.customization.value
+                            )
+                        }
+                    }
+                    LumaNotificationCenter.ACTION_MARK_READ -> {
+                        telegram.markChatRead(tdChatId, tdMessageId)
+                        LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}

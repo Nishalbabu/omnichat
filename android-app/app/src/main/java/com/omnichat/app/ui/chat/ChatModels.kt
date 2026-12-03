@@ -85,6 +85,37 @@ data class ChatMediaInfo(
 )
 
 @Immutable
+data class MessageReactionItem(
+    val emoji: String,
+    val count: Int,
+    val isChosen: Boolean = false
+)
+
+val IOS_REACTION_EMOJIS = listOf(
+    "❤️", "👍", "👎", "🔥", "🥰", "👏", "😁", "🤔",
+    "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🙏", "💯"
+)
+
+fun encodeReactions(reactions: List<MessageReactionItem>): String? {
+    if (reactions.isEmpty()) return null
+    return reactions.joinToString("\u001F") { "${it.emoji}\u001E${it.count}\u001E${if (it.isChosen) 1 else 0}" }
+}
+
+fun decodeReactions(encoded: String?): List<MessageReactionItem> {
+    if (encoded.isNullOrBlank()) return emptyList()
+    return encoded.split("\u001F").mapNotNull { token ->
+        val parts = token.split("\u001E")
+        if (parts.size >= 2 && parts[0].isNotBlank()) {
+            MessageReactionItem(
+                emoji = parts[0],
+                count = parts[1].toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                isChosen = parts.getOrNull(2) == "1"
+            )
+        } else null
+    }
+}
+
+@Immutable
 data class ChatMessage(
     val id: String,
     val conversationId: String,
@@ -98,7 +129,8 @@ data class ChatMessage(
     val media: ChatMediaInfo? = null,
     val senderName: String? = null,
     val senderAvatarFileId: Int = 0,
-    val senderAvatarLocalPath: String? = null
+    val senderAvatarLocalPath: String? = null,
+    val reactions: List<MessageReactionItem> = emptyList()
 )
 
 /**

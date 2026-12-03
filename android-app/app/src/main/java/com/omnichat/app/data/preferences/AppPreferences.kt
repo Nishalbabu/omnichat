@@ -59,8 +59,9 @@ data class LumaCustomization(
     val showGroupAvatars: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val showTimeInBubbles: Boolean = true,
-    val separateGroupsChannelsTab: Boolean = true,
+    val separateGroupsChannelsTab: Boolean = false,
     val showDownloadsTab: Boolean = true,
+    val showProfileTab: Boolean = true,
     val saveDownloadsDirectToStorage: Boolean = true,
     val hideUnstartedChats: Boolean = true,
     val animateDpOnChatScroll: Boolean = true,
@@ -103,8 +104,9 @@ class AppPreferences(context: Context) {
             showGroupAvatars = prefs.getBoolean(KEY_SHOW_GROUP_AVATARS, true),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
             showTimeInBubbles = prefs.getBoolean(KEY_SHOW_TIME_IN_BUBBLES, true),
-            separateGroupsChannelsTab = prefs.getBoolean(KEY_SEPARATE_GROUPS_CHANNELS_TAB, true),
+            separateGroupsChannelsTab = prefs.getBoolean(KEY_SEPARATE_GROUPS_CHANNELS_TAB, false),
             showDownloadsTab = prefs.getBoolean(KEY_SHOW_DOWNLOADS_TAB, true),
+            showProfileTab = prefs.getBoolean(KEY_SHOW_PROFILE_TAB, true),
             saveDownloadsDirectToStorage = prefs.getBoolean(KEY_DIRECT_DOWNLOAD_STORAGE, true),
             hideUnstartedChats = prefs.getBoolean(KEY_HIDE_UNSTARTED_CHATS, true),
             animateDpOnChatScroll = prefs.getBoolean(KEY_ANIMATE_DP_ON_SCROLL, true),
@@ -133,6 +135,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_SHOW_TIME_IN_BUBBLES, next.showTimeInBubbles)
             .putBoolean(KEY_SEPARATE_GROUPS_CHANNELS_TAB, next.separateGroupsChannelsTab)
             .putBoolean(KEY_SHOW_DOWNLOADS_TAB, next.showDownloadsTab)
+            .putBoolean(KEY_SHOW_PROFILE_TAB, next.showProfileTab)
             .putBoolean(KEY_DIRECT_DOWNLOAD_STORAGE, next.saveDownloadsDirectToStorage)
             .putBoolean(KEY_HIDE_UNSTARTED_CHATS, next.hideUnstartedChats)
             .putBoolean(KEY_ANIMATE_DP_ON_SCROLL, next.animateDpOnChatScroll)
@@ -162,6 +165,8 @@ class AppPreferences(context: Context) {
         updateCustomization { it.copy(separateGroupsChannelsTab = enabled) }
     fun setShowDownloadsTab(enabled: Boolean) =
         updateCustomization { it.copy(showDownloadsTab = enabled) }
+    fun setShowProfileTab(enabled: Boolean) =
+        updateCustomization { it.copy(showProfileTab = enabled) }
     fun setSaveDownloadsDirectToStorage(enabled: Boolean) =
         updateCustomization { it.copy(saveDownloadsDirectToStorage = enabled) }
     fun setHideUnstartedChats(enabled: Boolean) =
@@ -200,8 +205,9 @@ class AppPreferences(context: Context) {
         private const val KEY_SHOW_GROUP_AVATARS = "luma_group_avatars"
         private const val KEY_HAPTICS = "luma_haptics"
         private const val KEY_SHOW_TIME_IN_BUBBLES = "luma_show_time"
-        private const val KEY_SEPARATE_GROUPS_CHANNELS_TAB = "luma_separate_groups_tab"
+        private const val KEY_SEPARATE_GROUPS_CHANNELS_TAB = "luma_separate_groups_tab_v2"
         private const val KEY_SHOW_DOWNLOADS_TAB = "luma_show_downloads_tab"
+        private const val KEY_SHOW_PROFILE_TAB = "luma_show_profile_tab"
         private const val KEY_DIRECT_DOWNLOAD_STORAGE = "luma_direct_download_storage"
         private const val KEY_HIDE_UNSTARTED_CHATS = "luma_hide_unstarted_chats"
         private const val KEY_ANIMATE_DP_ON_SCROLL = "luma_animate_dp_scroll"

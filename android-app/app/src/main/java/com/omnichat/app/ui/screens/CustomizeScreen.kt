@@ -81,6 +81,7 @@ fun CustomizeScreen(
     onToggleShowTimeInBubbles: (Boolean) -> Unit,
     onToggleSeparateGroupsTab: (Boolean) -> Unit = {},
     onToggleShowDownloadsTab: (Boolean) -> Unit = {},
+    onToggleShowProfileTab: (Boolean) -> Unit = {},
     onToggleDirectDownloadStorage: (Boolean) -> Unit = {},
     onToggleHideUnstartedChats: (Boolean) -> Unit = {},
     onToggleAnimateDpOnScroll: (Boolean) -> Unit = {},
@@ -381,14 +382,21 @@ fun CustomizeScreen(
                         Column {
                             CustomizeSwitchRow(
                                 title = "Separate Groups & Channels Tab",
-                                subtitle = "Dedicated Groups tab; keep Chats personal only",
+                                subtitle = "Off merges Direct, Groups & Channels into Chats",
                                 checked = customization.separateGroupsChannelsTab,
                                 onCheckedChange = onToggleSeparateGroupsTab
                             )
                             CustomizeDivider()
                             CustomizeSwitchRow(
+                                title = "Profile Tab in Pill",
+                                subtitle = "Edit DP, Name, Bio, Username & Date of Birth",
+                                checked = customization.showProfileTab,
+                                onCheckedChange = onToggleShowProfileTab
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
                                 title = "Downloads Tab in Pill",
-                                subtitle = "Replace Reminders with Downloads on bottom bar",
+                                subtitle = "Show Active progress, Available list & Saved files",
                                 checked = customization.showDownloadsTab,
                                 onCheckedChange = onToggleShowDownloadsTab
                             )

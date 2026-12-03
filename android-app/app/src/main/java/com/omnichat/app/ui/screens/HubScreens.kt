@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
@@ -804,12 +805,14 @@ fun SettingsScreen(
     onSelectInAppTone: (LumaInAppTone) -> Unit = {},
     onToggleSeparateGroupsTab: (Boolean) -> Unit = {},
     onToggleShowDownloadsTab: (Boolean) -> Unit = {},
+    onToggleShowProfileTab: (Boolean) -> Unit = {},
     onToggleDirectDownloadStorage: (Boolean) -> Unit = {},
     onToggleHideUnstartedChats: (Boolean) -> Unit = {},
     onToggleAnimateDpOnScroll: (Boolean) -> Unit = {},
     onToggleShowChatBackLabel: (Boolean) -> Unit = {},
     onToggleHighQualityProfilePreview: (Boolean) -> Unit = {},
     onOpenTelegramConnect: () -> Unit,
+    onOpenProfile: () -> Unit = {},
     onSyncTelegramNow: () -> Unit,
     onOpenArchived: () -> Unit,
     onEraseAllData: () -> Unit
@@ -898,6 +901,18 @@ fun SettingsScreen(
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Column {
+                            SettingsNavRow(
+                                icon = Icons.Rounded.Person,
+                                iconColor = Color(0xFF5856D6),
+                                title = "Edit Profile",
+                                trailingText = "DP, Name, Bio, DOB",
+                                onClick = onOpenProfile
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
                             SettingsNavRow(
                                 icon = Icons.Rounded.AccountCircle,
                                 iconColor = Color(0xFF0A84FF),
@@ -1087,7 +1102,7 @@ fun SettingsScreen(
                         Column {
                             SettingsSwitchRow(
                                 title = "Separate Groups & Channels Tab",
-                                subtitle = "Move Groups & Channels to 2nd pill tab",
+                                subtitle = "Split Groups & Channels out of unified Chats",
                                 checked = customization.separateGroupsChannelsTab,
                                 onCheckedChange = onToggleSeparateGroupsTab
                             )
@@ -1097,8 +1112,19 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             SettingsSwitchRow(
+                                title = "Show Profile Tab",
+                                subtitle = "Dedicated pill tab for DP, Name, Bio & DOB",
+                                checked = customization.showProfileTab,
+                                onCheckedChange = onToggleShowProfileTab
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
                                 title = "Show Downloads Tab",
-                                subtitle = "Use 3rd pill tab for device Downloads",
+                                subtitle = "Pill tab for active progress, available & saved files",
                                 checked = customization.showDownloadsTab,
                                 onCheckedChange = onToggleShowDownloadsTab
                             )

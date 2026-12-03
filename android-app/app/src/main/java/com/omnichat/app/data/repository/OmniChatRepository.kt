@@ -73,6 +73,7 @@ class OmniChatRepository(
     fun setHapticsEnabled(enabled: Boolean) = prefs.setHapticsEnabled(enabled)
     fun setShowTimeInBubbles(enabled: Boolean) = prefs.setShowTimeInBubbles(enabled)
     fun setSeparateGroupsChannelsTab(enabled: Boolean) = prefs.setSeparateGroupsChannelsTab(enabled)
+    fun setShowProfileTab(enabled: Boolean) = prefs.setShowProfileTab(enabled)
     fun setShowDownloadsTab(enabled: Boolean) = prefs.setShowDownloadsTab(enabled)
     fun setSaveDownloadsDirectToStorage(enabled: Boolean) = prefs.setSaveDownloadsDirectToStorage(enabled)
     fun setHideUnstartedChats(enabled: Boolean) = prefs.setHideUnstartedChats(enabled)
@@ -119,6 +120,9 @@ class OmniChatRepository(
         savedMessageDao.observeSavedIds().map { it.toSet() }
 
     fun observeReminders(): Flow<List<FollowUpReminderEntity>> = reminderDao.observeAll()
+
+    fun observeDownloadableMedia(): Flow<List<com.omnichat.app.data.local.dao.DownloadableMediaHit>> =
+        messageDao.observeDownloadableMedia()
 
     suspend fun ensureInitialSeed() {
         if (!prefs.hasCleanedLegacyMultiPlatform) {
@@ -454,6 +458,22 @@ class OmniChatRepository(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         return messageDao.searchMessages(trimmed)
+    }
+
+    suspend fun updateTelegramMessageReactions(
+        tdChatId: Long,
+        tdMessageId: Long,
+        reactionsJson: String?
+    ) {
+        val msgId = TelegramMapper.messageIdFor(tdChatId, tdMessageId)
+        messageDao.updateReactions(msgId, reactionsJson)
+    }
+
+    suspend fun deleteMessagesByIds(messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        messageIds.chunked(450).forEach { chunk ->
+            messageDao.deleteByIds(chunk)
+        }
     }
 
     suspend fun toggleSavedMessage(

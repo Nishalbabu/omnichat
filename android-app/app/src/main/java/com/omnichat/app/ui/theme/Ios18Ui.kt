@@ -84,7 +84,8 @@ import kotlin.math.roundToInt
 enum class LumaTabVectorGlyph {
     NONE,
     GROUPS_CHANNELS,
-    DOWNLOADS
+    DOWNLOADS,
+    PROFILE
 }
 
 data class IosTabDestination(
@@ -210,6 +211,11 @@ fun Ios18FloatingTabBar(
                                         tint = tint,
                                         size = 21.dp,
                                         withTray = true,
+                                        modifier = glyphModifier
+                                    )
+                                    LumaTabVectorGlyph.PROFILE -> IosProfileIcon(
+                                        tint = tint,
+                                        size = 22.dp,
                                         modifier = glyphModifier
                                     )
                                     LumaTabVectorGlyph.NONE -> Icon(
@@ -571,6 +577,7 @@ fun Ios18ActionSheet(
     title: String? = null,
     subtitle: String? = null,
     actions: List<Ios18SheetAction>,
+    headerContent: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -608,6 +615,9 @@ fun Ios18ActionSheet(
                         ),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (headerContent != null) {
+                        headerContent()
+                    }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(15.dp),
@@ -902,6 +912,46 @@ fun IosGroupsIcon(
         }
         drawPath(
             path = secondaryShoulders,
+            color = tint,
+            style = Stroke(width = strokeW * 0.92f, cap = StrokeCap.Round)
+        )
+    }
+}
+
+/**
+ * Crisp single-person circular badge icon for the Profile tab.
+ */
+@Composable
+fun IosProfileIcon(
+    tint: Color,
+    size: Dp = 22.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val strokeW = w * 0.088f
+        // Outer subtle ring
+        drawCircle(
+            color = tint,
+            radius = w * 0.41f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.5f),
+            style = Stroke(width = strokeW)
+        )
+        // Head
+        drawCircle(
+            color = tint,
+            radius = w * 0.145f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.38f),
+            style = Stroke(width = strokeW * 0.92f)
+        )
+        // Shoulders arc inside circle
+        val arc = Path().apply {
+            moveTo(w * 0.27f, h * 0.77f)
+            cubicTo(w * 0.33f, h * 0.58f, w * 0.67f, h * 0.58f, w * 0.73f, h * 0.77f)
+        }
+        drawPath(
+            path = arc,
             color = tint,
             style = Stroke(width = strokeW * 0.92f, cap = StrokeCap.Round)
         )

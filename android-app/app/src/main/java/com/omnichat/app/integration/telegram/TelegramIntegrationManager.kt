@@ -59,6 +59,9 @@ class TelegramIntegrationManager(
     private val groupChatIds = ConcurrentHashMap.newKeySet<Long>()
     private val senderProfileCache = ConcurrentHashMap<String, TelegramSenderProfile>()
     private val interactiveFileIds = ConcurrentHashMap.newKeySet<Int>()
+    private val activePriorityDownloads = ConcurrentHashMap.newKeySet<Int>()
+    private val lastSpeedSampleMs = ConcurrentHashMap<Int, Long>()
+    private val lastSpeedBytes = ConcurrentHashMap<Int, Long>()
     private val pendingDbFileUpdates = ConcurrentHashMap<Int, String>()
     private val pendingChatLastUpdates = ConcurrentHashMap<Long, TdApi.Message?>()
     private val seenAlertMessageIds = ConcurrentHashMap.newKeySet<Long>()
@@ -71,6 +74,9 @@ class TelegramIntegrationManager(
 
     private val _state = MutableStateFlow(TelegramUiState())
     val state: StateFlow<TelegramUiState> = _state.asStateFlow()
+
+    private val _myProfile = MutableStateFlow<MyTelegramProfile?>(null)
+    val myProfile: StateFlow<MyTelegramProfile?> = _myProfile.asStateFlow()
 
     private val _fileStates = MutableStateFlow<Map<Int, TelegramFileState>>(emptyMap())
     val fileStates: StateFlow<Map<Int, TelegramFileState>> = _fileStates.asStateFlow()
@@ -185,6 +191,20 @@ class TelegramIntegrationManager(
                 lastReadOutboxByChat[update.chatId] = update.lastReadOutboxMessageId
                 repository.markTelegramOutboxRead(update.chatId, update.lastReadOutboxMessageId)
             }
+            is TdApi.UpdateMessageInteractionInfo -> {
+                val json = TelegramMapper.extractReactions(update.interactionInfo)
+                scope.launch {
+                    repository.updateTelegramMessageReactions(update.chatId, update.messageId, json)
+                }
+            }
+            is TdApi.UpdateDeleteMessages -> {
+                if (!update.fromCache && update.isPermanent && update.messageIds != null) {
+                    val storedIds = update.messageIds.map { TelegramMapper.messageIdFor(update.chatId, it) }
+                    scope.launch {
+                        repository.deleteMessagesByIds(storedIds)
+                    }
+                }
+            }
             is TdApi.UpdateNewMessage -> {
                 if (_state.value.authStep is TelegramAuthStep.Ready) {
                     val msg = update.message
@@ -285,37 +305,81 @@ class TelegramIntegrationManager(
         val expected = file.expectedSize.takeIf { it > 0L } ?: file.size
         val downloaded = local?.downloadedPrefixSize?.takeIf { it > 0L } ?: (local?.downloadedSize ?: 0L)
 
+        val now = System.currentTimeMillis()
         val prev = fileCache[file.id]
+        val computedSpeed: Long = if (isDownloading && !isCompleted) {
+            val prevSampleMs = lastSpeedSampleMs[file.id]
+            val prevSampleBytes = lastSpeedBytes[file.id] ?: downloaded
+            if (prevSampleMs == null) {
+                lastSpeedSampleMs[file.id] = now
+                lastSpeedBytes[file.id] = downloaded
+                prev?.speedBytesPerSec ?: 0L
+            } else {
+                val deltaMs = now - prevSampleMs
+                val deltaBytes = downloaded - prevSampleBytes
+                if (deltaMs >= 320L && deltaBytes >= 0L) {
+                    lastSpeedSampleMs[file.id] = now
+                    lastSpeedBytes[file.id] = downloaded
+                    val instantSpeed = (deltaBytes * 1000L) / deltaMs.coerceAtLeast(1L)
+                    val prevSpeed = prev?.speedBytesPerSec ?: 0L
+                    if (prevSpeed > 0L) (prevSpeed * 3L + instantSpeed * 7L) / 10L else instantSpeed
+                } else {
+                    prev?.speedBytesPerSec ?: 0L
+                }
+            }
+        } else {
+            lastSpeedSampleMs.remove(file.id)
+            lastSpeedBytes.remove(file.id)
+            0L
+        }
+
         val next = TelegramFileState(
             fileId = file.id,
             localPath = if (isCompleted) local?.path else prev?.localPath,
             isDownloading = isDownloading,
             isCompleted = isCompleted,
             downloadedBytes = downloaded,
-            expectedBytes = expected
+            expectedBytes = expected,
+            speedBytesPerSec = computedSpeed
         )
         fileCache[file.id] = next
 
-        val now = System.currentTimeMillis()
         val lastEmit = lastFileEmitMs[file.id] ?: 0L
-        val isInteractive = interactiveFileIds.contains(file.id)
+        val isInteractive = interactiveFileIds.contains(file.id) || activePriorityDownloads.contains(file.id)
+        val throttleMs = if (isInteractive) INTERACTIVE_FILE_UI_THROTTLE_MS else FILE_UI_THROTTLE_MS
+        val minDelta = if (isInteractive) 0.01f else 0.04f
         val completionJustFinished = isCompleted && prev?.isCompleted != true
         val shouldEmitUi = completionJustFinished ||
             prev == null ||
             prev.isDownloading != isDownloading ||
-            (now - lastEmit >= FILE_UI_THROTTLE_MS && abs(next.progress - prev.progress) >= 0.04f)
+            (now - lastEmit >= throttleMs && (abs(next.progress - prev.progress) >= minDelta || (isInteractive && now - lastEmit >= 300L)))
 
         if (shouldEmitUi) {
             lastFileEmitMs[file.id] = now
-            scheduleFileStateEmit(immediate = isInteractive && completionJustFinished)
+            scheduleFileStateEmit(immediate = isInteractive && (completionJustFinished || prev?.isDownloading != isDownloading))
+        }
+
+        if (isCompleted || !isDownloading) {
+            activePriorityDownloads.remove(file.id)
         }
 
         if (completionJustFinished && !next.localPath.isNullOrBlank()) {
             val completedPath = next.localPath
             interactiveFileIds.remove(file.id)
+            activePriorityDownloads.remove(file.id)
             senderProfileCache.entries.forEach { entry ->
                 if (entry.value.avatarFileId == file.id) {
                     entry.setValue(entry.value.copy(avatarLocalPath = completedPath))
+                }
+            }
+            _myProfile.update { current ->
+                when {
+                    current == null -> null
+                    current.smallPhotoFileId == file.id && current.bigPhotoFileId == file.id ->
+                        current.copy(smallPhotoLocalPath = completedPath, bigPhotoLocalPath = completedPath)
+                    current.smallPhotoFileId == file.id -> current.copy(smallPhotoLocalPath = completedPath)
+                    current.bigPhotoFileId == file.id -> current.copy(bigPhotoLocalPath = completedPath)
+                    else -> current
                 }
             }
             pendingDbFileUpdates[file.id] = completedPath
@@ -410,6 +474,7 @@ class TelegramIntegrationManager(
                         errorMessage = null
                     )
                 }
+                scope.launch { refreshMyProfile() }
                 syncMainChats()
             }
             is TdApi.AuthorizationStateLoggingOut -> {
@@ -722,32 +787,47 @@ class TelegramIntegrationManager(
         if (priority >= 24 || forceEvenIfCached) {
             interactiveFileIds.add(fileId)
         }
+        val clampedPriority = priority.coerceIn(1, 32)
+        if (clampedPriority >= 30 || forceEvenIfCached) {
+            activePriorityDownloads.add(fileId)
+        } else if (activePriorityDownloads.isNotEmpty() && clampedPriority < 24) {
+            // Defer low-priority prefetches while a user-initiated max-speed download is active
+            return
+        }
         val existing = fileCache[fileId]
         if (!forceEvenIfCached && existing != null) {
             val cachedPath = existing.localPath
             if (existing.isCompleted && !cachedPath.isNullOrBlank() && File(cachedPath).exists()) {
+                activePriorityDownloads.remove(fileId)
                 return
             }
-            if (existing.isDownloading) {
+            if (existing.isDownloading && clampedPriority < 30) {
                 return
             }
         }
 
         val pending = (existing ?: TelegramFileState(fileId)).copy(isDownloading = true, isCompleted = false)
         fileCache[fileId] = pending
-        if (priority >= 20 || forceEvenIfCached) {
-            scheduleFileStateEmit(immediate = forceEvenIfCached)
+        if (lastSpeedSampleMs[fileId] == null) {
+            lastSpeedSampleMs[fileId] = System.currentTimeMillis()
+            lastSpeedBytes[fileId] = pending.downloadedBytes
+        }
+        if (clampedPriority >= 20 || forceEvenIfCached) {
+            scheduleFileStateEmit(immediate = forceEvenIfCached || clampedPriority >= 30)
         }
 
         scope.launch {
             runCatching {
-                val result = activeClient.send(TdApi.DownloadFile(fileId, priority.coerceIn(1, 32), 0L, 0L, false))
+                val result = activeClient.send(TdApi.DownloadFile(fileId, clampedPriority, 0L, 0L, false))
                 handleFileUpdate(result)
             }.onFailure { err ->
                 Log.w(TAG, "DownloadFile failed for id=$fileId", err)
                 interactiveFileIds.remove(fileId)
+                activePriorityDownloads.remove(fileId)
+                lastSpeedSampleMs.remove(fileId)
+                lastSpeedBytes.remove(fileId)
                 fileCache[fileId]?.let { stale ->
-                    fileCache[fileId] = stale.copy(isDownloading = false)
+                    fileCache[fileId] = stale.copy(isDownloading = false, speedBytesPerSec = 0L)
                     scheduleFileStateEmit()
                 }
             }
@@ -760,8 +840,11 @@ class TelegramIntegrationManager(
     fun cancelFileDownload(fileId: Int) {
         if (fileId <= 0) return
         interactiveFileIds.remove(fileId)
+        activePriorityDownloads.remove(fileId)
+        lastSpeedSampleMs.remove(fileId)
+        lastSpeedBytes.remove(fileId)
         fileCache[fileId]?.let { existing ->
-            fileCache[fileId] = existing.copy(isDownloading = false)
+            fileCache[fileId] = existing.copy(isDownloading = false, speedBytesPerSec = 0L)
             scheduleFileStateEmit(immediate = true)
         }
         val activeClient = client ?: return
@@ -877,6 +960,7 @@ class TelegramIntegrationManager(
     }
 
     private fun enqueueChatAvatarPrefetch(chat: TdApi.Chat) {
+        if (activePriorityDownloads.isNotEmpty()) return
         val small = chat.photo?.small ?: return
         val path = TelegramMapper.completedPathOf(small)
         if (path == null && small.id > 0) {
@@ -885,6 +969,7 @@ class TelegramIntegrationManager(
     }
 
     private fun enqueueMessageMediaPrefetch(entity: MessageEntity) {
+        if (activePriorityDownloads.isNotEmpty()) return
         if (entity.senderAvatarFileId > 0 && entity.senderAvatarLocalPath.isNullOrBlank()) {
             requestFileDownload(entity.senderAvatarFileId, priority = 10)
         }
@@ -1189,6 +1274,162 @@ class TelegramIntegrationManager(
         }
     }
 
+    suspend fun refreshMyProfile(): MyTelegramProfile? {
+        val activeClient = client ?: return null
+        val me = runCatching { activeClient.send(TdApi.GetMe()) }.getOrNull() ?: return null
+        val full = runCatching { activeClient.send(TdApi.GetUserFullInfo(me.id)) }.getOrNull()
+        val smallFile = me.profilePhoto?.small
+        val bigFile = me.profilePhoto?.big
+        val smallId = smallFile?.id ?: 0
+        val bigId = bigFile?.id ?: 0
+        val smallPath = TelegramMapper.completedPathOf(smallFile)
+            ?: if (smallId > 0) fileCache[smallId]?.takeIf { it.isCompleted }?.localPath else null
+        val bigPath = TelegramMapper.completedPathOf(bigFile)
+            ?: if (bigId > 0) fileCache[bigId]?.takeIf { it.isCompleted }?.localPath else null
+        if (smallId > 0 && smallPath == null) {
+            requestFileDownload(smallId, priority = 26)
+        }
+        if (bigId > 0 && bigPath == null) {
+            requestFileDownload(bigId, priority = 28)
+        }
+
+        val profile = MyTelegramProfile(
+            userId = me.id,
+            firstName = me.firstName.orEmpty(),
+            lastName = me.lastName.orEmpty(),
+            username = me.usernames?.activeUsernames?.firstOrNull(),
+            phoneNumber = me.phoneNumber.orEmpty(),
+            bio = full?.bio?.text.orEmpty(),
+            birthDay = full?.birthdate?.day,
+            birthMonth = full?.birthdate?.month,
+            birthYear = full?.birthdate?.year?.takeIf { it > 0 },
+            smallPhotoFileId = smallId,
+            smallPhotoLocalPath = smallPath,
+            bigPhotoFileId = bigId,
+            bigPhotoLocalPath = bigPath,
+            isPremium = me.isPremium
+        )
+        _myProfile.value = profile
+        repository.updateTelegramAccountStatus(profile.fullName, "Connected (TDLib)")
+        val phone = me.phoneNumber?.takeIf { it.isNotBlank() } ?: ""
+        if (_state.value.authStep is TelegramAuthStep.Ready) {
+            _state.update { it.copy(authStep = TelegramAuthStep.Ready(profile.fullName, phone)) }
+        }
+        return profile
+    }
+
+    suspend fun updateMyName(firstName: String, lastName: String): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        val first = firstName.trim()
+        val last = lastName.trim()
+        if (first.isEmpty()) return Result.failure(IllegalArgumentException("First name cannot be empty."))
+        return runCatching {
+            activeClient.send(TdApi.SetName(first, last))
+            refreshMyProfile()
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun updateMyBio(bio: String): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.SetBio(bio.trim().take(70)))
+            refreshMyProfile()
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun updateMyBirthdate(day: Int?, month: Int?, year: Int?): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val bd = if (day != null && month != null) {
+                TdApi.Birthdate(day, month, year ?: 0)
+            } else {
+                null
+            }
+            activeClient.send(TdApi.SetBirthdate(bd))
+            refreshMyProfile()
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun updateMyUsername(username: String): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.SetUsername(username.trim().removePrefix("@")))
+            refreshMyProfile()
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun updateMyProfilePhoto(uri: Uri): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        val prepared = copyUriToUploadCache(uri, isPhoto = true).getOrElse { return Result.failure(it) }
+        return runCatching {
+            activeClient.send(
+                TdApi.SetProfilePhoto(
+                    TdApi.InputChatPhotoStatic(TdApi.InputFileLocal(prepared.localPath)),
+                    true
+                )
+            )
+            delay(400L)
+            refreshMyProfile()
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun toggleMessageReaction(
+        tdChatId: Long,
+        tdMessageId: Long,
+        emoji: String,
+        currentlyChosen: Boolean
+    ): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val type = TdApi.ReactionTypeEmoji(emoji)
+            if (currentlyChosen) {
+                activeClient.send(TdApi.RemoveMessageReaction(tdChatId, tdMessageId, type))
+            } else {
+                activeClient.send(TdApi.AddMessageReaction(tdChatId, tdMessageId, type, false, true))
+            }
+            val refreshed = runCatching { activeClient.send(TdApi.GetMessage(tdChatId, tdMessageId)) }.getOrNull()
+            if (refreshed != null) {
+                repository.updateTelegramMessageReactions(
+                    tdChatId,
+                    tdMessageId,
+                    TelegramMapper.extractReactions(refreshed.interactionInfo)
+                )
+            }
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun deleteTelegramMessages(
+        tdChatId: Long,
+        storedMessageIds: List<String>,
+        revokeForAll: Boolean = true
+    ): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        val tdIds = storedMessageIds.mapNotNull { TelegramMapper.extractMessageId(it) }.filter { it > 0L }.toLongArray()
+        return runCatching {
+            if (tdIds.isNotEmpty()) {
+                activeClient.send(TdApi.DeleteMessages(tdChatId, tdIds, revokeForAll))
+            }
+            repository.deleteMessagesByIds(storedMessageIds)
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun markChatRead(tdChatId: Long, messageId: Long) {
+        val activeClient = client
+        if (activeClient != null && messageId > 0L) {
+            runCatching {
+                activeClient.send(TdApi.ViewMessages(tdChatId, longArrayOf(messageId), null, true))
+            }
+        }
+        repository.markConversationRead(TelegramMapper.conversationIdFor(tdChatId))
+    }
+
     private fun hasStartedConversation(lastMessage: TdApi.Message?): Boolean {
         if (lastMessage == null) return false
         if (lastMessage.content is TdApi.MessageContactRegistered) return false
@@ -1220,12 +1461,17 @@ class TelegramIntegrationManager(
         val senderName = TelegramMapper.senderKeyOf(msg.senderId)?.let { senderProfiles[it]?.displayName }
         val preview = TelegramMapper.extractMessagePreview(msg.content)
         val title = chat.title?.takeIf { it.isNotBlank() } ?: "Telegram"
+        val avatarPath = TelegramMapper.completedPathOf(chat.photo?.small)
+            ?: chat.photo?.small?.id?.let { fileCache[it]?.takeIf { st -> st.isCompleted }?.localPath }
         LumaNotificationCenter.postIncomingMessageNotification(
             context = context,
             conversationId = TelegramMapper.conversationIdFor(chat.id),
+            tdChatId = chat.id,
+            tdMessageId = msg.id,
             title = title,
             senderName = senderName,
             body = preview,
+            avatarPath = avatarPath,
             category = category,
             customization = customization
         )
@@ -1250,6 +1496,7 @@ class TelegramIntegrationManager(
     companion object {
         private const val TAG = "OmniChatTelegram"
         private const val FILE_UI_THROTTLE_MS = 180L
+        private const val INTERACTIVE_FILE_UI_THROTTLE_MS = 75L
         private const val FILE_STATE_COALESCE_MS = 90L
         private const val FILE_DB_COALESCE_MS = 130L
         private const val CHAT_UPDATE_COALESCE_MS = 160L
@@ -1257,5 +1504,16 @@ class TelegramIntegrationManager(
         private const val HISTORY_PAGE_SIZE = 60
         private const val MAX_INITIAL_HISTORY_PAGES = 6
         private const val INITIAL_HISTORY_TARGET = 180
+
+        @Volatile
+        private var instance: TelegramIntegrationManager? = null
+
+        fun getInstance(context: Context, repository: OmniChatRepository): TelegramIntegrationManager {
+            return instance ?: synchronized(this) {
+                instance ?: TelegramIntegrationManager(context.applicationContext, repository).also {
+                    instance = it
+                }
+            }
+        }
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.omnichat.app.LumaApplication
+import com.omnichat.app.data.local.dao.DownloadableMediaHit
 import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.ContactEntity
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
@@ -23,6 +24,7 @@ import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.integration.telegram.ChatProfileDetails
 import com.omnichat.app.integration.telegram.DownloadedDeviceFile
+import com.omnichat.app.integration.telegram.MyTelegramProfile
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
 import com.omnichat.app.integration.telegram.TelegramMapper
@@ -127,7 +129,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private val appContext = application.applicationContext
     private val repository = OmniChatRepository.getInstance(appContext)
     private val keystoreCrypto = KeystoreCryptoManager()
-    private val telegramManager = TelegramIntegrationManager(appContext, repository)
+    private val telegramManager = TelegramIntegrationManager.getInstance(appContext, repository)
     private val voicePlayer = TelegramVoicePlayer()
 
     private val pendingFileActions = mutableMapOf<Int, PendingFileAction>()
@@ -175,6 +177,18 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     private val _activeProfileDetails = MutableStateFlow<ChatProfileDetails?>(null)
     val activeProfileDetails: StateFlow<ChatProfileDetails?> = _activeProfileDetails
+
+    private val _profileBusy = MutableStateFlow(false)
+    val profileBusy: StateFlow<Boolean> = _profileBusy
+
+    private val _profileFeedback = MutableStateFlow<String?>(null)
+    val profileFeedback: StateFlow<String?> = _profileFeedback
+
+    val myTelegramProfile: StateFlow<MyTelegramProfile?> = telegramManager.myProfile
+
+    val downloadableMedia: StateFlow<List<DownloadableMediaHit>> = repository
+        .observeDownloadableMedia()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val dataBundle = combine(
         repository.observeActiveConversations(),
@@ -762,6 +776,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun setHapticsEnabled(enabled: Boolean) = repository.setHapticsEnabled(enabled)
     fun setShowTimeInBubbles(enabled: Boolean) = repository.setShowTimeInBubbles(enabled)
     fun setSeparateGroupsChannelsTab(enabled: Boolean) = repository.setSeparateGroupsChannelsTab(enabled)
+    fun setShowProfileTab(enabled: Boolean) = repository.setShowProfileTab(enabled)
     fun setShowDownloadsTab(enabled: Boolean) = repository.setShowDownloadsTab(enabled)
     fun setSaveDownloadsDirectToStorage(enabled: Boolean) = repository.setSaveDownloadsDirectToStorage(enabled)
     fun setHideUnstartedChats(enabled: Boolean) = repository.setHideUnstartedChats(enabled)
@@ -811,9 +826,169 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun clearTelegramError() = telegramManager.clearError()
 
+    fun downloadMediaHit(hit: DownloadableMediaHit) {
+        val fileId = hit.mediaFileId
+        if (fileId <= 0) return
+        val resolvedName = hit.mediaFileName?.takeIf { it.isNotBlank() } ?: run {
+            val type = runCatching { MessageMediaType.valueOf(hit.mediaTypeName) }.getOrDefault(MessageMediaType.DOCUMENT)
+            defaultFileNameForMedia(
+                ChatMediaInfo(type = type, fileId = fileId)
+            )
+        }
+        val localPath = resolveAvailablePath(hit.mediaLocalPath, fileId)
+        if (localPath != null) {
+            exportCompletedFileToTelegramFolder(
+                fileId = fileId,
+                localPath = localPath,
+                fileName = resolvedName,
+                mimeType = hit.mediaMimeType,
+                notifyUser = true
+            )
+        } else {
+            pendingFileActions[fileId] = PendingFileAction.SaveToTelegramFolder(
+                fileName = resolvedName,
+                mimeType = hit.mediaMimeType,
+                notifyUser = true
+            )
+            telegramManager.requestFileDownload(fileId, priority = 32, forceEvenIfCached = true)
+        }
+    }
+
+    fun downloadSelectedMedia(messages: List<ChatMessage>) {
+        var startedCount = 0
+        messages.forEach { msg ->
+            val media = msg.media ?: return@forEach
+            if (media.fileId > 0) {
+                startedCount++
+                val resolvedName = media.fileName?.takeIf { it.isNotBlank() } ?: defaultFileNameForMedia(media)
+                val localPath = resolveAvailablePath(media.localPath, media.fileId)
+                if (localPath != null) {
+                    exportCompletedFileToTelegramFolder(
+                        fileId = media.fileId,
+                        localPath = localPath,
+                        fileName = resolvedName,
+                        mimeType = media.mimeType,
+                        notifyUser = false
+                    )
+                } else {
+                    pendingFileActions[media.fileId] = PendingFileAction.SaveToTelegramFolder(
+                        fileName = resolvedName,
+                        mimeType = media.mimeType,
+                        notifyUser = false
+                    )
+                    telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
+                }
+            }
+        }
+        _statusBanner.value = if (startedCount > 0) {
+            "Saving $startedCount item(s) directly to Downloads/Telegram"
+        } else {
+            "Selected messages have no downloadable media"
+        }
+    }
+
+    fun toggleMessageReaction(conversation: ConversationItem, message: ChatMessage, emoji: String) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        val tdMsgId = TelegramMapper.extractMessageId(message.id) ?: return
+        val currentlyChosen = message.reactions.any { it.emoji == emoji && it.isChosen }
+        viewModelScope.launch {
+            telegramManager.toggleMessageReaction(tdChatId, tdMsgId, emoji, currentlyChosen)
+                .onFailure { err ->
+                    _statusBanner.value = err.message ?: "Unable to update reaction"
+                }
+        }
+    }
+
+    fun deleteSelectedMessages(
+        conversation: ConversationItem,
+        messages: List<ChatMessage>,
+        revokeForAll: Boolean = true
+    ) {
+        if (messages.isEmpty()) return
+        val ids = messages.map { it.id }
+        val tdChatId = TelegramMapper.extractChatId(conversation.id)
+        viewModelScope.launch {
+            if (tdChatId != null) {
+                telegramManager.deleteTelegramMessages(tdChatId, ids, revokeForAll)
+                    .onSuccess {
+                        _statusBanner.value = "Deleted ${ids.size} message(s)"
+                    }
+                    .onFailure { err ->
+                        _statusBanner.value = err.message ?: "Failed to delete messages"
+                    }
+            } else {
+                repository.deleteMessagesByIds(ids)
+                _statusBanner.value = "Deleted ${ids.size} message(s)"
+            }
+        }
+    }
+
+    fun refreshMyProfile() {
+        viewModelScope.launch {
+            _profileBusy.value = true
+            telegramManager.refreshMyProfile()
+            _profileBusy.value = false
+        }
+    }
+
+    fun updateMyProfileName(firstName: String, lastName: String) {
+        viewModelScope.launch {
+            _profileBusy.value = true
+            telegramManager.updateMyName(firstName, lastName)
+                .onSuccess { _profileFeedback.value = "Profile name updated" }
+                .onFailure { _profileFeedback.value = it.message ?: "Failed to update name" }
+            _profileBusy.value = false
+        }
+    }
+
+    fun updateMyProfileBio(bio: String) {
+        viewModelScope.launch {
+            _profileBusy.value = true
+            telegramManager.updateMyBio(bio)
+                .onSuccess { _profileFeedback.value = "Bio updated" }
+                .onFailure { _profileFeedback.value = it.message ?: "Failed to update bio" }
+            _profileBusy.value = false
+        }
+    }
+
+    fun updateMyProfileUsername(username: String) {
+        viewModelScope.launch {
+            _profileBusy.value = true
+            telegramManager.updateMyUsername(username)
+                .onSuccess { _profileFeedback.value = "Username updated" }
+                .onFailure { _profileFeedback.value = it.message ?: "Failed to update username" }
+            _profileBusy.value = false
+        }
+    }
+
+    fun updateMyProfileBirthdate(day: Int?, month: Int?, year: Int?) {
+        viewModelScope.launch {
+            _profileBusy.value = true
+            telegramManager.updateMyBirthdate(day, month, year)
+                .onSuccess {
+                    _profileFeedback.value = if (day != null) "Date of birth updated" else "Date of birth cleared"
+                }
+                .onFailure { _profileFeedback.value = it.message ?: "Failed to update date of birth" }
+            _profileBusy.value = false
+        }
+    }
+
+    fun updateMyProfilePhoto(uri: Uri) {
+        viewModelScope.launch {
+            _profileBusy.value = true
+            telegramManager.updateMyProfilePhoto(uri)
+                .onSuccess { _profileFeedback.value = "Profile photo updated" }
+                .onFailure { _profileFeedback.value = it.message ?: "Failed to update profile photo" }
+            _profileBusy.value = false
+        }
+    }
+
+    fun clearProfileFeedback() {
+        _profileFeedback.value = null
+    }
+
     override fun onCleared() {
         voicePlayer.release()
-        telegramManager.shutdownClient()
         super.onCleared()
     }
 }

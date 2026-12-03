@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -83,6 +84,7 @@ import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.theme.Ios18ActionSheet
+import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18SheetAction
 import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatTheme
@@ -121,6 +123,9 @@ fun ChatScreen(
     onToggleVoiceOrAudio: (ChatMessage) -> Unit = {},
     onLoadOlderMessages: (ChatMessage?, Boolean) -> Unit = { _, _ -> },
     onRetryFailedMessage: (ChatMessage) -> Unit = {},
+    onToggleReaction: (ChatMessage, String) -> Unit = { _, _ -> },
+    onDownloadSelectedMedia: (List<ChatMessage>) -> Unit = {},
+    onDeleteMessages: (List<ChatMessage>, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     if (conversation == null) {
@@ -151,7 +156,14 @@ fun ChatScreen(
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var zoomedPhotoMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var actionTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeleteMessages by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    val isMultiSelectMode = selectedMessageIds.isNotEmpty()
     val context = LocalContext.current
+
+    BackHandler(enabled = isMultiSelectMode) {
+        selectedMessageIds = emptySet()
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -424,39 +436,96 @@ fun ChatScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            ChatTopBar(
-                conversation = conversation,
-                isChatScrolled = isChatScrolled,
-                onBackClick = onBackClick,
-                onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
-                onTogglePin = onTogglePin,
-                onScheduleReminderClick = { showReminderDialog = true },
-                onToggleArchive = onToggleArchive
-            )
+            if (isMultiSelectMode) {
+                MultiSelectTopBar(
+                    selectedCount = selectedMessageIds.size,
+                    allSelected = resolvedRows.isNotEmpty() && selectedMessageIds.size >= resolvedRows.size,
+                    onCancel = { selectedMessageIds = emptySet() },
+                    onSelectAllToggle = {
+                        selectedMessageIds = if (selectedMessageIds.size >= resolvedRows.size) {
+                            emptySet()
+                        } else {
+                            resolvedRows.map { it.message.id }.toSet()
+                        }
+                    }
+                )
+            } else {
+                ChatTopBar(
+                    conversation = conversation,
+                    isChatScrolled = isChatScrolled,
+                    onBackClick = onBackClick,
+                    onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
+                    onTogglePin = onTogglePin,
+                    onScheduleReminderClick = { showReminderDialog = true },
+                    onToggleArchive = onToggleArchive
+                )
+            }
         },
         bottomBar = {
-            Column {
-                replyingToMessage?.let { target ->
-                    ReplyQuoteBar(
-                        replyMessage = target,
-                        onDismiss = { replyingToMessage = null }
+            if (isMultiSelectMode) {
+                val selectedMessages = remember(resolvedRows, selectedMessageIds) {
+                    resolvedRows.map { it.message }.filter { selectedMessageIds.contains(it.id) }
+                }
+                val hasText = selectedMessages.any { it.text.isNotBlank() }
+                val hasMedia = selectedMessages.any { (it.media?.fileId ?: 0) > 0 }
+                MultiSelectBottomBar(
+                    hasText = hasText,
+                    hasMedia = hasMedia,
+                    onCopy = {
+                        val combinedText = selectedMessages
+                            .mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
+                            .joinToString("\n\n")
+                        if (combinedText.isNotBlank()) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Luma messages", combinedText))
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Copied ${selectedMessages.size} message(s)")
+                            }
+                        }
+                        selectedMessageIds = emptySet()
+                    },
+                    onSaveBookmarks = {
+                        selectedMessages.forEach { msg ->
+                            if (!savedMessageIds.contains(msg.id)) {
+                                onToggleSaveMessage(msg)
+                            }
+                        }
+                        selectedMessageIds = emptySet()
+                    },
+                    onDownloadMedia = {
+                        onDownloadSelectedMedia(selectedMessages)
+                        selectedMessageIds = emptySet()
+                    },
+                    onDelete = {
+                        if (selectedMessages.isNotEmpty()) {
+                            pendingDeleteMessages = selectedMessages
+                        }
+                    }
+                )
+            } else {
+                Column {
+                    replyingToMessage?.let { target ->
+                        ReplyQuoteBar(
+                            replyMessage = target,
+                            onDismiss = { replyingToMessage = null }
+                        )
+                    }
+                    MessageComposer(
+                        draftText = draftText,
+                        placeholderText = "Message",
+                        onDraftChange = { draftText = it },
+                        onSendClick = {
+                            val textToSend = draftText.trim()
+                            if (textToSend.isNotEmpty()) {
+                                val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
+                                onSendMessage(textToSend, replyId)
+                                draftText = ""
+                                replyingToMessage = null
+                            }
+                        },
+                        onAttachmentClick = { showAttachmentSheet = true }
                     )
                 }
-                MessageComposer(
-                    draftText = draftText,
-                    placeholderText = "Message",
-                    onDraftChange = { draftText = it },
-                    onSendClick = {
-                        val textToSend = draftText.trim()
-                        if (textToSend.isNotEmpty()) {
-                            val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
-                            onSendMessage(textToSend, replyId)
-                            draftText = ""
-                            replyingToMessage = null
-                        }
-                    },
-                    onAttachmentClick = { showAttachmentSheet = true }
-                )
             }
         }
     ) { innerPadding ->
@@ -564,6 +633,16 @@ fun ChatScreen(
                             isMediaSavedToDownloads = media != null && media.fileId > 0 && savedDownloadFileIds.contains(media.fileId),
                             precomputedSenderDisplay = row.senderDisplay,
                             precomputedSenderInitials = row.senderInitials,
+                            isMultiSelectMode = isMultiSelectMode,
+                            isSelected = selectedMessageIds.contains(message.id),
+                            onToggleSelect = {
+                                selectedMessageIds = if (selectedMessageIds.contains(message.id)) {
+                                    selectedMessageIds - message.id
+                                } else {
+                                    selectedMessageIds + message.id
+                                }
+                            },
+                            onReactionClick = { emoji -> onToggleReaction(message, emoji) },
                             onPhotoClick = { clicked ->
                                 clicked.media?.fileId?.takeIf { it > 0 }?.let { onRequestDownload(it) }
                                 zoomedPhotoMessage = clicked
@@ -663,6 +742,12 @@ fun ChatScreen(
                     )
                 )
             }
+            add(
+                Ios18SheetAction(
+                    label = "Select Multiple",
+                    onClick = { selectedMessageIds = setOf(target.id) }
+                )
+            )
             if (targetMedia != null && targetMedia.fileId > 0) {
                 add(
                     Ios18SheetAction(
@@ -701,12 +786,50 @@ fun ChatScreen(
                     )
                 )
             }
+            add(
+                Ios18SheetAction(
+                    label = "Delete Message",
+                    isDestructive = true,
+                    onClick = { pendingDeleteMessages = listOf(target) }
+                )
+            )
+        }
+        val chosenReactions = remember(target.reactions) {
+            target.reactions.filter { it.isChosen }.map { it.emoji }.toSet()
         }
         Ios18ActionSheet(
             title = target.timestamp,
             subtitle = previewTitle,
             actions = actions,
+            headerContent = if (canReply) {
+                {
+                    Ios18ReactionBar(
+                        chosenEmojis = chosenReactions,
+                        onSelectEmoji = { emoji ->
+                            onToggleReaction(target, emoji)
+                            actionTargetMessage = null
+                        }
+                    )
+                }
+            } else {
+                null
+            },
             onDismiss = { actionTargetMessage = null }
+        )
+    }
+
+    pendingDeleteMessages?.let { targets ->
+        Ios18AlertDialog(
+            title = if (targets.size == 1) "Delete Message?" else "Delete ${targets.size} Messages?",
+            message = "Delete selected message(s) from this chat on Telegram?",
+            confirmLabel = "Delete for Everyone",
+            isDestructive = true,
+            onDismiss = { pendingDeleteMessages = null },
+            onConfirm = {
+                onDeleteMessages(targets, true)
+                selectedMessageIds = selectedMessageIds - targets.map { it.id }.toSet()
+                pendingDeleteMessages = null
+            }
         )
     }
 

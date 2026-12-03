@@ -75,7 +75,8 @@ data class MessageEntity(
     val mediaDurationSecs: Int = 0,
     val senderName: String? = null,
     val senderAvatarFileId: Int = 0,
-    val senderAvatarLocalPath: String? = null
+    val senderAvatarLocalPath: String? = null,
+    val reactionsJson: String? = null
 )
 
 /**

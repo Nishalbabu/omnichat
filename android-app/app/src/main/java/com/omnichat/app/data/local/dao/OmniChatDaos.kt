@@ -62,6 +62,19 @@ interface ConversationDao {
     suspend fun deleteAll()
 }
 
+data class DownloadableMediaHit(
+    val messageId: String,
+    val conversationId: String,
+    val contactName: String,
+    val mediaTypeName: String,
+    val mediaFileId: Int,
+    val mediaLocalPath: String?,
+    val mediaFileName: String?,
+    val mediaMimeType: String?,
+    val mediaSizeBytes: Long,
+    val sortTimestampMillis: Long
+)
+
 data class MessageSearchHit(
     val messageId: String,
     val conversationId: String,
@@ -151,6 +164,34 @@ interface MessageDao {
 
     @Query("UPDATE messages SET senderAvatarLocalPath = :localPath WHERE senderAvatarFileId = :fileId AND :fileId > 0")
     suspend fun updateSenderAvatarLocalPath(fileId: Int, localPath: String)
+
+    @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE id = :messageId")
+    suspend fun updateReactions(messageId: String, reactionsJson: String?)
+
+    @Query("DELETE FROM messages WHERE id IN (:messageIds)")
+    suspend fun deleteByIds(messageIds: List<String>)
+
+    @Query(
+        """
+        SELECT m.id AS messageId,
+               m.conversationId AS conversationId,
+               c.contactName AS contactName,
+               m.mediaTypeName AS mediaTypeName,
+               m.mediaFileId AS mediaFileId,
+               m.mediaLocalPath AS mediaLocalPath,
+               m.mediaFileName AS mediaFileName,
+               m.mediaMimeType AS mediaMimeType,
+               m.mediaSizeBytes AS mediaSizeBytes,
+               m.sortTimestampMillis AS sortTimestampMillis
+        FROM messages m
+        INNER JOIN conversations c ON c.id = m.conversationId
+        WHERE m.mediaFileId > 0
+          AND m.mediaTypeName IN ('DOCUMENT', 'VIDEO', 'AUDIO', 'PHOTO')
+        ORDER BY m.sortTimestampMillis DESC
+        LIMIT 150
+        """
+    )
+    fun observeDownloadableMedia(): Flow<List<DownloadableMediaHit>>
 
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND isOutgoing = 1 AND deliveryStatusName = 'SENT'")
     suspend fun getSentOutgoingMessages(conversationId: String): List<MessageEntity>

@@ -7,6 +7,8 @@ import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.MessageReactionItem
+import com.omnichat.app.ui.chat.encodeReactions
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
@@ -66,13 +68,38 @@ data class ChatProfileDetails(
 )
 
 @Immutable
+data class MyTelegramProfile(
+    val userId: Long,
+    val firstName: String,
+    val lastName: String,
+    val username: String? = null,
+    val phoneNumber: String = "",
+    val bio: String = "",
+    val birthDay: Int? = null,
+    val birthMonth: Int? = null,
+    val birthYear: Int? = null,
+    val smallPhotoFileId: Int = 0,
+    val smallPhotoLocalPath: String? = null,
+    val bigPhotoFileId: Int = 0,
+    val bigPhotoLocalPath: String? = null,
+    val isPremium: Boolean = false
+) {
+    val fullName: String
+        get() = listOfNotNull(
+            firstName.takeIf { it.isNotBlank() },
+            lastName.takeIf { it.isNotBlank() }
+        ).joinToString(" ").ifEmpty { "Telegram Account" }
+}
+
+@Immutable
 data class TelegramFileState(
     val fileId: Int,
     val localPath: String? = null,
     val isDownloading: Boolean = false,
     val isCompleted: Boolean = false,
     val downloadedBytes: Long = 0L,
-    val expectedBytes: Long = 0L
+    val expectedBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L
 ) {
     val progress: Float
         get() = if (expectedBytes > 0L) {
@@ -91,6 +118,8 @@ object TelegramMapper {
     private const val TG_MSG_PREFIX = "tg_msg_"
 
     fun conversationIdFor(tdChatId: Long): String = "$TG_PREFIX$tdChatId"
+
+    fun messageIdFor(tdChatId: Long, tdMessageId: Long): String = "$TG_MSG_PREFIX${tdChatId}_${tdMessageId}"
 
     fun extractChatId(conversationId: String): Long? {
         if (!conversationId.startsWith(TG_PREFIX)) return null
@@ -370,8 +399,24 @@ object TelegramMapper {
             mediaDurationSecs = media?.durationSecs ?: 0,
             senderName = senderProfile?.displayName,
             senderAvatarFileId = senderProfile?.avatarFileId ?: 0,
-            senderAvatarLocalPath = senderProfile?.avatarLocalPath
+            senderAvatarLocalPath = senderProfile?.avatarLocalPath,
+            reactionsJson = extractReactions(message.interactionInfo)
         )
+    }
+
+    fun extractReactions(interactionInfo: TdApi.MessageInteractionInfo?): String? {
+        val raw = interactionInfo?.reactions?.reactions ?: return null
+        val mapped = raw.mapNotNull { reaction ->
+            val emoji = (reaction.type as? TdApi.ReactionTypeEmoji)?.emoji?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            if (reaction.totalCount <= 0) return@mapNotNull null
+            MessageReactionItem(
+                emoji = emoji,
+                count = reaction.totalCount,
+                isChosen = reaction.isChosen
+            )
+        }
+        return encodeReactions(mapped)
     }
 
     fun senderKeyOf(sender: TdApi.MessageSender?): String? = when (sender) {

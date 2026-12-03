@@ -10,6 +10,8 @@ import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.decodeReactions
+import com.omnichat.app.ui.chat.encodeReactions
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
@@ -112,7 +114,8 @@ fun MessageEntity.toUiModel(): ChatMessage {
         media = media,
         senderName = senderName,
         senderAvatarFileId = senderAvatarFileId,
-        senderAvatarLocalPath = senderAvatarLocalPath
+        senderAvatarLocalPath = senderAvatarLocalPath,
+        reactions = decodeReactions(reactionsJson)
     )
 }
 
@@ -137,7 +140,8 @@ fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     mediaDurationSecs = media?.durationSecs ?: 0,
     senderName = senderName,
     senderAvatarFileId = senderAvatarFileId,
-    senderAvatarLocalPath = senderAvatarLocalPath
+    senderAvatarLocalPath = senderAvatarLocalPath,
+    reactionsJson = encodeReactions(reactions)
 )
 
 /**
