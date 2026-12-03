@@ -143,6 +143,9 @@ interface MessageDao {
     @Query("UPDATE messages SET mediaLocalPath = :localPath WHERE mediaFileId = :fileId AND :fileId > 0")
     suspend fun updateMediaLocalPath(fileId: Int, localPath: String)
 
+    @Query("UPDATE messages SET mediaLocalPath = NULL WHERE mediaFileId = :fileId AND :fileId > 0")
+    suspend fun clearMediaLocalPath(fileId: Int)
+
     @Query("UPDATE messages SET mediaPreviewLocalPath = :localPath WHERE mediaPreviewFileId = :fileId AND :fileId > 0")
     suspend fun updateMediaPreviewLocalPath(fileId: Int, localPath: String)
 

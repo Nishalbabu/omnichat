@@ -16,6 +16,7 @@ import com.omnichat.app.data.preferences.AppPreferences
 import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramMediaDecoder
@@ -71,6 +72,18 @@ class OmniChatRepository(
     fun setShowGroupAvatars(enabled: Boolean) = prefs.setShowGroupAvatars(enabled)
     fun setHapticsEnabled(enabled: Boolean) = prefs.setHapticsEnabled(enabled)
     fun setShowTimeInBubbles(enabled: Boolean) = prefs.setShowTimeInBubbles(enabled)
+    fun setSeparateGroupsChannelsTab(enabled: Boolean) = prefs.setSeparateGroupsChannelsTab(enabled)
+    fun setShowDownloadsTab(enabled: Boolean) = prefs.setShowDownloadsTab(enabled)
+    fun setSaveDownloadsDirectToStorage(enabled: Boolean) = prefs.setSaveDownloadsDirectToStorage(enabled)
+    fun setHideUnstartedChats(enabled: Boolean) = prefs.setHideUnstartedChats(enabled)
+    fun setAnimateDpOnChatScroll(enabled: Boolean) = prefs.setAnimateDpOnChatScroll(enabled)
+    fun setShowChatBackLabel(enabled: Boolean) = prefs.setShowChatBackLabel(enabled)
+    fun setHighQualityProfilePreview(enabled: Boolean) = prefs.setHighQualityProfilePreview(enabled)
+    fun setNotifyPersonal(enabled: Boolean) = prefs.setNotifyPersonal(enabled)
+    fun setNotifyGroups(enabled: Boolean) = prefs.setNotifyGroups(enabled)
+    fun setNotifyChannels(enabled: Boolean) = prefs.setNotifyChannels(enabled)
+    fun setInAppNotificationSound(enabled: Boolean) = prefs.setInAppNotificationSound(enabled)
+    fun setInAppTone(tone: LumaInAppTone) = prefs.setInAppTone(tone)
     fun resetCustomization() = prefs.resetCustomization()
 
     fun observeActiveConversations(): Flow<List<ConversationEntity>> =
@@ -383,6 +396,11 @@ class OmniChatRepository(
                 }
             }
         }
+    }
+
+    suspend fun clearTelegramMediaCachePath(fileId: Int) {
+        if (fileId <= 0) return
+        messageDao.clearMediaLocalPath(fileId)
     }
 
     suspend fun markTelegramOutboxRead(chatId: Long, lastReadOutboxMessageId: Long) {

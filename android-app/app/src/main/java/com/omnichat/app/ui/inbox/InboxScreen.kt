@@ -70,9 +70,11 @@ fun InboxScreen(
     connectionLabel: String,
     isSyncing: Boolean,
     hasLoadedInitialData: Boolean = true,
+    showCategoryFilters: Boolean = true,
     onSearchQueryChange: (String) -> Unit,
     onFilterSelected: (InboxFilter) -> Unit,
     onConversationClick: (ConversationItem) -> Unit,
+    onAvatarClick: ((ConversationItem) -> Unit)? = null,
     onTogglePin: (String) -> Unit,
     onUnifiedSearchClick: () -> Unit,
     onSyncClick: () -> Unit,
@@ -163,9 +165,17 @@ fun InboxScreen(
                             onQueryChange = onSearchQueryChange
                         )
 
+                        val filterItems = remember(showCategoryFilters) {
+                            if (showCategoryFilters) {
+                                InboxFilter.entries
+                            } else {
+                                listOf(InboxFilter.ALL, InboxFilter.UNREAD)
+                            }
+                        }
+                        val activeFilter = if (selectedFilter in filterItems) selectedFilter else InboxFilter.ALL
                         Ios18SegmentedControl(
-                            items = InboxFilter.entries,
-                            selectedItem = selectedFilter,
+                            items = filterItems,
+                            selectedItem = activeFilter,
                             labelOf = { filter ->
                                 val count = filterCounts[filter] ?: 0
                                 if (count > 0 && filter != InboxFilter.ALL) {
@@ -255,6 +265,7 @@ fun InboxScreen(
                             ConversationCard(
                                 conversation = conversation,
                                 onClick = { onConversationClick(conversation) },
+                                onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
                                 onTogglePin = { onTogglePin(conversation.id) },
                                 onLongPress = { actionTarget = conversation }
                             )

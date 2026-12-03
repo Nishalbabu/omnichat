@@ -81,11 +81,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
 
+enum class LumaTabVectorGlyph {
+    NONE,
+    GROUPS_CHANNELS,
+    DOWNLOADS
+}
+
 data class IosTabDestination(
     val route: String,
     val label: String,
     val icon: ImageVector,
-    val badgeCount: Int = 0
+    val badgeCount: Int = 0,
+    val customGlyph: LumaTabVectorGlyph = LumaTabVectorGlyph.NONE
 )
 
 /**
@@ -189,17 +196,31 @@ fun Ios18FloatingTabBar(
                             verticalArrangement = Arrangement.Center
                         ) {
                             Box(contentAlignment = Alignment.TopEnd) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                    tint = tint,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
-                                        }
-                                )
+                                val glyphModifier = Modifier.graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                                when (tab.customGlyph) {
+                                    LumaTabVectorGlyph.GROUPS_CHANNELS -> IosGroupsIcon(
+                                        tint = tint,
+                                        size = 22.dp,
+                                        modifier = glyphModifier
+                                    )
+                                    LumaTabVectorGlyph.DOWNLOADS -> IosDownloadIcon(
+                                        tint = tint,
+                                        size = 21.dp,
+                                        withTray = true,
+                                        modifier = glyphModifier
+                                    )
+                                    LumaTabVectorGlyph.NONE -> Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        tint = tint,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .then(glyphModifier)
+                                    )
+                                }
                                 if (tab.badgeCount > 0) {
                                     Box(
                                         modifier = Modifier
@@ -806,9 +827,10 @@ fun Ios18AlertDialog(
 fun IosDownloadIcon(
     tint: Color,
     size: Dp = 19.dp,
-    withTray: Boolean = false
+    withTray: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = Modifier.size(size)) {
+    Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
         val strokeWidth = w * 0.11f
@@ -834,6 +856,54 @@ fun IosDownloadIcon(
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round
             )
+        )
+    }
+}
+
+/**
+ * Clean dual-silhouette vector glyph representing Groups & Channels in the floating tab bar.
+ */
+@Composable
+fun IosGroupsIcon(
+    tint: Color,
+    size: Dp = 22.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val strokeW = w * 0.085f
+        // Primary user head & shoulders
+        drawCircle(
+            color = tint,
+            radius = w * 0.16f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.38f, h * 0.34f),
+            style = Stroke(width = strokeW)
+        )
+        val primaryShoulders = Path().apply {
+            moveTo(w * 0.13f, h * 0.82f)
+            cubicTo(w * 0.15f, h * 0.59f, w * 0.61f, h * 0.59f, w * 0.63f, h * 0.82f)
+        }
+        drawPath(
+            path = primaryShoulders,
+            color = tint,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        // Secondary user offset right
+        drawCircle(
+            color = tint,
+            radius = w * 0.125f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.71f, h * 0.38f),
+            style = Stroke(width = strokeW * 0.92f)
+        )
+        val secondaryShoulders = Path().apply {
+            moveTo(w * 0.68f, h * 0.62f)
+            cubicTo(w * 0.82f, h * 0.64f, w * 0.89f, h * 0.72f, w * 0.90f, h * 0.82f)
+        }
+        drawPath(
+            path = secondaryShoulders,
+            color = tint,
+            style = Stroke(width = strokeW * 0.92f, cap = StrokeCap.Round)
         )
     }
 }

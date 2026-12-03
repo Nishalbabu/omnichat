@@ -4,9 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import com.omnichat.app.LumaApplication
 import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.data.repository.TelegramChatUpsertEntry
+import com.omnichat.app.notifications.LumaNotificationCenter
 import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.inbox.ConversationCategory
 import io.github.tdlibandroid.ktx.TdClient
@@ -59,6 +61,7 @@ class TelegramIntegrationManager(
     private val interactiveFileIds = ConcurrentHashMap.newKeySet<Int>()
     private val pendingDbFileUpdates = ConcurrentHashMap<Int, String>()
     private val pendingChatLastUpdates = ConcurrentHashMap<Long, TdApi.Message?>()
+    private val seenAlertMessageIds = ConcurrentHashMap.newKeySet<Long>()
 
     @Volatile
     private var activeOpenChatId: Long? = null
@@ -184,8 +187,14 @@ class TelegramIntegrationManager(
             }
             is TdApi.UpdateNewMessage -> {
                 if (_state.value.authStep is TelegramAuthStep.Ready) {
-                    if (update.message.chatId == activeOpenChatId) {
-                        val msg = update.message
+                    val msg = update.message
+                    if (!msg.isOutgoing && !isBulkSyncingChats) {
+                        val msgMillis = msg.date.toLong() * 1000L
+                        if (msgMillis >= System.currentTimeMillis() - 90_000L && seenAlertMessageIds.add(msg.id)) {
+                            scope.launch { dispatchIncomingMessageAlert(tdClient, msg) }
+                        }
+                    }
+                    if (msg.chatId == activeOpenChatId) {
                         scope.launch {
                             val chat = runCatching { tdClient.send(TdApi.GetChat(msg.chatId)) }.getOrNull()
                             if (chat != null) {
@@ -207,7 +216,7 @@ class TelegramIntegrationManager(
                             }
                         }
                     } else if (!isBulkSyncingChats) {
-                        enqueueCoalescedChatUpdate(tdClient, update.message.chatId, update.message)
+                        enqueueCoalescedChatUpdate(tdClient, msg.chatId, msg)
                     }
                 }
             }
@@ -234,13 +243,18 @@ class TelegramIntegrationManager(
             val entries = ArrayList<TelegramChatUpsertEntry>(snapshot.size)
             val prefetched = ArrayList<TdApi.Chat>(snapshot.size)
             snapshot.entries.chunked(8).forEach { chunk ->
+                val hideUnstarted = repository.customization.value.hideUnstartedChats
                 val resolved = coroutineScope {
                     chunk.map { (cId, msg) ->
                         async {
                             val chat = runCatching { tdClient.send(TdApi.GetChat(cId)) }.getOrNull() ?: return@async null
+                            val effectiveLast = msg ?: chat.lastMessage
+                            if (hideUnstarted && !hasStartedConversation(effectiveLast)) {
+                                return@async null
+                            }
                             recordChatType(chat)
                             lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
-                            val latestMsg = msg ?: chat.lastMessage
+                            val latestMsg = effectiveLast
                             val senderProfile = if (latestMsg != null && groupChatIds.contains(chat.id)) {
                                 val profiles = resolveGroupSenderProfiles(tdClient, chat.id, listOf(latestMsg))
                                 TelegramMapper.senderKeyOf(latestMsg.senderId)?.let { profiles[it] }
@@ -510,10 +524,14 @@ class TelegramIntegrationManager(
                                 async { runCatching { activeClient.send(TdApi.GetChat(chatId)) }.getOrNull() }
                             }.awaitAll().filterNotNull()
                         }
+                        val hideUnstarted = repository.customization.value.hideUnstartedChats
                         chunkChats.forEach { chat ->
+                            val lastMsg = chat.lastMessage
+                            if (hideUnstarted && !hasStartedConversation(lastMsg)) {
+                                return@forEach
+                            }
                             recordChatType(chat)
                             lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
-                            val lastMsg = chat.lastMessage
                             val cachedProfile = if (lastMsg != null && groupChatIds.contains(chat.id)) {
                                 TelegramMapper.senderKeyOf(lastMsg.senderId)?.let { senderProfileCache[it] }
                             } else {
@@ -1007,6 +1025,7 @@ class TelegramIntegrationManager(
             interactiveFileIds.clear()
             pendingDbFileUpdates.clear()
             pendingChatLastUpdates.clear()
+            seenAlertMessageIds.clear()
             isBulkSyncingChats = false
             fileDbFlushJob?.cancel()
             fileStateFlushJob?.cancel()
@@ -1024,6 +1043,192 @@ class TelegramIntegrationManager(
             refreshCredentialStatus()
             _state.update { it.copy(isBusy = false) }
         }
+    }
+
+    /**
+     * Removes a completed download from TDLib's internal app cache (`DeleteFile`) once saved directly
+     * to device storage (`Downloads/Telegram`) so downloaded files do not sit twice on disk.
+     */
+    suspend fun purgeCachedFile(fileId: Int) {
+        if (fileId <= 0) return
+        pendingDbFileUpdates.remove(fileId)
+        fileCache[fileId]?.let { prev ->
+            fileCache[fileId] = prev.copy(
+                localPath = null,
+                isDownloading = false,
+                isCompleted = false
+            )
+            scheduleFileStateEmit(immediate = true)
+        }
+        repository.clearTelegramMediaCachePath(fileId)
+        runCatching { client?.send(TdApi.DeleteFile(fileId)) }
+    }
+
+    /**
+     * Loads full HD profile photo metadata + bio/username/member count for [tdChatId] from TDLib.
+     */
+    suspend fun fetchChatProfileDetails(tdChatId: Long): ChatProfileDetails? {
+        val activeClient = client ?: return null
+        val chat = runCatching { activeClient.send(TdApi.GetChat(tdChatId)) }.getOrNull() ?: return null
+        val category = TelegramMapper.mapChatCategory(chat.type)
+        val smallFile = chat.photo?.small
+        val bigFile = chat.photo?.big
+        val smallPath = TelegramMapper.completedPathOf(smallFile)
+            ?: smallFile?.id?.let { fileCache[it]?.takeIf { st -> st.isCompleted }?.localPath }
+        val bigId = bigFile?.id ?: 0
+        val bigPath = TelegramMapper.completedPathOf(bigFile)
+            ?: if (bigId > 0) fileCache[bigId]?.takeIf { it.isCompleted }?.localPath else null
+        if (bigId > 0 && bigPath == null) {
+            requestFileDownload(bigId, priority = 32, forceEvenIfCached = true)
+        }
+
+        var username: String? = null
+        var phone: String? = null
+        var bioOrDesc: String? = null
+        var memberCount: Int? = null
+        var tdUserId: Long? = null
+        var canBeCalled = false
+        var supportsVideo = false
+        var subtitle = when (category) {
+            ConversationCategory.PERSONAL -> "Personal Chat"
+            ConversationCategory.GROUPS -> "Group Chat"
+            ConversationCategory.WORK -> "Channel"
+        }
+
+        when (val type = chat.type) {
+            is TdApi.ChatTypePrivate -> {
+                tdUserId = type.userId
+                val user = runCatching { activeClient.send(TdApi.GetUser(type.userId)) }.getOrNull()
+                val full = runCatching { activeClient.send(TdApi.GetUserFullInfo(type.userId)) }.getOrNull()
+                username = user?.usernames?.activeUsernames?.firstOrNull()
+                phone = user?.phoneNumber?.takeIf { it.isNotBlank() }
+                bioOrDesc = full?.bio?.text?.takeIf { it.isNotBlank() }
+                canBeCalled = full?.canBeCalled == true
+                supportsVideo = full?.supportsVideoCalls == true
+                subtitle = when (user?.status) {
+                    is TdApi.UserStatusOnline -> "Online"
+                    is TdApi.UserStatusRecently -> "Last seen recently"
+                    else -> username?.let { "@$it" } ?: "Telegram"
+                }
+            }
+            is TdApi.ChatTypeSecret -> {
+                tdUserId = type.userId
+                val user = runCatching { activeClient.send(TdApi.GetUser(type.userId)) }.getOrNull()
+                val full = runCatching { activeClient.send(TdApi.GetUserFullInfo(type.userId)) }.getOrNull()
+                username = user?.usernames?.activeUsernames?.firstOrNull()
+                phone = user?.phoneNumber?.takeIf { it.isNotBlank() }
+                bioOrDesc = full?.bio?.text?.takeIf { it.isNotBlank() }
+                canBeCalled = full?.canBeCalled == true
+                supportsVideo = full?.supportsVideoCalls == true
+                subtitle = "Secret Chat"
+            }
+            is TdApi.ChatTypeSupergroup -> {
+                val sg = runCatching { activeClient.send(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
+                val full = runCatching { activeClient.send(TdApi.GetSupergroupFullInfo(type.supergroupId)) }.getOrNull()
+                username = sg?.usernames?.activeUsernames?.firstOrNull()
+                memberCount = (full?.memberCount ?: sg?.memberCount ?: 0).takeIf { it > 0 }
+                bioOrDesc = full?.description?.takeIf { it.isNotBlank() }
+                val labelKind = if (type.isChannel) "subscribers" else "members"
+                subtitle = memberCount?.let { "$it $labelKind" } ?: if (type.isChannel) "Channel" else "Group"
+            }
+            is TdApi.ChatTypeBasicGroup -> {
+                val bg = runCatching { activeClient.send(TdApi.GetBasicGroup(type.basicGroupId)) }.getOrNull()
+                val full = runCatching { activeClient.send(TdApi.GetBasicGroupFullInfo(type.basicGroupId)) }.getOrNull()
+                memberCount = (bg?.memberCount ?: 0).takeIf { it > 0 }
+                bioOrDesc = full?.description?.takeIf { it.isNotBlank() }
+                subtitle = memberCount?.let { "$it members" } ?: "Group Chat"
+            }
+        }
+
+        val isMuted = (chat.notificationSettings?.muteFor ?: 0) > 0
+        return ChatProfileDetails(
+            conversationId = TelegramMapper.conversationIdFor(chat.id),
+            tdChatId = chat.id,
+            title = chat.title?.takeIf { it.isNotBlank() } ?: "Telegram Chat",
+            subtitle = subtitle,
+            category = category,
+            username = username,
+            phoneNumber = phone,
+            bioOrDescription = bioOrDesc,
+            memberCount = memberCount,
+            smallPhotoPath = smallPath,
+            bigPhotoFileId = bigId,
+            bigPhotoLocalPath = bigPath,
+            tdUserId = tdUserId,
+            canBeCalled = canBeCalled,
+            supportsVideoCalls = supportsVideo,
+            isMuted = isMuted
+        )
+    }
+
+    suspend fun setChatMuted(tdChatId: Long, muted: Boolean): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val chat = activeClient.send(TdApi.GetChat(tdChatId))
+            val existing = chat.notificationSettings ?: TdApi.ChatNotificationSettings()
+            val updatedSettings = TdApi.ChatNotificationSettings(
+                false,
+                if (muted) Int.MAX_VALUE else 0,
+                existing.useDefaultSound,
+                existing.soundId,
+                existing.useDefaultShowPreview,
+                existing.showPreview,
+                existing.useDefaultMuteStories,
+                existing.muteStories,
+                existing.useDefaultStorySound,
+                existing.storySoundId,
+                existing.useDefaultShowStoryPoster,
+                existing.showStoryPoster,
+                existing.useDefaultDisablePinnedMessageNotifications,
+                existing.disablePinnedMessageNotifications,
+                existing.useDefaultDisableMentionNotifications,
+                existing.disableMentionNotifications
+            )
+            activeClient.send(TdApi.SetChatNotificationSettings(tdChatId, updatedSettings))
+            Unit
+        }
+    }
+
+    private fun hasStartedConversation(lastMessage: TdApi.Message?): Boolean {
+        if (lastMessage == null) return false
+        if (lastMessage.content is TdApi.MessageContactRegistered) return false
+        return true
+    }
+
+    private suspend fun dispatchIncomingMessageAlert(tdClient: TdClient, msg: TdApi.Message) {
+        if (!hasStartedConversation(msg)) return
+        val chat = runCatching { tdClient.send(TdApi.GetChat(msg.chatId)) }.getOrNull() ?: return
+        val category = TelegramMapper.mapChatCategory(chat.type)
+        val customization = repository.customization.value
+        val isChatMuted = (chat.notificationSettings?.muteFor ?: 0) > 0
+        if (isChatMuted) return
+
+        if (!LumaNotificationCenter.isCategoryEnabled(category, customization)) return
+
+        if (LumaApplication.isAppInForeground) {
+            if (customization.inAppNotificationSound) {
+                LumaNotificationCenter.playInAppTone(customization.inAppTone)
+            }
+            return
+        }
+
+        val senderProfiles = if (category == ConversationCategory.GROUPS) {
+            resolveGroupSenderProfiles(tdClient, chat.id, listOf(msg))
+        } else {
+            emptyMap()
+        }
+        val senderName = TelegramMapper.senderKeyOf(msg.senderId)?.let { senderProfiles[it]?.displayName }
+        val preview = TelegramMapper.extractMessagePreview(msg.content)
+        val title = chat.title?.takeIf { it.isNotBlank() } ?: "Telegram"
+        LumaNotificationCenter.postIncomingMessageNotification(
+            context = context,
+            conversationId = TelegramMapper.conversationIdFor(chat.id),
+            title = title,
+            senderName = senderName,
+            body = preview,
+            category = category,
+            customization = customization
+        )
     }
 
     fun clearError() {

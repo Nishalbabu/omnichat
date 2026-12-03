@@ -2,6 +2,7 @@ package com.omnichat.app.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -17,20 +18,28 @@ import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
 import com.omnichat.app.data.preferences.LumaCustomization
+import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.data.repository.OmniChatRepository
+import com.omnichat.app.integration.telegram.ChatProfileDetails
+import com.omnichat.app.integration.telegram.DownloadedDeviceFile
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramUiState
 import com.omnichat.app.integration.telegram.TelegramVoicePlayer
 import com.omnichat.app.integration.telegram.VoicePlaybackState
+import com.omnichat.app.integration.telegram.deleteDeviceDownload
+import com.omnichat.app.integration.telegram.doesDeviceDownloadExist
+import com.omnichat.app.integration.telegram.loadDeviceTelegramDownloads
+import com.omnichat.app.integration.telegram.openDeviceDownloadWithSystemApp
 import com.omnichat.app.integration.telegram.openTelegramFileWithSystemApp
 import com.omnichat.app.integration.telegram.saveFileToPublicTelegramDownloads
 import com.omnichat.app.messaging.LocalPreviewTransport
 import com.omnichat.app.messaging.OutgoingMessageRouter
 import com.omnichat.app.messaging.RoomOutgoingMessageStore
 import com.omnichat.app.messaging.TelegramMessageTransport
+import com.omnichat.app.notifications.LumaNotificationCenter
 import com.omnichat.app.notifications.ReminderScheduler
 import com.omnichat.app.security.KeystoreCryptoManager
 import com.omnichat.app.ui.chat.ChatDisplayRow
@@ -63,8 +72,10 @@ data class OmniChatUiState(
     val conversations: List<ConversationItem> = emptyList(),
     val archivedConversations: List<ConversationItem> = emptyList(),
     val visibleConversations: List<ConversationItem> = emptyList(),
+    val groupsAndChannelsConversations: List<ConversationItem> = emptyList(),
     val filterCounts: Map<InboxFilter, Int> = emptyMap(),
     val totalUnread: Int = 0,
+    val groupsAndChannelsUnread: Int = 0,
     val contacts: List<ContactEntity> = emptyList(),
     val platformAccounts: List<PlatformAccountEntity> = emptyList(),
     val savedMessages: List<SavedMessageEntity> = emptyList(),
@@ -156,6 +167,15 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private val _savedDownloadFileIds = MutableStateFlow<Set<Int>>(emptySet())
     val savedDownloadFileIds: StateFlow<Set<Int>> = _savedDownloadFileIds
 
+    private val _deviceDownloads = MutableStateFlow<List<DownloadedDeviceFile>>(emptyList())
+    val deviceDownloads: StateFlow<List<DownloadedDeviceFile>> = _deviceDownloads
+
+    private val _activeProfilePreview = MutableStateFlow<ConversationItem?>(null)
+    val activeProfilePreview: StateFlow<ConversationItem?> = _activeProfilePreview
+
+    private val _activeProfileDetails = MutableStateFlow<ChatProfileDetails?>(null)
+    val activeProfileDetails: StateFlow<ChatProfileDetails?> = _activeProfileDetails
+
     private val dataBundle = combine(
         repository.observeActiveConversations(),
         repository.observeArchivedConversations(),
@@ -180,28 +200,65 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         metaBundle,
         keystoreReadyFlow
     ) { data, meta, keystoreReady ->
-        val activeItems = data.active.map { it.toUiModel().copy(isArchived = false) }
+        val rawActive = data.active.map { it.toUiModel().copy(isArchived = false) }
+        val activeItems = if (meta.customization.hideUnstartedChats) {
+            rawActive.filter { item ->
+                item.sortTimestampMillis > 0L &&
+                    item.lastMessage != "No messages yet" &&
+                    item.lastMessage != "[Contact joined Telegram]"
+            }
+        } else {
+            rawActive
+        }
         val archivedItems = data.archived.map { it.toUiModel().copy(isArchived = true) }
+
+        val mainPool: List<ConversationItem>
+        val groupsChannelsPool: List<ConversationItem>
+        val effectiveFilter: InboxFilter
+        if (meta.customization.separateGroupsChannelsTab) {
+            mainPool = activeItems.filter { it.category == ConversationCategory.PERSONAL }
+            groupsChannelsPool = filterAndSortConversations(
+                conversations = activeItems.filter { it.category != ConversationCategory.PERSONAL },
+                selectedFilter = InboxFilter.ALL,
+                searchQuery = ""
+            )
+            effectiveFilter = if (
+                meta.controls.selectedFilter == InboxFilter.ALL ||
+                meta.controls.selectedFilter == InboxFilter.UNREAD
+            ) {
+                meta.controls.selectedFilter
+            } else {
+                InboxFilter.ALL
+            }
+        } else {
+            mainPool = activeItems
+            groupsChannelsPool = emptyList()
+            effectiveFilter = meta.controls.selectedFilter
+        }
+
         val visible = filterAndSortConversations(
-            conversations = activeItems,
-            selectedFilter = meta.controls.selectedFilter,
+            conversations = mainPool,
+            selectedFilter = effectiveFilter,
             searchQuery = meta.controls.searchQuery
         )
-        val counts = computeFilterCounts(activeItems)
-        val unread = activeItems.sumOf { it.unreadCount }
+        val counts = computeFilterCounts(mainPool)
+        val unread = mainPool.sumOf { it.unreadCount }
+        val groupsUnread = groupsChannelsPool.sumOf { it.unreadCount }
         OmniChatUiState(
             hasLoadedInitialData = true,
-            conversations = activeItems,
+            conversations = mainPool,
             archivedConversations = archivedItems,
             visibleConversations = visible,
+            groupsAndChannelsConversations = groupsChannelsPool,
             filterCounts = counts,
             totalUnread = unread,
+            groupsAndChannelsUnread = groupsUnread,
             platformAccounts = meta.accounts,
             savedMessages = data.savedList,
             savedMessageIds = data.savedIds,
             reminders = data.reminders,
             searchQuery = meta.controls.searchQuery,
-            selectedFilter = meta.controls.selectedFilter,
+            selectedFilter = effectiveFilter,
             customization = meta.customization,
             isDarkTheme = meta.customization.isDarkTheme,
             isKeystoreReady = keystoreReady
@@ -306,6 +363,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun onConversationOpened(conversationId: String) {
         viewModelScope.launch {
+            LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
             repository.markConversationRead(conversationId)
             val tdChatId = TelegramMapper.extractChatId(conversationId)
             if (tdChatId != null) {
@@ -425,6 +483,19 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun openDocumentOrVideo(message: ChatMessage) {
         val media = message.media ?: return
         val resolvedName = media.fileName?.takeIf { it.isNotBlank() } ?: defaultFileNameForMedia(media)
+        val savedUri = savedDownloadsPrefs.getString("uri_${media.fileId}", null)
+        if (!savedUri.isNullOrBlank()) {
+            viewModelScope.launch {
+                if (doesDeviceDownloadExist(appContext, savedUri)) {
+                    val err = openDeviceDownloadWithSystemApp(appContext, savedUri, media.mimeType)
+                    if (err != null) _statusBanner.value = err
+                } else {
+                    removeTrackedSavedDownload(media.fileId)
+                    downloadMediaToTelegramFolder(message)
+                }
+            }
+            return
+        }
         val localPath = resolveAvailablePath(media.localPath, media.fileId)
         if (localPath != null) {
             val err = openTelegramFileWithSystemApp(appContext, localPath, media.mimeType)
@@ -437,6 +508,108 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
         } else {
             _statusBanner.value = "File download unavailable for this item."
+        }
+    }
+
+    private fun removeTrackedSavedDownload(fileId: Int) {
+        val updated = _savedDownloadFileIds.value - fileId
+        _savedDownloadFileIds.value = updated
+        savedDownloadsPrefs.edit()
+            .putStringSet("file_ids", updated.map { it.toString() }.toSet())
+            .remove("uri_$fileId")
+            .apply()
+    }
+
+    fun refreshDeviceDownloads() {
+        viewModelScope.launch {
+            _deviceDownloads.value = loadDeviceTelegramDownloads(appContext)
+        }
+    }
+
+    fun openDeviceDownload(file: DownloadedDeviceFile) {
+        val err = openDeviceDownloadWithSystemApp(appContext, file.uriString, file.mimeType)
+        if (err != null) _statusBanner.value = err
+    }
+
+    fun deleteDeviceDownloadFile(file: DownloadedDeviceFile) {
+        viewModelScope.launch {
+            val deleted = deleteDeviceDownload(appContext, file.uriString)
+            if (deleted) {
+                val matchingIds = savedDownloadsPrefs.all
+                    .filter { (k, v) -> k.startsWith("uri_") && v == file.uriString }
+                    .keys
+                    .mapNotNull { it.removePrefix("uri_").toIntOrNull() }
+                matchingIds.forEach { removeTrackedSavedDownload(it) }
+                _deviceDownloads.value = loadDeviceTelegramDownloads(appContext)
+                _statusBanner.value = "Deleted ${file.displayName} from Downloads/Telegram"
+            } else {
+                _statusBanner.value = "Unable to remove ${file.displayName}"
+            }
+        }
+    }
+
+    fun openProfilePreview(conversation: ConversationItem) {
+        _activeProfilePreview.value = conversation
+        _activeProfileDetails.value = null
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            _activeProfileDetails.value = telegramManager.fetchChatProfileDetails(tdChatId)
+        }
+    }
+
+    fun closeProfilePreview() {
+        _activeProfilePreview.value = null
+        _activeProfileDetails.value = null
+    }
+
+    fun startTelegramCall(details: ChatProfileDetails?, isVideo: Boolean) {
+        val uriCandidates = buildList {
+            details?.username?.takeIf { it.isNotBlank() }?.let { uname ->
+                add(Uri.parse("tg://resolve?domain=$uname"))
+            }
+            details?.tdUserId?.takeIf { it > 0L }?.let { uid ->
+                add(Uri.parse("tg://user?id=$uid"))
+                add(Uri.parse("tg://openmessage?user_id=$uid"))
+            }
+        }
+        for (uri in uriCandidates) {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val started = runCatching {
+                appContext.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (started) {
+                return
+            }
+        }
+        val phone = details?.phoneNumber?.takeIf { it.isNotBlank() }
+        if (!isVideo && phone != null) {
+            val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { appContext.startActivity(dial); true }.getOrDefault(false)) {
+                return
+            }
+        }
+        _statusBanner.value = if (isVideo) {
+            "Install official Telegram app to place end-to-end WebRTC video calls."
+        } else {
+            "Phone number is hidden and Telegram app handler was not found on device."
+        }
+    }
+
+    fun toggleProfileChatMuted(muted: Boolean) {
+        val current = _activeProfileDetails.value ?: return
+        viewModelScope.launch {
+            val res = telegramManager.setChatMuted(current.tdChatId, muted)
+            if (res.isSuccess) {
+                _activeProfileDetails.value = current.copy(isMuted = muted)
+                _statusBanner.value = if (muted) "Muted ${current.title}" else "Unmuted ${current.title}"
+            } else {
+                _statusBanner.value = res.exceptionOrNull()?.message ?: "Unable to update mute setting"
+            }
         }
     }
 
@@ -461,14 +634,19 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                     launch(Dispatchers.IO) {
                         savedDownloadsPrefs.edit()
                             .putStringSet("file_ids", updated.map { it.toString() }.toSet())
+                            .putString("uri_$fileId", saved.uriString)
                             .apply()
                     }
+                    if (repository.customization.value.saveDownloadsDirectToStorage) {
+                        telegramManager.purgeCachedFile(fileId)
+                    }
                 }
+                _deviceDownloads.value = loadDeviceTelegramDownloads(appContext)
                 if (notifyUser) {
                     _statusBanner.value = if (saved.alreadyExisted) {
                         "Already saved in ${saved.displayPath}"
                     } else {
-                        "Saved to ${saved.displayPath}"
+                        "Saved directly to ${saved.displayPath}"
                     }
                 }
             }.onFailure { err ->
@@ -583,6 +761,24 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun setShowGroupAvatars(enabled: Boolean) = repository.setShowGroupAvatars(enabled)
     fun setHapticsEnabled(enabled: Boolean) = repository.setHapticsEnabled(enabled)
     fun setShowTimeInBubbles(enabled: Boolean) = repository.setShowTimeInBubbles(enabled)
+    fun setSeparateGroupsChannelsTab(enabled: Boolean) = repository.setSeparateGroupsChannelsTab(enabled)
+    fun setShowDownloadsTab(enabled: Boolean) = repository.setShowDownloadsTab(enabled)
+    fun setSaveDownloadsDirectToStorage(enabled: Boolean) = repository.setSaveDownloadsDirectToStorage(enabled)
+    fun setHideUnstartedChats(enabled: Boolean) = repository.setHideUnstartedChats(enabled)
+    fun setAnimateDpOnChatScroll(enabled: Boolean) = repository.setAnimateDpOnChatScroll(enabled)
+    fun setShowChatBackLabel(enabled: Boolean) = repository.setShowChatBackLabel(enabled)
+    fun setHighQualityProfilePreview(enabled: Boolean) = repository.setHighQualityProfilePreview(enabled)
+    fun setNotifyPersonal(enabled: Boolean) = repository.setNotifyPersonal(enabled)
+    fun setNotifyGroups(enabled: Boolean) = repository.setNotifyGroups(enabled)
+    fun setNotifyChannels(enabled: Boolean) = repository.setNotifyChannels(enabled)
+    fun setInAppNotificationSound(enabled: Boolean) = repository.setInAppNotificationSound(enabled)
+    fun setInAppTone(tone: LumaInAppTone) {
+        repository.setInAppTone(tone)
+        LumaNotificationCenter.playInAppTone(tone, ignoreRateLimit = true)
+    }
+    fun previewCurrentInAppTone() {
+        LumaNotificationCenter.playInAppTone(uiState.value.customization.inAppTone, ignoreRateLimit = true)
+    }
     fun resetCustomization() = repository.resetCustomization()
 
     fun clearAllLocalData() {

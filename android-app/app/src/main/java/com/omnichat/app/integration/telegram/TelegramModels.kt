@@ -46,6 +46,26 @@ data class TelegramSenderProfile(
 )
 
 @Immutable
+data class ChatProfileDetails(
+    val conversationId: String,
+    val tdChatId: Long,
+    val title: String,
+    val subtitle: String,
+    val category: ConversationCategory,
+    val username: String? = null,
+    val phoneNumber: String? = null,
+    val bioOrDescription: String? = null,
+    val memberCount: Int? = null,
+    val smallPhotoPath: String? = null,
+    val bigPhotoFileId: Int = 0,
+    val bigPhotoLocalPath: String? = null,
+    val tdUserId: Long? = null,
+    val canBeCalled: Boolean = false,
+    val supportsVideoCalls: Boolean = false,
+    val isMuted: Boolean = false
+)
+
+@Immutable
 data class TelegramFileState(
     val fileId: Int,
     val localPath: String? = null,
@@ -257,6 +277,7 @@ object TelegramMapper {
             }
             is TdApi.MessageLocation -> "[Location]"
             is TdApi.MessageContact -> "[Contact]"
+            is TdApi.MessageContactRegistered -> "[Contact joined Telegram]"
             is TdApi.MessageCall -> "[Call]"
             null -> "[Message unavailable]"
             else -> "[Telegram message]"
@@ -268,7 +289,7 @@ object TelegramMapper {
         val sortMillis = if (lastMsg != null && lastMsg.date > 0) {
             lastMsg.date.toLong() * 1000L
         } else {
-            System.currentTimeMillis()
+            0L
         }
         val title = chat.title?.takeIf { it.isNotBlank() } ?: "Telegram Chat"
         val preview = if (lastMsg != null) {

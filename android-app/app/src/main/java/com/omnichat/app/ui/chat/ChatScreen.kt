@@ -107,6 +107,7 @@ fun ChatScreen(
     displayRows: List<ChatDisplayRow>? = null,
     onBackClick: () -> Unit,
     onInteractiveBackClick: () -> Unit = onBackClick,
+    onAvatarClick: ((ConversationItem) -> Unit)? = null,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onToggleSaveMessage: (ChatMessage) -> Unit,
@@ -270,6 +271,12 @@ fun ChatScreen(
         }
     }
 
+    val isChatScrolled by remember {
+        derivedStateOf {
+            hasMessagesState.value && (listState.isScrollInProgress || listState.canScrollForward)
+        }
+    }
+
     val threadCapabilities = remember(conversation.platform, conversation.origin) {
         ThreadCapabilityResolver.resolve(
             platform = conversation.platform,
@@ -407,7 +414,9 @@ fun ChatScreen(
         topBar = {
             ChatTopBar(
                 conversation = conversation,
+                isChatScrolled = isChatScrolled,
                 onBackClick = onBackClick,
+                onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
                 onTogglePin = onTogglePin,
                 onScheduleReminderClick = { showReminderDialog = true },
                 onToggleArchive = onToggleArchive

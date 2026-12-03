@@ -40,6 +40,13 @@ enum class LumaMessageTextSize(val label: String, val spValue: Float) {
     LARGE("Large", 18f)
 }
 
+enum class LumaInAppTone(val label: String) {
+    WHATSAPP_POP("WhatsApp Pop"),
+    SOFT_CHIME("Soft Chime"),
+    CRYSTAL_DROP("Crystal Drop"),
+    OFF("Silent")
+}
+
 @Immutable
 data class LumaCustomization(
     val isDarkTheme: Boolean = true,
@@ -51,7 +58,19 @@ data class LumaCustomization(
     val swipeToReply: Boolean = true,
     val showGroupAvatars: Boolean = true,
     val hapticsEnabled: Boolean = true,
-    val showTimeInBubbles: Boolean = true
+    val showTimeInBubbles: Boolean = true,
+    val separateGroupsChannelsTab: Boolean = true,
+    val showDownloadsTab: Boolean = true,
+    val saveDownloadsDirectToStorage: Boolean = true,
+    val hideUnstartedChats: Boolean = true,
+    val animateDpOnChatScroll: Boolean = true,
+    val showChatBackLabel: Boolean = false,
+    val highQualityProfilePreview: Boolean = true,
+    val notifyPersonal: Boolean = true,
+    val notifyGroups: Boolean = true,
+    val notifyChannels: Boolean = true,
+    val inAppNotificationSound: Boolean = true,
+    val inAppTone: LumaInAppTone = LumaInAppTone.WHATSAPP_POP
 )
 
 /**
@@ -71,6 +90,7 @@ class AppPreferences(context: Context) {
         val wallpaperName = prefs.getString(KEY_WALLPAPER, LumaChatWallpaper.CLASSIC.name)
         val bubbleName = prefs.getString(KEY_BUBBLE_STYLE, LumaBubbleStyle.IOS_TAIL.name)
         val textSizeName = prefs.getString(KEY_TEXT_SIZE, LumaMessageTextSize.MEDIUM.name)
+        val inAppToneName = prefs.getString(KEY_IN_APP_TONE, LumaInAppTone.WHATSAPP_POP.name)
 
         return LumaCustomization(
             isDarkTheme = prefs.getBoolean(KEY_DARK_THEME, true),
@@ -82,7 +102,19 @@ class AppPreferences(context: Context) {
             swipeToReply = prefs.getBoolean(KEY_SWIPE_TO_REPLY, true),
             showGroupAvatars = prefs.getBoolean(KEY_SHOW_GROUP_AVATARS, true),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
-            showTimeInBubbles = prefs.getBoolean(KEY_SHOW_TIME_IN_BUBBLES, true)
+            showTimeInBubbles = prefs.getBoolean(KEY_SHOW_TIME_IN_BUBBLES, true),
+            separateGroupsChannelsTab = prefs.getBoolean(KEY_SEPARATE_GROUPS_CHANNELS_TAB, true),
+            showDownloadsTab = prefs.getBoolean(KEY_SHOW_DOWNLOADS_TAB, true),
+            saveDownloadsDirectToStorage = prefs.getBoolean(KEY_DIRECT_DOWNLOAD_STORAGE, true),
+            hideUnstartedChats = prefs.getBoolean(KEY_HIDE_UNSTARTED_CHATS, true),
+            animateDpOnChatScroll = prefs.getBoolean(KEY_ANIMATE_DP_ON_SCROLL, true),
+            showChatBackLabel = prefs.getBoolean(KEY_SHOW_CHAT_BACK_LABEL, false),
+            highQualityProfilePreview = prefs.getBoolean(KEY_HQ_PROFILE_PREVIEW, true),
+            notifyPersonal = prefs.getBoolean(KEY_NOTIFY_PERSONAL, true),
+            notifyGroups = prefs.getBoolean(KEY_NOTIFY_GROUPS, true),
+            notifyChannels = prefs.getBoolean(KEY_NOTIFY_CHANNELS, true),
+            inAppNotificationSound = prefs.getBoolean(KEY_IN_APP_SOUND, true),
+            inAppTone = LumaInAppTone.entries.firstOrNull { it.name == inAppToneName } ?: LumaInAppTone.WHATSAPP_POP
         )
     }
 
@@ -99,6 +131,18 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_SHOW_GROUP_AVATARS, next.showGroupAvatars)
             .putBoolean(KEY_HAPTICS, next.hapticsEnabled)
             .putBoolean(KEY_SHOW_TIME_IN_BUBBLES, next.showTimeInBubbles)
+            .putBoolean(KEY_SEPARATE_GROUPS_CHANNELS_TAB, next.separateGroupsChannelsTab)
+            .putBoolean(KEY_SHOW_DOWNLOADS_TAB, next.showDownloadsTab)
+            .putBoolean(KEY_DIRECT_DOWNLOAD_STORAGE, next.saveDownloadsDirectToStorage)
+            .putBoolean(KEY_HIDE_UNSTARTED_CHATS, next.hideUnstartedChats)
+            .putBoolean(KEY_ANIMATE_DP_ON_SCROLL, next.animateDpOnChatScroll)
+            .putBoolean(KEY_SHOW_CHAT_BACK_LABEL, next.showChatBackLabel)
+            .putBoolean(KEY_HQ_PROFILE_PREVIEW, next.highQualityProfilePreview)
+            .putBoolean(KEY_NOTIFY_PERSONAL, next.notifyPersonal)
+            .putBoolean(KEY_NOTIFY_GROUPS, next.notifyGroups)
+            .putBoolean(KEY_NOTIFY_CHANNELS, next.notifyChannels)
+            .putBoolean(KEY_IN_APP_SOUND, next.inAppNotificationSound)
+            .putString(KEY_IN_APP_TONE, next.inAppTone.name)
             .apply()
         _customization.value = next
         _isDarkTheme.value = next.isDarkTheme
@@ -114,6 +158,30 @@ class AppPreferences(context: Context) {
     fun setShowGroupAvatars(enabled: Boolean) = updateCustomization { it.copy(showGroupAvatars = enabled) }
     fun setHapticsEnabled(enabled: Boolean) = updateCustomization { it.copy(hapticsEnabled = enabled) }
     fun setShowTimeInBubbles(enabled: Boolean) = updateCustomization { it.copy(showTimeInBubbles = enabled) }
+    fun setSeparateGroupsChannelsTab(enabled: Boolean) =
+        updateCustomization { it.copy(separateGroupsChannelsTab = enabled) }
+    fun setShowDownloadsTab(enabled: Boolean) =
+        updateCustomization { it.copy(showDownloadsTab = enabled) }
+    fun setSaveDownloadsDirectToStorage(enabled: Boolean) =
+        updateCustomization { it.copy(saveDownloadsDirectToStorage = enabled) }
+    fun setHideUnstartedChats(enabled: Boolean) =
+        updateCustomization { it.copy(hideUnstartedChats = enabled) }
+    fun setAnimateDpOnChatScroll(enabled: Boolean) =
+        updateCustomization { it.copy(animateDpOnChatScroll = enabled) }
+    fun setShowChatBackLabel(enabled: Boolean) =
+        updateCustomization { it.copy(showChatBackLabel = enabled) }
+    fun setHighQualityProfilePreview(enabled: Boolean) =
+        updateCustomization { it.copy(highQualityProfilePreview = enabled) }
+    fun setNotifyPersonal(enabled: Boolean) =
+        updateCustomization { it.copy(notifyPersonal = enabled) }
+    fun setNotifyGroups(enabled: Boolean) =
+        updateCustomization { it.copy(notifyGroups = enabled) }
+    fun setNotifyChannels(enabled: Boolean) =
+        updateCustomization { it.copy(notifyChannels = enabled) }
+    fun setInAppNotificationSound(enabled: Boolean) =
+        updateCustomization { it.copy(inAppNotificationSound = enabled) }
+    fun setInAppTone(tone: LumaInAppTone) =
+        updateCustomization { it.copy(inAppTone = tone) }
     fun resetCustomization() = updateCustomization { LumaCustomization(isDarkTheme = it.isDarkTheme) }
 
     var hasCleanedLegacyMultiPlatform: Boolean
@@ -132,6 +200,18 @@ class AppPreferences(context: Context) {
         private const val KEY_SHOW_GROUP_AVATARS = "luma_group_avatars"
         private const val KEY_HAPTICS = "luma_haptics"
         private const val KEY_SHOW_TIME_IN_BUBBLES = "luma_show_time"
+        private const val KEY_SEPARATE_GROUPS_CHANNELS_TAB = "luma_separate_groups_tab"
+        private const val KEY_SHOW_DOWNLOADS_TAB = "luma_show_downloads_tab"
+        private const val KEY_DIRECT_DOWNLOAD_STORAGE = "luma_direct_download_storage"
+        private const val KEY_HIDE_UNSTARTED_CHATS = "luma_hide_unstarted_chats"
+        private const val KEY_ANIMATE_DP_ON_SCROLL = "luma_animate_dp_scroll"
+        private const val KEY_SHOW_CHAT_BACK_LABEL = "luma_show_chat_back_label"
+        private const val KEY_HQ_PROFILE_PREVIEW = "luma_hq_profile_preview"
+        private const val KEY_NOTIFY_PERSONAL = "luma_notify_personal"
+        private const val KEY_NOTIFY_GROUPS = "luma_notify_groups"
+        private const val KEY_NOTIFY_CHANNELS = "luma_notify_channels"
+        private const val KEY_IN_APP_SOUND = "luma_in_app_sound"
+        private const val KEY_IN_APP_TONE = "luma_in_app_tone"
         private const val KEY_CLEANED_LEGACY_MULTI_PLATFORM = "cleaned_legacy_multi_platform_v1"
     }
 }

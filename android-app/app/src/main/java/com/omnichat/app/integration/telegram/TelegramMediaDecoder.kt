@@ -1,17 +1,20 @@
 package com.omnichat.app.integration.telegram
 
 import android.content.ActivityNotFoundException
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.LruCache
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -150,7 +153,20 @@ fun openTelegramFileWithSystemApp(
 data class SavedTelegramDownloadResult(
     val displayName: String,
     val displayPath: String,
+    val uriString: String,
+    val mimeType: String,
+    val sizeBytes: Long,
     val alreadyExisted: Boolean = false
+)
+
+@Immutable
+data class DownloadedDeviceFile(
+    val id: String,
+    val displayName: String,
+    val uriString: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val dateModifiedMillis: Long
 )
 
 /**
@@ -209,13 +225,18 @@ suspend fun saveFileToPublicTelegramDownloads(
             val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
             val args = arrayOf(finalFileName, "%Telegram%")
             resolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
                 val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 while (cursor.moveToNext()) {
                     val existingSize = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else -1L
-                    if (existingSize == sourceFile.length()) {
+                    if (existingSize == sourceFile.length() && idIdx >= 0) {
+                        val existingUri = ContentUris.withAppendedId(collection, cursor.getLong(idIdx))
                         return@runCatching SavedTelegramDownloadResult(
                             displayName = finalFileName,
                             displayPath = "Downloads/Telegram/$finalFileName",
+                            uriString = existingUri.toString(),
+                            mimeType = resolvedMime,
+                            sizeBytes = sourceFile.length(),
                             alreadyExisted = true
                         )
                     }
@@ -250,6 +271,9 @@ suspend fun saveFileToPublicTelegramDownloads(
             SavedTelegramDownloadResult(
                 displayName = finalFileName,
                 displayPath = "Downloads/Telegram/$finalFileName",
+                uriString = destinationUri.toString(),
+                mimeType = resolvedMime,
+                sizeBytes = sourceFile.length(),
                 alreadyExisted = false
             )
         } else {
@@ -263,6 +287,9 @@ suspend fun saveFileToPublicTelegramDownloads(
                 return@runCatching SavedTelegramDownloadResult(
                     displayName = targetFile.name,
                     displayPath = "Downloads/Telegram/${targetFile.name}",
+                    uriString = Uri.fromFile(targetFile).toString(),
+                    mimeType = resolvedMime,
+                    sizeBytes = targetFile.length(),
                     alreadyExisted = true
                 )
             }
@@ -292,8 +319,149 @@ suspend fun saveFileToPublicTelegramDownloads(
             SavedTelegramDownloadResult(
                 displayName = targetFile.name,
                 displayPath = "Downloads/Telegram/${targetFile.name}",
+                uriString = Uri.fromFile(targetFile).toString(),
+                mimeType = resolvedMime,
+                sizeBytes = targetFile.length(),
                 alreadyExisted = false
             )
         }
     }
+}
+
+/**
+ * Lists files currently stored in public `Downloads/Telegram` so the Downloads tab reflects actual device storage.
+ */
+suspend fun loadDeviceTelegramDownloads(context: Context): List<DownloadedDeviceFile> = withContext(Dispatchers.IO) {
+    val result = ArrayList<DownloadedDeviceFile>()
+    val appCtx = context.applicationContext
+    val mimeMap = MimeTypeMap.getSingleton()
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.IS_PENDING
+        )
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        val args = arrayOf("%Telegram%")
+        runCatching {
+            appCtx.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                args,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+                val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val modIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                val pendingIdx = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                while (cursor.moveToNext()) {
+                    if (pendingIdx >= 0 && cursor.getInt(pendingIdx) == 1) continue
+                    val id = cursor.getLong(idIdx)
+                    val name = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: "Telegram File"
+                    val size = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                    if (size <= 0L) continue
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    val mime = cursor.getString(mimeIdx)?.takeIf { it.isNotBlank() }
+                        ?: ext.takeIf { it.isNotBlank() }?.let { mimeMap.getMimeTypeFromExtension(it) }
+                        ?: "application/octet-stream"
+                    val modifiedMs = cursor.getLong(modIdx) * 1000L
+                    val uri = ContentUris.withAppendedId(collection, id).toString()
+                    result.add(
+                        DownloadedDeviceFile(
+                            id = uri,
+                            displayName = name,
+                            uriString = uri,
+                            mimeType = mime,
+                            sizeBytes = size,
+                            dateModifiedMillis = modifiedMs
+                        )
+                    )
+                }
+            }
+        }
+    } else {
+        @Suppress("DEPRECATION")
+        val telegramDir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "Telegram"
+        )
+        val files = telegramDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+        files.sortedByDescending { it.lastModified() }.forEach { f ->
+            val ext = f.extension.lowercase()
+            val mime = ext.takeIf { it.isNotBlank() }?.let { mimeMap.getMimeTypeFromExtension(it) }
+                ?: "application/octet-stream"
+            val uri = Uri.fromFile(f).toString()
+            result.add(
+                DownloadedDeviceFile(
+                    id = uri,
+                    displayName = f.name,
+                    uriString = uri,
+                    mimeType = mime,
+                    sizeBytes = f.length(),
+                    dateModifiedMillis = f.lastModified()
+                )
+            )
+        }
+    }
+    result
+}
+
+suspend fun doesDeviceDownloadExist(context: Context, uriString: String?): Boolean = withContext(Dispatchers.IO) {
+    if (uriString.isNullOrBlank()) return@withContext false
+    val uri = Uri.parse(uriString)
+    return@withContext if (uri.scheme == "file") {
+        val f = uri.path?.let { File(it) }
+        f != null && f.exists() && f.length() > 0L
+    } else {
+        runCatching {
+            context.applicationContext.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+        }.getOrDefault(false)
+    }
+}
+
+fun openDeviceDownloadWithSystemApp(
+    context: Context,
+    uriString: String,
+    mimeType: String?
+): String? {
+    return try {
+        val rawUri = Uri.parse(uriString)
+        val launchUri = if (rawUri.scheme == "file") {
+            val file = rawUri.path?.let { File(it) }
+                ?: return "Downloaded file is unavailable."
+            if (!file.exists()) return "Downloaded file no longer exists in Downloads/Telegram."
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        } else {
+            rawUri
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(launchUri, mimeType?.takeIf { it.isNotBlank() } ?: "*/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        null
+    } catch (_: ActivityNotFoundException) {
+        "No installed app can open this file type (${mimeType ?: "*/*"})."
+    } catch (e: Exception) {
+        e.message ?: "Unable to open downloaded file."
+    }
+}
+
+suspend fun deleteDeviceDownload(context: Context, uriString: String): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val uri = Uri.parse(uriString)
+        if (uri.scheme == "file") {
+            uri.path?.let { File(it).delete() } ?: false
+        } else {
+            context.applicationContext.contentResolver.delete(uri, null, null) > 0
+        }
+    }.getOrDefault(false)
 }

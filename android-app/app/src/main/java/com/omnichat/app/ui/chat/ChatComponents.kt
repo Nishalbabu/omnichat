@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +42,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.lerp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -135,13 +140,16 @@ import com.omnichat.app.ui.theme.springClickable
 @Composable
 fun ChatTopBar(
     conversation: ConversationItem,
+    isChatScrolled: Boolean = false,
     onBackClick: () -> Unit,
+    onAvatarClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onScheduleReminderClick: () -> Unit,
     onToggleArchive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showMoreSheet by remember { mutableStateOf(false) }
+    val customization = LocalLumaCustomization.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
     val chatTypeSubtitle = buildString {
@@ -155,17 +163,31 @@ fun ChatTopBar(
         if (conversation.isPinned) append(" • Pinned")
     }
 
+    val compactTarget = customization.animateDpOnChatScroll && isChatScrolled
+    val morphProgress by animateFloatAsState(
+        targetValue = if (compactTarget) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.86f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "chatHeaderMorph"
+    )
+    val showBackText = customization.showChatBackLabel && morphProgress < 0.2f
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = headerBg
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
+            val barHeight = lerp(74.dp, 56.dp, morphProgress)
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 6.dp, vertical = 7.dp)
+                    .height(barHeight)
+                    .padding(horizontal = 6.dp)
             ) {
+                // Left back navigation button (arrow only by default; optional "Chats" label via Settings)
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
@@ -180,30 +202,62 @@ fun ChatTopBar(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(28.dp)
                     )
-                    Text(
-                        text = "Chats",
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (showBackText) {
+                        Text(
+                            text = "Chats",
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
 
-                Column(
+                // Animated DP moving smoothly to the left when scrolling in chat
+                val avatarSize = lerp(30.dp, 36.dp, morphProgress)
+                val restAvatarX = (maxWidth - avatarSize) / 2f
+                val scrolledAvatarX = 40.dp
+                val avatarX = lerp(restAvatarX, scrolledAvatarX, morphProgress)
+                val avatarY = lerp(5.dp, (barHeight - avatarSize) / 2f, morphProgress)
+
+                val avatarClickableMod = if (onAvatarClick != null && customization.highQualityProfilePreview) {
+                    Modifier.clickable(onClick = onAvatarClick)
+                } else {
+                    Modifier
+                }
+
+                Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 82.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .offset { IntOffset(avatarX.roundToPx(), avatarY.roundToPx()) }
+                        .size(avatarSize)
+                        .clip(CircleShape)
+                        .then(avatarClickableMod)
                 ) {
                     ContactAvatar(
                         initials = conversation.avatarInitials,
                         platform = conversation.platform,
                         avatarLocalPath = conversation.avatarLocalPath,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.fillMaxSize()
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                }
+
+                // Contact/group/channel name + subtitle interpolating smoothly to straight-aligned beside DP
+                val restTextX = if (customization.showChatBackLabel) 88.dp else 60.dp
+                val scrolledTextX = scrolledAvatarX + 36.dp + 10.dp // 86.dp straight right of scrolled DP
+                val textStartX = lerp(restTextX, scrolledTextX, morphProgress)
+                val restTextWidth = (maxWidth - restTextX * 2f).coerceAtLeast(110.dp)
+                val scrolledTextWidth = (maxWidth - scrolledTextX - 46.dp).coerceAtLeast(120.dp)
+                val textBlockWidth = lerp(restTextWidth, scrolledTextWidth, morphProgress)
+                val textY = lerp(38.dp, 10.dp, morphProgress)
+
+                Column(
+                    modifier = Modifier
+                        .offset { IntOffset(textStartX.roundToPx(), textY.roundToPx()) }
+                        .width(textBlockWidth),
+                    horizontalAlignment = BiasAlignment.Horizontal(-morphProgress)
+                ) {
                     Text(
                         text = conversation.contactName,
-                        fontSize = 14.5.sp,
+                        fontSize = if (morphProgress > 0.5f) 15.sp else 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-0.2).sp,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1065,7 +1119,8 @@ private fun MessageMediaContent(
 
         MessageMediaType.DOCUMENT, MessageMediaType.VIDEO -> {
             val thumbBitmap = rememberTelegramBitmap(previewPath, maxDimPx = 480)
-            val isDownloading = fullLive?.isDownloading == true && fullPath == null
+            val isDownloaded = fullPath != null || isMediaSavedToDownloads
+            val isDownloading = fullLive?.isDownloading == true && !isDownloaded
             val icon = if (media.type == MessageMediaType.VIDEO) {
                 Icons.Rounded.PlayArrow
             } else {
@@ -1086,17 +1141,17 @@ private fun MessageMediaContent(
                     "$dlStr / $totStr • ${(fullLive?.progress?.times(100)?.toInt() ?: 0)}%"
                 }
                 isDownloading -> "Downloading..."
-                fullPath != null && isMediaSavedToDownloads -> {
+                isMediaSavedToDownloads -> {
                     "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Downloads/Telegram"
                 }
-                fullPath != null -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Tap to open"
+                isDownloaded -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Tap to open"
                 else -> "${if (sizeLabel.isNotEmpty()) "$sizeLabel • " else ""}Tap to download"
             }
 
             val cardAction: () -> Unit = {
                 when {
                     isDownloading -> onCancelDownload(media.fileId)
-                    fullPath != null -> onDocumentClick()
+                    isDownloaded -> onDocumentClick()
                     else -> onDownloadClick()
                 }
             }
@@ -1140,7 +1195,7 @@ private fun MessageMediaContent(
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
-                                    fullPath == null -> {
+                                    !isDownloaded -> {
                                         IosDownloadIcon(tint = Color.White, size = 20.dp)
                                     }
                                     media.type == MessageMediaType.VIDEO -> {
@@ -1194,7 +1249,7 @@ private fun MessageMediaContent(
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
-                                    fullPath == null -> {
+                                    !isDownloaded -> {
                                         IosDownloadIcon(tint = badgeFg, size = 19.dp)
                                     }
                                     media.type != MessageMediaType.VIDEO && fileExtBadge != null -> {
@@ -1233,7 +1288,7 @@ private fun MessageMediaContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (fullPath != null) {
+                        if (isDownloaded) {
                             if (isMediaSavedToDownloads) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,

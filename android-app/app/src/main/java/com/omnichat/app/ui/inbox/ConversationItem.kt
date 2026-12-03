@@ -68,6 +68,7 @@ fun ConversationCard(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onLongPress: (() -> Unit)? = null,
+    onAvatarClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val hasUnread = conversation.unreadCount > 0
@@ -114,7 +115,17 @@ fun ConversationCard(
             initials = conversation.avatarInitials,
             platform = conversation.platform,
             avatarLocalPath = conversation.avatarLocalPath,
-            modifier = Modifier.size(avatarSize)
+            modifier = Modifier
+                .size(avatarSize)
+                .then(
+                    if (onAvatarClick != null) {
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onAvatarClick)
+                    } else {
+                        Modifier
+                    }
+                )
         )
 
         Spacer(modifier = Modifier.width(12.dp))

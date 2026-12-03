@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
@@ -72,10 +73,13 @@ import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.preferences.LumaCustomization
+import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18CollapsingHeader
 import com.omnichat.app.ui.theme.Ios18SearchField
+import com.omnichat.app.ui.theme.Ios18SegmentedControl
+import com.omnichat.app.ui.theme.IosDownloadIcon
 import com.omnichat.app.ui.theme.LumaBrandMark
 import com.omnichat.app.ui.theme.springClickable
 import java.text.SimpleDateFormat
@@ -357,7 +361,8 @@ fun UnifiedSearchScreen(
 fun SavedMessagesScreen(
     savedMessages: List<SavedMessageEntity>,
     onOpenConversation: (String) -> Unit,
-    onUnsave: (String) -> Unit
+    onUnsave: (String) -> Unit,
+    onBackClick: (() -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     val isCollapsed by remember {
@@ -372,11 +377,20 @@ fun SavedMessagesScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Ios18CollapsingHeader(
-            title = "Saved",
-            isCollapsed = isCollapsed,
-            subtitle = if (savedMessages.isEmpty()) "Bookmarks" else "${savedMessages.size} bookmarked"
-        )
+        if (onBackClick != null) {
+            IosPushTopBar(
+                title = "Saved Messages",
+                subtitle = if (savedMessages.isEmpty()) "Bookmarks" else "${savedMessages.size} bookmarked",
+                backLabel = "Settings",
+                onBackClick = onBackClick
+            )
+        } else {
+            Ios18CollapsingHeader(
+                title = "Saved",
+                isCollapsed = isCollapsed,
+                subtitle = if (savedMessages.isEmpty()) "Bookmarks" else "${savedMessages.size} bookmarked"
+            )
+        }
 
         if (savedMessages.isEmpty()) {
             InfoCard(
@@ -479,7 +493,8 @@ fun RemindersScreen(
     reminders: List<FollowUpReminderEntity>,
     onToggleComplete: (String, Boolean) -> Unit,
     onDeleteReminder: (String) -> Unit,
-    onOpenConversation: (String) -> Unit
+    onOpenConversation: (String) -> Unit,
+    onBackClick: (() -> Unit)? = null
 ) {
     val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
     val activeCount = reminders.count { !it.isCompleted }
@@ -496,11 +511,20 @@ fun RemindersScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Ios18CollapsingHeader(
-            title = "Reminders",
-            isCollapsed = isCollapsed,
-            subtitle = if (reminders.isEmpty()) "Scheduled" else "$activeCount active"
-        )
+        if (onBackClick != null) {
+            IosPushTopBar(
+                title = "Reminders",
+                subtitle = if (reminders.isEmpty()) "Scheduled" else "$activeCount active",
+                backLabel = "Settings",
+                onBackClick = onBackClick
+            )
+        } else {
+            Ios18CollapsingHeader(
+                title = "Reminders",
+                isCollapsed = isCollapsed,
+                subtitle = if (reminders.isEmpty()) "Scheduled" else "$activeCount active"
+            )
+        }
 
         if (reminders.isEmpty()) {
             InfoCard(
@@ -762,9 +786,29 @@ fun SettingsScreen(
     telegramStatusLabel: String,
     telegramAccountLabel: String,
     archivedCount: Int,
+    savedCount: Int = 0,
+    activeRemindersCount: Int = 0,
+    downloadsCount: Int = 0,
+    hasNotificationPermission: Boolean = true,
     customization: LumaCustomization = LumaCustomization(isDarkTheme = isDarkTheme),
     onToggleDarkTheme: (Boolean) -> Unit,
     onOpenCustomize: () -> Unit = {},
+    onOpenSavedMessages: () -> Unit = {},
+    onOpenReminders: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onToggleNotifyPersonal: (Boolean) -> Unit = {},
+    onToggleNotifyGroups: (Boolean) -> Unit = {},
+    onToggleNotifyChannels: (Boolean) -> Unit = {},
+    onToggleInAppSound: (Boolean) -> Unit = {},
+    onSelectInAppTone: (LumaInAppTone) -> Unit = {},
+    onToggleSeparateGroupsTab: (Boolean) -> Unit = {},
+    onToggleShowDownloadsTab: (Boolean) -> Unit = {},
+    onToggleDirectDownloadStorage: (Boolean) -> Unit = {},
+    onToggleHideUnstartedChats: (Boolean) -> Unit = {},
+    onToggleAnimateDpOnScroll: (Boolean) -> Unit = {},
+    onToggleShowChatBackLabel: (Boolean) -> Unit = {},
+    onToggleHighQualityProfilePreview: (Boolean) -> Unit = {},
     onOpenTelegramConnect: () -> Unit,
     onSyncTelegramNow: () -> Unit,
     onOpenArchived: () -> Unit,
@@ -883,6 +927,235 @@ fun SettingsScreen(
                                 title = "Archived Conversations",
                                 trailingText = archivedCount.toString(),
                                 onClick = onOpenArchived
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsNavRow(
+                                icon = Icons.Rounded.Star,
+                                iconColor = Color(0xFFFF9F0A),
+                                title = "Saved Messages",
+                                trailingText = savedCount.toString(),
+                                onClick = onOpenSavedMessages
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsNavRow(
+                                icon = Icons.Rounded.DateRange,
+                                iconColor = Color(0xFFFF375F),
+                                title = "Follow-Up Reminders",
+                                trailingText = activeRemindersCount.toString(),
+                                onClick = onOpenReminders
+                            )
+                            if (!customization.showDownloadsTab) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 56.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                )
+                                SettingsNavRow(
+                                    icon = Icons.Rounded.Info,
+                                    iconColor = Color(0xFF0A84FF),
+                                    title = "Downloads/Telegram",
+                                    trailingText = downloadsCount.toString(),
+                                    onClick = onOpenDownloads
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column {
+                    IosSectionLabel("Notifications & In-App Sounds")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column {
+                            if (!hasNotificationPermission) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .springClickable(pressedScale = 0.985f, onClick = onRequestNotificationPermission)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    IosIconBadge(
+                                        icon = Icons.Rounded.Notifications,
+                                        tint = Color(0xFFFF3B30)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Enable System Notifications",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Grant Android notification permission for background alerts",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 56.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                )
+                            }
+                            SettingsSwitchRow(
+                                title = "Personal Chats",
+                                subtitle = "Direct 1-on-1 message alerts",
+                                checked = customization.notifyPersonal,
+                                onCheckedChange = onToggleNotifyPersonal
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Group Chats",
+                                subtitle = "Messages in groups",
+                                checked = customization.notifyGroups,
+                                onCheckedChange = onToggleNotifyGroups
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Channels",
+                                subtitle = "Broadcast channel updates",
+                                checked = customization.notifyChannels,
+                                onCheckedChange = onToggleNotifyChannels
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "In-App Notification Sound",
+                                subtitle = "WhatsApp-style tone while inside Luma",
+                                checked = customization.inAppNotificationSound,
+                                onCheckedChange = onToggleInAppSound
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            Text(
+                                text = "In-App Tone (tap to preview)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaInAppTone.entries,
+                                selectedItem = customization.inAppTone,
+                                labelOf = { it.label.replace("WhatsApp ", "") },
+                                onItemSelected = onSelectInAppTone
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column {
+                    IosSectionLabel("Tabs, Downloads & Chat Behavior")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column {
+                            SettingsSwitchRow(
+                                title = "Separate Groups & Channels Tab",
+                                subtitle = "Move Groups & Channels to 2nd pill tab",
+                                checked = customization.separateGroupsChannelsTab,
+                                onCheckedChange = onToggleSeparateGroupsTab
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Show Downloads Tab",
+                                subtitle = "Use 3rd pill tab for device Downloads",
+                                checked = customization.showDownloadsTab,
+                                onCheckedChange = onToggleShowDownloadsTab
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Save Straight to Device Storage",
+                                subtitle = "Export to Downloads/Telegram & purge duplicate cache",
+                                checked = customization.saveDownloadsDirectToStorage,
+                                onCheckedChange = onToggleDirectDownloadStorage
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Hide Unstarted Chats",
+                                subtitle = "Hide contacts without messages on main Chats",
+                                checked = customization.hideUnstartedChats,
+                                onCheckedChange = onToggleHideUnstartedChats
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Animate DP Left on Chat Scroll",
+                                subtitle = "Move avatar left & align name straight on scroll",
+                                checked = customization.animateDpOnChatScroll,
+                                onCheckedChange = onToggleAnimateDpOnScroll
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Show \"Chats\" Near Back Arrow",
+                                subtitle = "Arrow-only navigation when disabled",
+                                checked = customization.showChatBackLabel,
+                                onCheckedChange = onToggleShowChatBackLabel
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "High-Quality Profile Preview",
+                                subtitle = "Tap any DP to enlarge HD photo + Call/Info",
+                                checked = customization.highQualityProfilePreview,
+                                onCheckedChange = onToggleHighQualityProfilePreview
                             )
                         }
                     }
@@ -1078,6 +1351,44 @@ private fun SettingsNavRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
             modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Color(0xFF30D158),
+                checkedThumbColor = Color.White,
+                uncheckedBorderColor = Color.Transparent
+            )
         )
     }
 }

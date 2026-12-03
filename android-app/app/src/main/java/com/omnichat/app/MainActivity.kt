@@ -1,12 +1,17 @@
 package com.omnichat.app
 
+import android.Manifest
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -29,6 +34,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.MaterialTheme
@@ -60,14 +67,19 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.notifications.LumaNotificationCenter
+import com.omnichat.app.notifications.ReminderScheduler
 import com.omnichat.app.ui.OmniChatViewModel
 import com.omnichat.app.ui.chat.ChatScreen
 import com.omnichat.app.ui.chat.LumaTimeFormatter
+import com.omnichat.app.ui.chat.ProfileAvatarPreviewDialog
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.InboxScreen
 import com.omnichat.app.ui.screens.ArchivedChatsScreen
 import com.omnichat.app.ui.screens.CustomizeScreen
+import com.omnichat.app.ui.screens.DownloadsScreen
+import com.omnichat.app.ui.screens.GroupsChannelsScreen
 import com.omnichat.app.ui.screens.RemindersScreen
 import com.omnichat.app.ui.screens.SavedMessagesScreen
 import com.omnichat.app.ui.screens.SettingsScreen
@@ -75,21 +87,36 @@ import com.omnichat.app.ui.screens.TelegramConnectScreen
 import com.omnichat.app.ui.screens.UnifiedSearchScreen
 import com.omnichat.app.ui.theme.Ios18FloatingTabBar
 import com.omnichat.app.ui.theme.IosTabDestination
+import com.omnichat.app.ui.theme.LumaTabVectorGlyph
 import com.omnichat.app.ui.theme.OmniChatTheme
 
 /**
  * Single entry Activity for Luma (Pure iOS 18-inspired Telegram TDLib Client).
  */
 class MainActivity : ComponentActivity() {
+    private var deepLinkConversationId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LumaTimeFormatter.syncWithSystem(this)
+        deepLinkConversationId = intent?.getStringExtra(LumaNotificationCenter.EXTRA_OPEN_CONVERSATION_ID)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
-            OmniChatApp()
+            OmniChatApp(
+                deepLinkConversationId = deepLinkConversationId,
+                onDeepLinkHandled = { deepLinkConversationId = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(LumaNotificationCenter.EXTRA_OPEN_CONVERSATION_ID)?.let { convId ->
+            deepLinkConversationId = convId
         }
     }
 
@@ -102,6 +129,8 @@ class MainActivity : ComponentActivity() {
 private object Routes {
     const val HOME = "home"
     const val INBOX = "inbox"
+    const val GROUPS_CHANNELS = "groups_channels"
+    const val DOWNLOADS = "downloads"
     const val SAVED = "saved"
     const val REMINDERS = "reminders"
     const val SETTINGS = "settings"
@@ -119,12 +148,17 @@ private val PUSH_ROUTES = setOf(
     Routes.UNIFIED_SEARCH,
     Routes.ARCHIVED,
     Routes.TELEGRAM_CONNECT,
-    Routes.CUSTOMIZE
+    Routes.CUSTOMIZE,
+    Routes.SAVED,
+    Routes.REMINDERS,
+    Routes.DOWNLOADS
 )
 
 @Composable
 fun OmniChatApp(
-    viewModel: OmniChatViewModel = viewModel()
+    viewModel: OmniChatViewModel = viewModel(),
+    deepLinkConversationId: String? = null,
+    onDeepLinkHandled: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsState()
@@ -134,6 +168,38 @@ fun OmniChatApp(
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val deviceDownloads by viewModel.deviceDownloads.collectAsState()
+    val activeProfilePreview by viewModel.activeProfilePreview.collectAsState()
+    val activeProfileDetails by viewModel.activeProfileDetails.collectAsState()
+    val profileFileStates by viewModel.fileStates.collectAsState()
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(ReminderScheduler.hasPostNotificationsPermission(context))
+    }
+    var promptedNotifPerm by remember { mutableStateOf(false) }
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted || ReminderScheduler.hasPostNotificationsPermission(context)
+    }
+
+    val requestNotificationPerm: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(telegramState.authStep) {
+        if (
+            telegramState.authStep is TelegramAuthStep.Ready &&
+            !hasNotificationPermission &&
+            !promptedNotifPerm &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            promptedNotifPerm = true
+            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     LaunchedEffect(statusBanner) {
         statusBanner?.let { message ->
@@ -197,35 +263,75 @@ fun OmniChatApp(
         }
     }
 
-    val tabs = listOf(
-        IosTabDestination(
-            route = Routes.INBOX,
-            label = "Chats",
-            icon = Icons.Rounded.Home,
-            badgeCount = uiState.totalUnread
-        ),
-        IosTabDestination(
-            route = Routes.SAVED,
-            label = "Saved",
-            icon = Icons.Rounded.Star,
-            badgeCount = 0
-        ),
-        IosTabDestination(
-            route = Routes.REMINDERS,
-            label = "Reminders",
-            icon = Icons.Rounded.DateRange,
-            badgeCount = uiState.reminders.count { !it.isCompleted }
-        ),
-        IosTabDestination(
-            route = Routes.SETTINGS,
-            label = "Settings",
-            icon = Icons.Rounded.Settings,
-            badgeCount = 0
+    val customization = uiState.customization
+    val tabs = remember(
+        uiState.totalUnread,
+        uiState.groupsAndChannelsUnread,
+        uiState.reminders,
+        customization.separateGroupsChannelsTab,
+        customization.showDownloadsTab
+    ) {
+        listOf(
+            IosTabDestination(
+                route = Routes.INBOX,
+                label = "Chats",
+                icon = Icons.Rounded.Home,
+                badgeCount = uiState.totalUnread
+            ),
+            if (customization.separateGroupsChannelsTab) {
+                IosTabDestination(
+                    route = Routes.GROUPS_CHANNELS,
+                    label = "Groups",
+                    icon = Icons.Rounded.Person,
+                    badgeCount = uiState.groupsAndChannelsUnread,
+                    customGlyph = LumaTabVectorGlyph.GROUPS_CHANNELS
+                )
+            } else {
+                IosTabDestination(
+                    route = Routes.SAVED,
+                    label = "Saved",
+                    icon = Icons.Rounded.Star,
+                    badgeCount = 0
+                )
+            },
+            if (customization.showDownloadsTab) {
+                IosTabDestination(
+                    route = Routes.DOWNLOADS,
+                    label = "Downloads",
+                    icon = Icons.Rounded.Info,
+                    badgeCount = 0,
+                    customGlyph = LumaTabVectorGlyph.DOWNLOADS
+                )
+            } else {
+                IosTabDestination(
+                    route = Routes.REMINDERS,
+                    label = "Reminders",
+                    icon = Icons.Rounded.DateRange,
+                    badgeCount = uiState.reminders.count { !it.isCompleted }
+                )
+            },
+            IosTabDestination(
+                route = Routes.SETTINGS,
+                label = "Settings",
+                icon = Icons.Rounded.Settings,
+                badgeCount = 0
+            )
         )
-    )
+    }
     val pagerState = rememberPagerState(initialPage = 0) { tabs.size }
     val coroutineScope = rememberCoroutineScope()
     val showBottomBar = currentRoute == Routes.HOME
+
+    LaunchedEffect(deepLinkConversationId, telegramState.authStep) {
+        val targetId = deepLinkConversationId
+        if (!targetId.isNullOrBlank() && telegramState.authStep is TelegramAuthStep.Ready) {
+            suppressNextPopTransition = false
+            navController.navigate(Routes.chat(targetId)) {
+                launchSingleTop = true
+            }
+            onDeepLinkHandled()
+        }
+    }
 
     OmniChatTheme(
         darkTheme = uiState.customization.isDarkTheme,
@@ -311,8 +417,8 @@ fun OmniChatApp(
                             beyondViewportPageCount = 1,
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
-                            when (page) {
-                                0 -> InboxScreen(
+                            when (tabs.getOrNull(page)?.route) {
+                                Routes.INBOX -> InboxScreen(
                                     conversations = uiState.conversations,
                                     visibleConversations = uiState.visibleConversations,
                                     filterCounts = uiState.filterCounts,
@@ -322,12 +428,16 @@ fun OmniChatApp(
                                     connectionLabel = telegramState.connectionLabel,
                                     isSyncing = telegramState.isBusy,
                                     hasLoadedInitialData = uiState.hasLoadedInitialData,
+                                    showCategoryFilters = !customization.separateGroupsChannelsTab,
                                     onSearchQueryChange = viewModel::onSearchQueryChange,
                                     onFilterSelected = viewModel::onFilterSelected,
                                     onConversationClick = { conv ->
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.chat(conv.id))
                                     },
+                                    onAvatarClick = if (customization.highQualityProfilePreview) {
+                                        { conv -> viewModel.openProfilePreview(conv) }
+                                    } else null,
                                     onTogglePin = viewModel::togglePin,
                                     onUnifiedSearchClick = {
                                         suppressNextPopTransition = false
@@ -337,7 +447,7 @@ fun OmniChatApp(
                                     onSettingsClick = {
                                         coroutineScope.launch {
                                             pagerState.animateScrollToPage(
-                                                page = 3,
+                                                page = tabs.lastIndex,
                                                 animationSpec = spring(
                                                     dampingRatio = 0.88f,
                                                     stiffness = Spring.StiffnessMediumLow
@@ -346,7 +456,29 @@ fun OmniChatApp(
                                         }
                                     }
                                 )
-                                1 -> SavedMessagesScreen(
+                                Routes.GROUPS_CHANNELS -> GroupsChannelsScreen(
+                                    conversations = uiState.groupsAndChannelsConversations,
+                                    onConversationClick = { conv ->
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.chat(conv.id))
+                                    },
+                                    onAvatarClick = { conv ->
+                                        if (customization.highQualityProfilePreview) {
+                                            viewModel.openProfilePreview(conv)
+                                        } else {
+                                            suppressNextPopTransition = false
+                                            navController.navigate(Routes.chat(conv.id))
+                                        }
+                                    },
+                                    onTogglePin = viewModel::togglePin
+                                )
+                                Routes.DOWNLOADS -> DownloadsScreen(
+                                    files = deviceDownloads,
+                                    onRefresh = viewModel::refreshDeviceDownloads,
+                                    onOpenFile = viewModel::openDeviceDownload,
+                                    onDeleteFile = viewModel::deleteDeviceDownloadFile
+                                )
+                                Routes.SAVED -> SavedMessagesScreen(
                                     savedMessages = uiState.savedMessages,
                                     onOpenConversation = { convId ->
                                         suppressNextPopTransition = false
@@ -354,7 +486,7 @@ fun OmniChatApp(
                                     },
                                     onUnsave = viewModel::unsaveMessage
                                 )
-                                2 -> RemindersScreen(
+                                Routes.REMINDERS -> RemindersScreen(
                                     reminders = uiState.reminders,
                                     onToggleComplete = viewModel::toggleReminderCompleted,
                                     onDeleteReminder = viewModel::deleteReminder,
@@ -369,12 +501,41 @@ fun OmniChatApp(
                                     telegramStatusLabel = telegramState.connectionLabel,
                                     telegramAccountLabel = (telegramState.authStep as? TelegramAuthStep.Ready)?.accountLabel ?: "Not signed in",
                                     archivedCount = uiState.archivedConversations.size,
+                                    savedCount = uiState.savedMessages.size,
+                                    activeRemindersCount = uiState.reminders.count { !it.isCompleted },
+                                    downloadsCount = deviceDownloads.size,
+                                    hasNotificationPermission = hasNotificationPermission,
                                     customization = uiState.customization,
                                     onToggleDarkTheme = viewModel::setDarkTheme,
                                     onOpenCustomize = {
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.CUSTOMIZE)
                                     },
+                                    onOpenSavedMessages = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.SAVED)
+                                    },
+                                    onOpenReminders = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.REMINDERS)
+                                    },
+                                    onOpenDownloads = {
+                                        suppressNextPopTransition = false
+                                        navController.navigate(Routes.DOWNLOADS)
+                                    },
+                                    onRequestNotificationPermission = requestNotificationPerm,
+                                    onToggleNotifyPersonal = viewModel::setNotifyPersonal,
+                                    onToggleNotifyGroups = viewModel::setNotifyGroups,
+                                    onToggleNotifyChannels = viewModel::setNotifyChannels,
+                                    onToggleInAppSound = viewModel::setInAppNotificationSound,
+                                    onSelectInAppTone = viewModel::setInAppTone,
+                                    onToggleSeparateGroupsTab = viewModel::setSeparateGroupsChannelsTab,
+                                    onToggleShowDownloadsTab = viewModel::setShowDownloadsTab,
+                                    onToggleDirectDownloadStorage = viewModel::setSaveDownloadsDirectToStorage,
+                                    onToggleHideUnstartedChats = viewModel::setHideUnstartedChats,
+                                    onToggleAnimateDpOnScroll = viewModel::setAnimateDpOnChatScroll,
+                                    onToggleShowChatBackLabel = viewModel::setShowChatBackLabel,
+                                    onToggleHighQualityProfilePreview = viewModel::setHighQualityProfilePreview,
                                     onOpenTelegramConnect = {
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.TELEGRAM_CONNECT)
@@ -390,6 +551,40 @@ fun OmniChatApp(
                         }
                     }
 
+                    composable(Routes.SAVED) {
+                        SavedMessagesScreen(
+                            savedMessages = uiState.savedMessages,
+                            onOpenConversation = { convId ->
+                                suppressNextPopTransition = false
+                                navController.navigate(Routes.chat(convId))
+                            },
+                            onUnsave = viewModel::unsaveMessage,
+                            onBackClick = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(Routes.REMINDERS) {
+                        RemindersScreen(
+                            reminders = uiState.reminders,
+                            onToggleComplete = viewModel::toggleReminderCompleted,
+                            onDeleteReminder = viewModel::deleteReminder,
+                            onOpenConversation = { convId ->
+                                suppressNextPopTransition = false
+                                navController.navigate(Routes.chat(convId))
+                            },
+                            onBackClick = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(Routes.DOWNLOADS) {
+                        DownloadsScreen(
+                            files = deviceDownloads,
+                            onRefresh = viewModel::refreshDeviceDownloads,
+                            onOpenFile = viewModel::openDeviceDownload,
+                            onDeleteFile = viewModel::deleteDeviceDownloadFile
+                        )
+                    }
+
                     composable(Routes.CUSTOMIZE) {
                         CustomizeScreen(
                             customization = uiState.customization,
@@ -403,6 +598,18 @@ fun OmniChatApp(
                             onToggleGroupAvatars = viewModel::setShowGroupAvatars,
                             onToggleHaptics = viewModel::setHapticsEnabled,
                             onToggleShowTimeInBubbles = viewModel::setShowTimeInBubbles,
+                            onToggleSeparateGroupsTab = viewModel::setSeparateGroupsChannelsTab,
+                            onToggleShowDownloadsTab = viewModel::setShowDownloadsTab,
+                            onToggleDirectDownloadStorage = viewModel::setSaveDownloadsDirectToStorage,
+                            onToggleHideUnstartedChats = viewModel::setHideUnstartedChats,
+                            onToggleAnimateDpOnScroll = viewModel::setAnimateDpOnChatScroll,
+                            onToggleShowChatBackLabel = viewModel::setShowChatBackLabel,
+                            onToggleHighQualityProfilePreview = viewModel::setHighQualityProfilePreview,
+                            onToggleNotifyPersonal = viewModel::setNotifyPersonal,
+                            onToggleNotifyGroups = viewModel::setNotifyGroups,
+                            onToggleNotifyChannels = viewModel::setNotifyChannels,
+                            onToggleInAppSound = viewModel::setInAppNotificationSound,
+                            onSelectInAppTone = viewModel::setInAppTone,
                             onResetDefaults = viewModel::resetCustomization,
                             onBackClick = { navController.popBackStack() }
                         )
@@ -452,9 +659,11 @@ fun OmniChatApp(
                         val conversation = remember(
                             conversationId,
                             uiState.conversations,
+                            uiState.groupsAndChannelsConversations,
                             uiState.archivedConversations
                         ) {
                             uiState.conversations.firstOrNull { it.id == conversationId }
+                                ?: uiState.groupsAndChannelsConversations.firstOrNull { it.id == conversationId }
                                 ?: uiState.archivedConversations.firstOrNull { it.id == conversationId }
                         }
                         ChatRouteContent(
@@ -462,6 +671,7 @@ fun OmniChatApp(
                             conversation = conversation,
                             savedMessageIds = uiState.savedMessageIds,
                             isDarkTheme = uiState.isDarkTheme,
+                            highQualityProfilePreview = uiState.customization.highQualityProfilePreview,
                             viewModel = viewModel,
                             onBackClick = {
                                 suppressNextPopTransition = false
@@ -505,6 +715,25 @@ fun OmniChatApp(
                     )
                 }
             }
+
+            activeProfilePreview?.let { previewTarget ->
+                ProfileAvatarPreviewDialog(
+                    conversation = previewTarget,
+                    profileDetails = activeProfileDetails,
+                    fileStates = profileFileStates,
+                    onDismiss = viewModel::closeProfilePreview,
+                    onCallClick = { isVideo ->
+                        viewModel.startTelegramCall(activeProfileDetails, isVideo)
+                    },
+                    onToggleMute = viewModel::toggleProfileChatMuted,
+                    onOpenChat = if (currentRoute != Routes.CHAT) {
+                        {
+                            suppressNextPopTransition = false
+                            navController.navigate(Routes.chat(previewTarget.id))
+                        }
+                    } else null
+                )
+            }
         }
     }
 }
@@ -519,6 +748,7 @@ private fun ChatRouteContent(
     conversation: ConversationItem?,
     savedMessageIds: Set<String>,
     isDarkTheme: Boolean,
+    highQualityProfilePreview: Boolean,
     viewModel: OmniChatViewModel,
     onBackClick: () -> Unit,
     onInteractiveBackClick: () -> Unit
@@ -558,6 +788,9 @@ private fun ChatRouteContent(
         voicePlaybackState = voicePlaybackState,
         onBackClick = onBackClick,
         onInteractiveBackClick = onInteractiveBackClick,
+        onAvatarClick = if (highQualityProfilePreview) {
+            { conv -> viewModel.openProfilePreview(conv) }
+        } else null,
         onTogglePin = { viewModel.togglePin(conversationId) },
         onToggleArchive = {
             conversation?.let {

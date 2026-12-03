@@ -56,6 +56,7 @@ import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
 import com.omnichat.app.data.preferences.LumaCustomization
+import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
 import com.omnichat.app.ui.theme.OmniChatColors
@@ -78,6 +79,18 @@ fun CustomizeScreen(
     onToggleGroupAvatars: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleShowTimeInBubbles: (Boolean) -> Unit,
+    onToggleSeparateGroupsTab: (Boolean) -> Unit = {},
+    onToggleShowDownloadsTab: (Boolean) -> Unit = {},
+    onToggleDirectDownloadStorage: (Boolean) -> Unit = {},
+    onToggleHideUnstartedChats: (Boolean) -> Unit = {},
+    onToggleAnimateDpOnScroll: (Boolean) -> Unit = {},
+    onToggleShowChatBackLabel: (Boolean) -> Unit = {},
+    onToggleHighQualityProfilePreview: (Boolean) -> Unit = {},
+    onToggleNotifyPersonal: (Boolean) -> Unit = {},
+    onToggleNotifyGroups: (Boolean) -> Unit = {},
+    onToggleNotifyChannels: (Boolean) -> Unit = {},
+    onToggleInAppSound: (Boolean) -> Unit = {},
+    onSelectInAppTone: (LumaInAppTone) -> Unit = {},
     onResetDefaults: () -> Unit,
     onBackClick: () -> Unit
 ) {
@@ -350,6 +363,142 @@ fun CustomizeScreen(
                                 checked = customization.hapticsEnabled,
                                 onCheckedChange = onToggleHaptics
                             )
+                        }
+                    }
+                }
+            }
+
+            // Tabs, Downloads & Chat Cleanliness
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Tabs, Downloads & Chats")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column {
+                            CustomizeSwitchRow(
+                                title = "Separate Groups & Channels Tab",
+                                subtitle = "Dedicated Groups tab; keep Chats personal only",
+                                checked = customization.separateGroupsChannelsTab,
+                                onCheckedChange = onToggleSeparateGroupsTab
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Downloads Tab in Pill",
+                                subtitle = "Replace Reminders with Downloads on bottom bar",
+                                checked = customization.showDownloadsTab,
+                                onCheckedChange = onToggleShowDownloadsTab
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Direct Device Storage",
+                                subtitle = "Save downloads straight to Downloads/Telegram",
+                                checked = customization.saveDownloadsDirectToStorage,
+                                onCheckedChange = onToggleDirectDownloadStorage
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Clean Chat List",
+                                subtitle = "Hide empty or unstarted contact suggestions",
+                                checked = customization.hideUnstartedChats,
+                                onCheckedChange = onToggleHideUnstartedChats
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Header Animation & Profile Preview
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Header & Profile Preview")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column {
+                            CustomizeSwitchRow(
+                                title = "Animate DP Left on Scroll",
+                                subtitle = "Move DP left & align name straight while scrolling",
+                                checked = customization.animateDpOnChatScroll,
+                                onCheckedChange = onToggleAnimateDpOnScroll
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Show \"Chats\" Back Label",
+                                subtitle = "Display text beside back navigation arrow",
+                                checked = customization.showChatBackLabel,
+                                onCheckedChange = onToggleShowChatBackLabel
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "HD Profile Photo Preview",
+                                subtitle = "Tap any DP for enlarged preview & Call/Info actions",
+                                checked = customization.highQualityProfilePreview,
+                                onCheckedChange = onToggleHighQualityProfilePreview
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Notifications & WhatsApp-Style In-App Tone
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomizeSectionHeader("Notifications & In-App Sound")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            CustomizeSwitchRow(
+                                title = "Personal Chats",
+                                subtitle = "Notify on direct personal messages",
+                                checked = customization.notifyPersonal,
+                                onCheckedChange = onToggleNotifyPersonal
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Group Chats",
+                                subtitle = "Notify on incoming group messages",
+                                checked = customization.notifyGroups,
+                                onCheckedChange = onToggleNotifyGroups
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Channels",
+                                subtitle = "Notify on channel broadcasts",
+                                checked = customization.notifyChannels,
+                                onCheckedChange = onToggleNotifyChannels
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "In-App Notification Sound",
+                                subtitle = "Play WhatsApp-style pop while using Luma",
+                                checked = customization.inAppNotificationSound,
+                                onCheckedChange = onToggleInAppSound
+                            )
+                            CustomizeDivider()
+                            Text(
+                                text = "In-App Tone (tap to preview)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, top = 6.dp)
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaInAppTone.entries,
+                                selectedItem = customization.inAppTone,
+                                labelOf = { it.label.replace("WhatsApp ", "") },
+                                onItemSelected = onSelectInAppTone
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
                         }
                     }
                 }
