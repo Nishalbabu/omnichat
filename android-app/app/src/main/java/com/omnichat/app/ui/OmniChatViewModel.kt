@@ -25,6 +25,7 @@ import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.integration.telegram.ChatProfileDetails
 import com.omnichat.app.integration.telegram.DownloadedDeviceFile
 import com.omnichat.app.integration.telegram.MyTelegramProfile
+import com.omnichat.app.integration.telegram.NewChatSearchResult
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
 import com.omnichat.app.integration.telegram.TelegramMapper
@@ -57,6 +58,8 @@ import com.omnichat.app.ui.inbox.MessagingPlatform
 import com.omnichat.app.ui.inbox.computeFilterCounts
 import com.omnichat.app.ui.inbox.filterAndSortConversations
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -185,6 +188,22 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     val profileFeedback: StateFlow<String?> = _profileFeedback
 
     val myTelegramProfile: StateFlow<MyTelegramProfile?> = telegramManager.myProfile
+
+    val chatActionLabels: StateFlow<Map<Long, String>> = telegramManager.chatActionLabels
+    val chatPresenceLabels: StateFlow<Map<Long, String>> = telegramManager.chatPresenceLabels
+    val pinnedMessagesByChat: StateFlow<Map<Long, Pair<Long, String>>> = telegramManager.pinnedMessagesByChat
+
+    private val _inChatSearchMatchIds = MutableStateFlow<List<String>>(emptyList())
+    val inChatSearchMatchIds: StateFlow<List<String>> = _inChatSearchMatchIds
+
+    private val _newChatResults = MutableStateFlow<List<NewChatSearchResult>>(emptyList())
+    val newChatResults: StateFlow<List<NewChatSearchResult>> = _newChatResults
+
+    private val _isSearchingNewChat = MutableStateFlow(false)
+    val isSearchingNewChat: StateFlow<Boolean> = _isSearchingNewChat
+
+    private var inChatSearchJob: Job? = null
+    private var newChatSearchJob: Job? = null
 
     val downloadableMedia: StateFlow<List<DownloadableMediaHit>> = repository
         .observeDownloadableMedia()
@@ -985,6 +1004,122 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun clearProfileFeedback() {
         _profileFeedback.value = null
+    }
+
+    fun markConversationRead(conversationId: String) {
+        viewModelScope.launch {
+            repository.markConversationRead(conversationId)
+            val tdChatId = TelegramMapper.extractChatId(conversationId)
+            if (tdChatId != null) {
+                telegramManager.markChatRead(tdChatId, 0L)
+            }
+        }
+    }
+
+    fun sendChatTypingOrVoiceAction(
+        conversationId: String,
+        isRecordingVoice: Boolean = false,
+        cancel: Boolean = false
+    ) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        telegramManager.sendChatAction(tdChatId, isRecordingVoice = isRecordingVoice, cancel = cancel)
+    }
+
+    fun sendVoiceNote(conversation: ConversationItem, localFilePath: String, durationSecs: Int) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendVoiceNote(tdChatId, localFilePath, durationSecs)
+                .onFailure { err ->
+                    _statusBanner.value = err.message ?: "Failed to send voice note"
+                }
+        }
+    }
+
+    fun editMessage(conversation: ConversationItem, message: ChatMessage, newText: String) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        val tdMsgId = TelegramMapper.extractMessageId(message.id) ?: return
+        viewModelScope.launch {
+            telegramManager.editTelegramMessage(tdChatId, tdMsgId, newText)
+                .onSuccess { _statusBanner.value = "Message edited" }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Failed to edit message" }
+        }
+    }
+
+    fun forwardMessages(
+        fromConversation: ConversationItem,
+        messages: List<ChatMessage>,
+        toConversation: ConversationItem
+    ) {
+        val fromTd = TelegramMapper.extractChatId(fromConversation.id) ?: return
+        val toTd = TelegramMapper.extractChatId(toConversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.forwardTelegramMessages(fromTd, toTd, messages.map { it.id })
+                .onSuccess { _statusBanner.value = "Forwarded to ${toConversation.contactName}" }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Failed to forward messages" }
+        }
+    }
+
+    fun pinMessage(conversation: ConversationItem, message: ChatMessage) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        val tdMsgId = TelegramMapper.extractMessageId(message.id) ?: return
+        viewModelScope.launch {
+            telegramManager.pinTelegramMessage(tdChatId, tdMsgId)
+                .onSuccess { _statusBanner.value = "Message pinned" }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Failed to pin message" }
+        }
+    }
+
+    fun unpinMessage(conversationId: String, tdMessageId: Long) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        viewModelScope.launch {
+            telegramManager.unpinTelegramMessage(tdChatId, tdMessageId)
+                .onSuccess { _statusBanner.value = "Message unpinned" }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Failed to unpin message" }
+        }
+    }
+
+    fun searchInChat(conversationId: String, query: String) {
+        inChatSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _inChatSearchMatchIds.value = emptyList()
+            return
+        }
+        inChatSearchJob = viewModelScope.launch {
+            val localIds = repository.searchIdsInConversation(conversationId, trimmed)
+            _inChatSearchMatchIds.value = localIds
+            delay(250L)
+            val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return@launch
+            val remoteIds = telegramManager.searchMessagesInChatRemote(tdChatId, trimmed)
+            _inChatSearchMatchIds.value = (localIds + remoteIds).distinct()
+        }
+    }
+
+    fun clearInChatSearch() {
+        inChatSearchJob?.cancel()
+        _inChatSearchMatchIds.value = emptyList()
+    }
+
+    fun searchContactsAndPublicChats(query: String) {
+        newChatSearchJob?.cancel()
+        newChatSearchJob = viewModelScope.launch {
+            _isSearchingNewChat.value = true
+            delay(180L)
+            _newChatResults.value = telegramManager.searchContactsAndPublicChats(query)
+            _isSearchingNewChat.value = false
+        }
+    }
+
+    fun openNewChatResult(item: NewChatSearchResult, onOpened: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = when {
+                item.tdChatId != null -> telegramManager.openExistingChatById(item.tdChatId)
+                item.tdUserId != null -> telegramManager.openOrCreatePrivateChat(item.tdUserId)
+                else -> Result.failure(IllegalStateException("Invalid selection"))
+            }
+            res.onSuccess { convId -> onOpened(convId) }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Unable to open chat" }
+        }
     }
 
     override fun onCleared() {

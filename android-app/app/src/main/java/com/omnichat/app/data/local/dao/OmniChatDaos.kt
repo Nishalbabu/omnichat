@@ -168,6 +168,23 @@ interface MessageDao {
     @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE id = :messageId")
     suspend fun updateReactions(messageId: String, reactionsJson: String?)
 
+    @Query("UPDATE messages SET text = :text, isEdited = 1 WHERE id = :messageId")
+    suspend fun updateMessageTextEdited(messageId: String, text: String)
+
+    @Query("UPDATE messages SET isPinned = :isPinned WHERE id = :messageId")
+    suspend fun updateMessagePinned(messageId: String, isPinned: Boolean)
+
+    @Query(
+        """
+        SELECT id FROM messages
+        WHERE conversationId = :conversationId
+          AND text LIKE '%' || :query || '%'
+        ORDER BY sortTimestampMillis DESC
+        LIMIT 120
+        """
+    )
+    suspend fun searchIdsInConversation(conversationId: String, query: String): List<String>
+
     @Query("DELETE FROM messages WHERE id IN (:messageIds)")
     suspend fun deleteByIds(messageIds: List<String>)
 

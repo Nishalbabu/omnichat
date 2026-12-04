@@ -1,9 +1,12 @@
 package com.omnichat.app.ui.chat
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,6 +53,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -79,6 +83,7 @@ import kotlin.math.abs
 import com.omnichat.app.integration.ThreadCapabilityResolver
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.integration.telegram.TelegramVoiceRecorder
 import com.omnichat.app.integration.telegram.VoicePlaybackState
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
@@ -90,6 +95,7 @@ import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.OmniChatTheme
 import com.omnichat.app.ui.theme.springClickable
 import com.omnichat.app.ui.screens.LumaChatWallpaperLayer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -126,6 +132,18 @@ fun ChatScreen(
     onToggleReaction: (ChatMessage, String) -> Unit = { _, _ -> },
     onDownloadSelectedMedia: (List<ChatMessage>) -> Unit = {},
     onDeleteMessages: (List<ChatMessage>, Boolean) -> Unit = { _, _ -> },
+    availableForwardTargets: List<ConversationItem> = emptyList(),
+    presenceOrTypingLabel: String? = null,
+    pinnedMessage: Pair<Long, String>? = null,
+    remoteSearchMatchIds: List<String> = emptyList(),
+    onDraftActivity: (Boolean) -> Unit = {},
+    onVoiceRecordStateChanged: (Boolean) -> Unit = {},
+    onSendVoiceNote: (String, Int) -> Unit = { _, _ -> },
+    onEditMessage: (ChatMessage, String) -> Unit = { _, _ -> },
+    onForwardMessages: (List<ChatMessage>, ConversationItem) -> Unit = { _, _ -> },
+    onPinMessage: (ChatMessage) -> Unit = {},
+    onUnpinMessage: (Long) -> Unit = {},
+    onSearchInChatQuery: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (conversation == null) {
@@ -154,15 +172,65 @@ fun ChatScreen(
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var zoomedPhotoMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var actionTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingDeleteMessages by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    var forwardTargetsMessages by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    var isSearchInChatOpen by remember { mutableStateOf(false) }
+    var inChatSearchQuery by remember { mutableStateOf("") }
+    var activeSearchMatchIdx by remember { mutableIntStateOf(0) }
+    var highlightedMessageId by remember { mutableStateOf<String?>(null) }
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    var recordingElapsedSecs by remember { mutableIntStateOf(0) }
     val isMultiSelectMode = selectedMessageIds.isNotEmpty()
     val context = LocalContext.current
+    val voiceRecorder = remember(context) { TelegramVoiceRecorder(context) }
 
-    BackHandler(enabled = isMultiSelectMode) {
-        selectedMessageIds = emptySet()
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceRecorder.stopAndDiscard()
+        }
+    }
+
+    LaunchedEffect(isRecordingVoice) {
+        if (isRecordingVoice) {
+            recordingElapsedSecs = 0
+            onVoiceRecordStateChanged(true)
+            while (isRecordingVoice) {
+                delay(1000L)
+                recordingElapsedSecs += 1
+            }
+        } else {
+            onVoiceRecordStateChanged(false)
+        }
+    }
+
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            delay(2200L)
+            highlightedMessageId = null
+        }
+    }
+
+    BackHandler(enabled = isMultiSelectMode || isSearchInChatOpen) {
+        if (isMultiSelectMode) {
+            selectedMessageIds = emptySet()
+        } else {
+            isSearchInChatOpen = false
+            inChatSearchQuery = ""
+        }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceRecorder.start().onSuccess {
+                isRecordingVoice = true
+            }
+        }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -436,29 +504,99 @@ fun ChatScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            if (isMultiSelectMode) {
-                MultiSelectTopBar(
-                    selectedCount = selectedMessageIds.size,
-                    allSelected = resolvedRows.isNotEmpty() && selectedMessageIds.size >= resolvedRows.size,
-                    onCancel = { selectedMessageIds = emptySet() },
-                    onSelectAllToggle = {
-                        selectedMessageIds = if (selectedMessageIds.size >= resolvedRows.size) {
-                            emptySet()
-                        } else {
-                            resolvedRows.map { it.message.id }.toSet()
-                        }
+            val localMatches = remember(resolvedRows, inChatSearchQuery) {
+                val q = inChatSearchQuery.trim()
+                if (q.isEmpty()) emptyList()
+                else resolvedRows.asReversed()
+                    .filter { it.message.text.contains(q, ignoreCase = true) || it.message.media?.fileName?.contains(q, ignoreCase = true) == true }
+                    .map { it.message.id }
+            }
+            val combinedMatches = remember(localMatches, remoteSearchMatchIds) {
+                (localMatches + remoteSearchMatchIds).distinct()
+            }
+            val jumpToStoredId: (String) -> Unit = { targetId ->
+                val rowIdx = resolvedRows.indexOfFirst { it.message.id == targetId }
+                if (rowIdx >= 0) {
+                    val lazyIdx = rowIdx + if (isLoadingOlderHistory) 1 else 0
+                    highlightedMessageId = targetId
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(lazyIdx)
                     }
+                }
+            }
+            val jumpToTdMessageId: (Long) -> Unit = { tdId ->
+                val targetId = TelegramMapper.messageIdFor(
+                    TelegramMapper.extractChatId(conversation.id) ?: 0L,
+                    tdId
                 )
-            } else {
-                ChatTopBar(
-                    conversation = conversation,
-                    isChatScrolled = isChatScrolled,
-                    onBackClick = onBackClick,
-                    onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
-                    onTogglePin = onTogglePin,
-                    onScheduleReminderClick = { showReminderDialog = true },
-                    onToggleArchive = onToggleArchive
-                )
+                jumpToStoredId(targetId)
+            }
+
+            Column {
+                if (isMultiSelectMode) {
+                    MultiSelectTopBar(
+                        selectedCount = selectedMessageIds.size,
+                        allSelected = resolvedRows.isNotEmpty() && selectedMessageIds.size >= resolvedRows.size,
+                        onCancel = { selectedMessageIds = emptySet() },
+                        onSelectAllToggle = {
+                            selectedMessageIds = if (selectedMessageIds.size >= resolvedRows.size) {
+                                emptySet()
+                            } else {
+                                resolvedRows.map { it.message.id }.toSet()
+                            }
+                        }
+                    )
+                } else {
+                    ChatTopBar(
+                        conversation = conversation,
+                        isChatScrolled = isChatScrolled,
+                        presenceOrTypingLabel = presenceOrTypingLabel,
+                        onBackClick = onBackClick,
+                        onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
+                        onSearchInChatClick = {
+                            isSearchInChatOpen = true
+                        },
+                        onTogglePin = onTogglePin,
+                        onScheduleReminderClick = { showReminderDialog = true },
+                        onToggleArchive = onToggleArchive
+                    )
+                }
+                if (isSearchInChatOpen && !isMultiSelectMode) {
+                    InChatSearchBar(
+                        query = inChatSearchQuery,
+                        matchCount = combinedMatches.size,
+                        currentMatchIndex = activeSearchMatchIdx.coerceIn(0, (combinedMatches.size - 1).coerceAtLeast(0)),
+                        onQueryChange = { q ->
+                            inChatSearchQuery = q
+                            activeSearchMatchIdx = 0
+                            onSearchInChatQuery(q)
+                        },
+                        onPrevMatch = {
+                            if (combinedMatches.isNotEmpty()) {
+                                val next = (activeSearchMatchIdx + 1) % combinedMatches.size
+                                activeSearchMatchIdx = next
+                                jumpToStoredId(combinedMatches[next])
+                            }
+                        },
+                        onNextMatch = {
+                            if (combinedMatches.isNotEmpty()) {
+                                val next = if (activeSearchMatchIdx <= 0) combinedMatches.lastIndex else activeSearchMatchIdx - 1
+                                activeSearchMatchIdx = next
+                                jumpToStoredId(combinedMatches[next])
+                            }
+                        },
+                        onClose = {
+                            isSearchInChatOpen = false
+                            inChatSearchQuery = ""
+                        }
+                    )
+                } else if (pinnedMessage != null && !isMultiSelectMode) {
+                    PinnedMessageBanner(
+                        previewText = pinnedMessage.second,
+                        onJumpClick = { jumpToTdMessageId(pinnedMessage.first) },
+                        onUnpinClick = { onUnpinMessage(pinnedMessage.first) }
+                    )
+                }
             }
         },
         bottomBar = {
@@ -484,6 +622,11 @@ fun ChatScreen(
                         }
                         selectedMessageIds = emptySet()
                     },
+                    onForward = {
+                        if (selectedMessages.isNotEmpty()) {
+                            forwardTargetsMessages = selectedMessages
+                        }
+                    },
                     onSaveBookmarks = {
                         selectedMessages.forEach { msg ->
                             if (!savedMessageIds.contains(msg.id)) {
@@ -504,26 +647,83 @@ fun ChatScreen(
                 )
             } else {
                 Column {
-                    replyingToMessage?.let { target ->
+                    val editingTarget = editingMessage
+                    if (editingTarget != null) {
                         ReplyQuoteBar(
-                            replyMessage = target,
-                            onDismiss = { replyingToMessage = null }
+                            replyMessage = editingTarget,
+                            titleLabel = "Editing message",
+                            onDismiss = {
+                                editingMessage = null
+                                draftText = ""
+                            }
                         )
+                    } else {
+                        replyingToMessage?.let { target ->
+                            ReplyQuoteBar(
+                                replyMessage = target,
+                                onDismiss = { replyingToMessage = null }
+                            )
+                        }
                     }
                     MessageComposer(
                         draftText = draftText,
-                        placeholderText = "Message",
-                        onDraftChange = { draftText = it },
+                        placeholderText = if (editingTarget != null) "Edit message" else "Message",
+                        onDraftChange = { next ->
+                            draftText = next
+                            onDraftActivity(next.isNotBlank())
+                        },
                         onSendClick = {
                             val textToSend = draftText.trim()
                             if (textToSend.isNotEmpty()) {
-                                val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
-                                onSendMessage(textToSend, replyId)
-                                draftText = ""
-                                replyingToMessage = null
+                                val currentEdit = editingMessage
+                                if (currentEdit != null) {
+                                    onEditMessage(currentEdit, textToSend)
+                                    editingMessage = null
+                                    draftText = ""
+                                } else {
+                                    val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
+                                    onSendMessage(textToSend, replyId)
+                                    draftText = ""
+                                    replyingToMessage = null
+                                }
+                                onDraftActivity(false)
                             }
                         },
-                        onAttachmentClick = { showAttachmentSheet = true }
+                        onAttachmentClick = { showAttachmentSheet = true },
+                        isRecordingVoice = isRecordingVoice,
+                        recordingElapsedSecs = recordingElapsedSecs,
+                        onStartVoiceRecord = if (editingTarget == null) {
+                            {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    voiceRecorder.start().onSuccess {
+                                        isRecordingVoice = true
+                                    }.onFailure {
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("Unable to start microphone")
+                                        }
+                                    }
+                                } else {
+                                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        onStopAndSendVoice = {
+                            val recorded = voiceRecorder.stopAndFinish()
+                            isRecordingVoice = false
+                            if (recorded != null) {
+                                onSendVoiceNote(recorded.first.absolutePath, recorded.second)
+                            }
+                        },
+                        onCancelVoiceRecord = {
+                            voiceRecorder.stopAndDiscard()
+                            isRecordingVoice = false
+                        }
                     )
                 }
             }
@@ -635,11 +835,24 @@ fun ChatScreen(
                             precomputedSenderInitials = row.senderInitials,
                             isMultiSelectMode = isMultiSelectMode,
                             isSelected = selectedMessageIds.contains(message.id),
+                            isHighlighted = message.id == highlightedMessageId,
                             onToggleSelect = {
                                 selectedMessageIds = if (selectedMessageIds.contains(message.id)) {
                                     selectedMessageIds - message.id
                                 } else {
                                     selectedMessageIds + message.id
+                                }
+                            },
+                            onJumpToMessageClick = { targetTdId ->
+                                val targetStoredId = TelegramMapper.messageIdFor(
+                                    TelegramMapper.extractChatId(conversation.id) ?: 0L,
+                                    targetTdId
+                                )
+                                val rowIdx = resolvedRows.indexOfFirst { it.message.id == targetStoredId }
+                                if (rowIdx >= 0) {
+                                    val lazyIdx = rowIdx + if (isLoadingOlderHistory) 1 else 0
+                                    highlightedMessageId = targetStoredId
+                                    coroutineScope.launch { listState.animateScrollToItem(lazyIdx) }
                                 }
                             },
                             onReactionClick = { emoji -> onToggleReaction(message, emoji) },
@@ -738,7 +951,43 @@ fun ChatScreen(
                     Ios18SheetAction(
                         label = "Reply",
                         isPrimary = true,
-                        onClick = { replyingToMessage = target }
+                        onClick = {
+                            editingMessage = null
+                            replyingToMessage = target
+                        }
+                    )
+                )
+            }
+            if (canReply && target.isOutgoing && target.text.isNotBlank() && (targetMedia == null || targetMedia.type == MessageMediaType.NONE)) {
+                add(
+                    Ios18SheetAction(
+                        label = "Edit Message",
+                        onClick = {
+                            replyingToMessage = null
+                            editingMessage = target
+                            draftText = target.text
+                        }
+                    )
+                )
+            }
+            if (canReply) {
+                add(
+                    Ios18SheetAction(
+                        label = "Forward",
+                        onClick = { forwardTargetsMessages = listOf(target) }
+                    )
+                )
+                add(
+                    Ios18SheetAction(
+                        label = if (target.isPinned) "Unpin Message" else "Pin Message",
+                        onClick = {
+                            val tdMsgId = TelegramMapper.extractMessageId(target.id)
+                            if (target.isPinned && tdMsgId != null) {
+                                onUnpinMessage(tdMsgId)
+                            } else {
+                                onPinMessage(target)
+                            }
+                        }
                     )
                 )
             }
@@ -829,6 +1078,19 @@ fun ChatScreen(
                 onDeleteMessages(targets, true)
                 selectedMessageIds = selectedMessageIds - targets.map { it.id }.toSet()
                 pendingDeleteMessages = null
+            }
+        )
+    }
+
+    forwardTargetsMessages?.let { msgsToForward ->
+        ForwardTargetDialog(
+            conversations = availableForwardTargets,
+            selectedCount = msgsToForward.size,
+            onDismiss = { forwardTargetsMessages = null },
+            onSelectTarget = { targetConv ->
+                onForwardMessages(msgsToForward, targetConv)
+                selectedMessageIds = emptySet()
+                forwardTargetsMessages = null
             }
         )
     }

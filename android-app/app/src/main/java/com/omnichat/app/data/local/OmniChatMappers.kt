@@ -115,7 +115,12 @@ fun MessageEntity.toUiModel(): ChatMessage {
         senderName = senderName,
         senderAvatarFileId = senderAvatarFileId,
         senderAvatarLocalPath = senderAvatarLocalPath,
-        reactions = decodeReactions(reactionsJson)
+        reactions = decodeReactions(reactionsJson),
+        isEdited = isEdited,
+        isPinned = isPinned,
+        replyToMessageId = replyToMessageId,
+        replyPreviewText = replyPreviewText,
+        forwardFromName = forwardFromName
     )
 }
 
@@ -141,7 +146,12 @@ fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     senderName = senderName,
     senderAvatarFileId = senderAvatarFileId,
     senderAvatarLocalPath = senderAvatarLocalPath,
-    reactionsJson = encodeReactions(reactions)
+    reactionsJson = encodeReactions(reactions),
+    isEdited = isEdited,
+    isPinned = isPinned,
+    replyToMessageId = replyToMessageId,
+    replyPreviewText = replyPreviewText,
+    forwardFromName = forwardFromName
 )
 
 /**

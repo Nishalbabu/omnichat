@@ -76,7 +76,12 @@ data class MessageEntity(
     val senderName: String? = null,
     val senderAvatarFileId: Int = 0,
     val senderAvatarLocalPath: String? = null,
-    val reactionsJson: String? = null
+    val reactionsJson: String? = null,
+    val isEdited: Boolean = false,
+    val isPinned: Boolean = false,
+    val replyToMessageId: Long = 0L,
+    val replyPreviewText: String? = null,
+    val forwardFromName: String? = null
 )
 
 /**

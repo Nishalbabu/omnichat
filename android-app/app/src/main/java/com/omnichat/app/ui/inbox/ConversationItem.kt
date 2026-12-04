@@ -69,6 +69,7 @@ fun ConversationCard(
     onTogglePin: () -> Unit,
     onLongPress: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
+    liveTypingLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val hasUnread = conversation.unreadCount > 0
@@ -188,12 +189,24 @@ fun ConversationCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MessagePreviewText(
-                    message = conversation.lastMessage,
-                    hasUnread = hasUnread,
-                    maxLines = if (customization.compactRows) 1 else 2,
-                    modifier = Modifier.weight(1f)
-                )
+                if (!liveTypingLabel.isNullOrBlank()) {
+                    Text(
+                        text = liveTypingLabel,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF34C759),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    MessagePreviewText(
+                        message = conversation.lastMessage,
+                        hasUnread = hasUnread,
+                        maxLines = if (customization.compactRows) 1 else 2,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
                 Spacer(modifier = Modifier.width(8.dp))
 

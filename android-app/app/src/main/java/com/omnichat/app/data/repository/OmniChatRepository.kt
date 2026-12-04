@@ -469,6 +469,30 @@ class OmniChatRepository(
         messageDao.updateReactions(msgId, reactionsJson)
     }
 
+    suspend fun updateTelegramMessageEdited(
+        tdChatId: Long,
+        tdMessageId: Long,
+        newText: String
+    ) {
+        val msgId = TelegramMapper.messageIdFor(tdChatId, tdMessageId)
+        messageDao.updateMessageTextEdited(msgId, newText)
+    }
+
+    suspend fun updateTelegramMessagePinned(
+        tdChatId: Long,
+        tdMessageId: Long,
+        isPinned: Boolean
+    ) {
+        val msgId = TelegramMapper.messageIdFor(tdChatId, tdMessageId)
+        messageDao.updateMessagePinned(msgId, isPinned)
+    }
+
+    suspend fun searchIdsInConversation(conversationId: String, query: String): List<String> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return messageDao.searchIdsInConversation(conversationId, trimmed)
+    }
+
     suspend fun deleteMessagesByIds(messageIds: List<String>) {
         if (messageIds.isEmpty()) return
         messageIds.chunked(450).forEach { chunk ->

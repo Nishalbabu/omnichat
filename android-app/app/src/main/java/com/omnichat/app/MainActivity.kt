@@ -76,6 +76,7 @@ import com.omnichat.app.ui.chat.ProfileAvatarPreviewDialog
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.InboxScreen
+import com.omnichat.app.ui.inbox.NewChatSearchDialog
 import com.omnichat.app.ui.screens.ArchivedChatsScreen
 import com.omnichat.app.ui.screens.CustomizeScreen
 import com.omnichat.app.ui.screens.DownloadsScreen
@@ -177,6 +178,10 @@ fun OmniChatApp(
     val myTelegramProfile by viewModel.myTelegramProfile.collectAsState()
     val profileBusy by viewModel.profileBusy.collectAsState()
     val profileFeedback by viewModel.profileFeedback.collectAsState()
+    val chatActionLabels by viewModel.chatActionLabels.collectAsState()
+    val newChatResults by viewModel.newChatResults.collectAsState()
+    val isSearchingNewChat by viewModel.isSearchingNewChat.collectAsState()
+    var showNewChatDialog by remember { mutableStateOf(false) }
     val activeProfilePreview by viewModel.activeProfilePreview.collectAsState()
     val activeProfileDetails by viewModel.activeProfileDetails.collectAsState()
     val profileFileStates by viewModel.fileStates.collectAsState()
@@ -452,6 +457,7 @@ fun OmniChatApp(
                                     isSyncing = telegramState.isBusy,
                                     hasLoadedInitialData = uiState.hasLoadedInitialData,
                                     showCategoryFilters = !customization.separateGroupsChannelsTab,
+                                    chatActionLabels = chatActionLabels,
                                     onSearchQueryChange = viewModel::onSearchQueryChange,
                                     onFilterSelected = viewModel::onFilterSelected,
                                     onConversationClick = { conv ->
@@ -462,6 +468,11 @@ fun OmniChatApp(
                                         { conv -> viewModel.openProfilePreview(conv) }
                                     } else null,
                                     onTogglePin = viewModel::togglePin,
+                                    onMarkRead = viewModel::markConversationRead,
+                                    onArchiveConversation = viewModel::setArchived,
+                                    onNewChatClick = if (telegramState.authStep is TelegramAuthStep.Ready) {
+                                        { showNewChatDialog = true }
+                                    } else null,
                                     onUnifiedSearchClick = {
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.UNIFIED_SEARCH)
@@ -786,6 +797,11 @@ fun OmniChatApp(
                         ChatRouteContent(
                             conversationId = conversationId,
                             conversation = conversation,
+                            allForwardTargets = remember(uiState.conversations, uiState.groupsAndChannelsConversations) {
+                                (uiState.conversations + uiState.groupsAndChannelsConversations)
+                                    .distinctBy { it.id }
+                                    .filter { it.id != conversationId }
+                            },
                             savedMessageIds = uiState.savedMessageIds,
                             isDarkTheme = uiState.isDarkTheme,
                             highQualityProfilePreview = uiState.customization.highQualityProfilePreview,
@@ -851,6 +867,22 @@ fun OmniChatApp(
                     } else null
                 )
             }
+
+            if (showNewChatDialog) {
+                NewChatSearchDialog(
+                    results = newChatResults,
+                    isSearching = isSearchingNewChat,
+                    onQueryChange = viewModel::searchContactsAndPublicChats,
+                    onSelectResult = { selected ->
+                        showNewChatDialog = false
+                        viewModel.openNewChatResult(selected) { convId ->
+                            suppressNextPopTransition = false
+                            navController.navigate(Routes.chat(convId))
+                        }
+                    },
+                    onDismiss = { showNewChatDialog = false }
+                )
+            }
         }
     }
 }
@@ -863,6 +895,7 @@ fun OmniChatApp(
 private fun ChatRouteContent(
     conversationId: String,
     conversation: ConversationItem?,
+    allForwardTargets: List<ConversationItem> = emptyList(),
     savedMessageIds: Set<String>,
     isDarkTheme: Boolean,
     highQualityProfilePreview: Boolean,
@@ -872,10 +905,12 @@ private fun ChatRouteContent(
 ) {
     LaunchedEffect(conversationId) {
         viewModel.onConversationOpened(conversationId)
+        viewModel.clearInChatSearch()
     }
     DisposableEffect(conversationId) {
         onDispose {
             viewModel.onConversationClosed(conversationId)
+            viewModel.clearInChatSearch()
         }
     }
 
@@ -888,10 +923,16 @@ private fun ChatRouteContent(
     val savedDownloadFileIds by viewModel.savedDownloadFileIds.collectAsState()
     val voicePlaybackState by viewModel.voicePlaybackState.collectAsState()
     val loadingHistoryChatIds by viewModel.loadingHistoryChatIds.collectAsState()
+    val chatActionLabels by viewModel.chatActionLabels.collectAsState()
+    val chatPresenceLabels by viewModel.chatPresenceLabels.collectAsState()
+    val pinnedMessagesByChat by viewModel.pinnedMessagesByChat.collectAsState()
+    val inChatSearchMatchIds by viewModel.inChatSearchMatchIds.collectAsState()
     val tdChatId = remember(conversationId) {
         TelegramMapper.extractChatId(conversationId)
     }
     val isLoadingOlderHistory = tdChatId != null && loadingHistoryChatIds.contains(tdChatId)
+    val presenceOrTypingLabel = tdChatId?.let { chatActionLabels[it] ?: chatPresenceLabels[it] }
+    val pinnedMessage = tdChatId?.let { pinnedMessagesByChat[it] }
 
     ChatScreen(
         conversation = conversation,
@@ -903,6 +944,10 @@ private fun ChatRouteContent(
         fileStates = fileStates,
         savedDownloadFileIds = savedDownloadFileIds,
         voicePlaybackState = voicePlaybackState,
+        availableForwardTargets = allForwardTargets,
+        presenceOrTypingLabel = presenceOrTypingLabel,
+        pinnedMessage = pinnedMessage,
+        remoteSearchMatchIds = inChatSearchMatchIds,
         onBackClick = onBackClick,
         onInteractiveBackClick = onInteractiveBackClick,
         onAvatarClick = if (highQualityProfilePreview) {
@@ -948,6 +993,30 @@ private fun ChatRouteContent(
         },
         onDeleteMessages = { messages, revoke ->
             conversation?.let { viewModel.deleteSelectedMessages(it, messages, revoke) }
+        },
+        onDraftActivity = { hasText ->
+            viewModel.sendChatTypingOrVoiceAction(conversationId, isRecordingVoice = false, cancel = !hasText)
+        },
+        onVoiceRecordStateChanged = { recording ->
+            viewModel.sendChatTypingOrVoiceAction(conversationId, isRecordingVoice = recording, cancel = !recording)
+        },
+        onSendVoiceNote = { path, secs ->
+            conversation?.let { viewModel.sendVoiceNote(it, path, secs) }
+        },
+        onEditMessage = { message, newText ->
+            conversation?.let { viewModel.editMessage(it, message, newText) }
+        },
+        onForwardMessages = { msgs, target ->
+            conversation?.let { viewModel.forwardMessages(it, msgs, target) }
+        },
+        onPinMessage = { message ->
+            conversation?.let { viewModel.pinMessage(it, message) }
+        },
+        onUnpinMessage = { tdMsgId ->
+            viewModel.unpinMessage(conversationId, tdMsgId)
+        },
+        onSearchInChatQuery = { query ->
+            viewModel.searchInChat(conversationId, query)
         }
     )
 }

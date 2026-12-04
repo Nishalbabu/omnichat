@@ -31,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -146,6 +146,19 @@ abstract class OmniChatDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds edited/pinned status, quoted reply previews, and forwarded source attribution.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN isEdited INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN replyToMessageId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN replyPreviewText TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN forwardFromName TEXT")
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -162,7 +175,8 @@ abstract class OmniChatDatabase : RoomDatabase() {
                         MIGRATION_2_3,
                         MIGRATION_3_4,
                         MIGRATION_4_5,
-                        MIGRATION_5_6
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
                     )
                     .build()
                     .also { instance = it }

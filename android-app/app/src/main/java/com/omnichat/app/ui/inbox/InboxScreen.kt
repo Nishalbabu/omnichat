@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18SearchField
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
@@ -71,11 +72,15 @@ fun InboxScreen(
     isSyncing: Boolean,
     hasLoadedInitialData: Boolean = true,
     showCategoryFilters: Boolean = true,
+    chatActionLabels: Map<Long, String> = emptyMap(),
     onSearchQueryChange: (String) -> Unit,
     onFilterSelected: (InboxFilter) -> Unit,
     onConversationClick: (ConversationItem) -> Unit,
     onAvatarClick: ((ConversationItem) -> Unit)? = null,
     onTogglePin: (String) -> Unit,
+    onMarkRead: (String) -> Unit = {},
+    onArchiveConversation: (String, Boolean) -> Unit = { _, _ -> },
+    onNewChatClick: (() -> Unit)? = null,
     onUnifiedSearchClick: () -> Unit,
     onSyncClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -107,7 +112,8 @@ fun InboxScreen(
             isCollapsed = isCollapsed,
             onUnifiedSearchClick = onUnifiedSearchClick,
             onSyncClick = onSyncClick,
-            onSettingsClick = onSettingsClick
+            onSettingsClick = onSettingsClick,
+            onNewChatClick = onNewChatClick
         )
 
         Box(
@@ -262,12 +268,15 @@ fun InboxScreen(
                         contentType = { _, conv -> conv.category }
                     ) { index, conversation ->
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            val tdId = TelegramMapper.extractChatId(conversation.id)
+                            val liveTyping = tdId?.let { chatActionLabels[it] }
                             ConversationCard(
                                 conversation = conversation,
                                 onClick = { onConversationClick(conversation) },
                                 onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
                                 onTogglePin = { onTogglePin(conversation.id) },
-                                onLongPress = { actionTarget = conversation }
+                                onLongPress = { actionTarget = conversation },
+                                liveTypingLabel = liveTyping
                             )
                             if (index < visibleConversations.lastIndex) {
                                 HorizontalDivider(
@@ -288,17 +297,36 @@ fun InboxScreen(
         Ios18ActionSheet(
             title = target.contactName,
             subtitle = target.lastMessage,
-            actions = listOf(
-                Ios18SheetAction(
-                    label = "Open Conversation",
-                    isPrimary = true,
-                    onClick = { onConversationClick(target) }
-                ),
-                Ios18SheetAction(
-                    label = if (target.isPinned) "Unpin Chat" else "Pin Chat to Top",
-                    onClick = { onTogglePin(target.id) }
+            actions = buildList {
+                add(
+                    Ios18SheetAction(
+                        label = "Open Conversation",
+                        isPrimary = true,
+                        onClick = { onConversationClick(target) }
+                    )
                 )
-            ),
+                if (target.unreadCount > 0) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Mark as Read",
+                            onClick = { onMarkRead(target.id) }
+                        )
+                    )
+                }
+                add(
+                    Ios18SheetAction(
+                        label = if (target.isPinned) "Unpin Chat" else "Pin Chat to Top",
+                        onClick = { onTogglePin(target.id) }
+                    )
+                )
+                add(
+                    Ios18SheetAction(
+                        label = if (target.isArchived) "Unarchive Chat" else "Archive Chat",
+                        isDestructive = !target.isArchived,
+                        onClick = { onArchiveConversation(target.id, !target.isArchived) }
+                    )
+                )
+            },
             onDismiss = { actionTarget = null }
         )
     }

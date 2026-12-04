@@ -130,7 +130,12 @@ data class ChatMessage(
     val senderName: String? = null,
     val senderAvatarFileId: Int = 0,
     val senderAvatarLocalPath: String? = null,
-    val reactions: List<MessageReactionItem> = emptyList()
+    val reactions: List<MessageReactionItem> = emptyList(),
+    val isEdited: Boolean = false,
+    val isPinned: Boolean = false,
+    val replyToMessageId: Long = 0L,
+    val replyPreviewText: String? = null,
+    val forwardFromName: String? = null
 )
 
 /**

@@ -48,6 +48,17 @@ data class TelegramSenderProfile(
 )
 
 @Immutable
+data class NewChatSearchResult(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val avatarInitials: String,
+    val avatarLocalPath: String? = null,
+    val tdChatId: Long? = null,
+    val tdUserId: Long? = null
+)
+
+@Immutable
 data class ChatProfileDetails(
     val conversationId: String,
     val tdChatId: Long,
@@ -400,9 +411,62 @@ object TelegramMapper {
             senderName = senderProfile?.displayName,
             senderAvatarFileId = senderProfile?.avatarFileId ?: 0,
             senderAvatarLocalPath = senderProfile?.avatarLocalPath,
-            reactionsJson = extractReactions(message.interactionInfo)
+            reactionsJson = extractReactions(message.interactionInfo),
+            isEdited = message.editDate > 0,
+            isPinned = message.isPinned,
+            replyToMessageId = (message.replyTo as? TdApi.MessageReplyToMessage)?.messageId ?: 0L,
+            replyPreviewText = extractReplyPreview(message.replyTo),
+            forwardFromName = extractForwardOriginLabel(message.forwardInfo)
         )
     }
+
+    fun extractReplyPreview(replyTo: TdApi.MessageReplyTo?): String? {
+        val msgReply = replyTo as? TdApi.MessageReplyToMessage ?: return null
+        val quote = msgReply.quote?.text?.text?.trim()?.takeIf { it.isNotBlank() }
+        if (quote != null) return quote.take(90)
+        val preview = msgReply.content?.let { extractMessagePreview(it) }?.trim()?.takeIf { it.isNotBlank() }
+        return preview?.take(90) ?: "Replied message"
+    }
+
+    fun extractForwardOriginLabel(forwardInfo: TdApi.MessageForwardInfo?): String? {
+        val origin = forwardInfo?.origin ?: return null
+        return when (origin) {
+            is TdApi.MessageOriginHiddenUser -> origin.senderName.takeIf { it.isNotBlank() } ?: "Forwarded"
+            is TdApi.MessageOriginChannel -> origin.authorSignature?.takeIf { it.isNotBlank() } ?: "Channel"
+            is TdApi.MessageOriginChat -> origin.authorSignature?.takeIf { it.isNotBlank() } ?: "Group"
+            is TdApi.MessageOriginUser -> "Forwarded"
+            else -> "Forwarded"
+        }
+    }
+
+    fun formatChatActionLabel(action: TdApi.ChatAction?): String? = when (action) {
+        is TdApi.ChatActionTyping -> "typing..."
+        is TdApi.ChatActionRecordingVoiceNote -> "recording voice..."
+        is TdApi.ChatActionUploadingVoiceNote -> "sending voice..."
+        is TdApi.ChatActionUploadingPhoto -> "sending photo..."
+        is TdApi.ChatActionUploadingVideo -> "sending video..."
+        is TdApi.ChatActionUploadingDocument -> "sending file..."
+        is TdApi.ChatActionCancel, null -> null
+        else -> "typing..."
+    }
+
+    fun formatUserStatusLabel(status: TdApi.UserStatus?, nowSecs: Long = System.currentTimeMillis() / 1000L): String? =
+        when (status) {
+            is TdApi.UserStatusOnline -> "Online"
+            is TdApi.UserStatusRecently -> "last seen recently"
+            is TdApi.UserStatusLastWeek -> "last seen within a week"
+            is TdApi.UserStatusLastMonth -> "last seen within a month"
+            is TdApi.UserStatusOffline -> {
+                val diff = (nowSecs - status.wasOnline.toLong()).coerceAtLeast(0L)
+                when {
+                    diff < 60L -> "last seen just now"
+                    diff < 3600L -> "last seen ${diff / 60L}m ago"
+                    diff < 86_400L -> "last seen ${diff / 3600L}h ago"
+                    else -> "last seen ${diff / 86_400L}d ago"
+                }
+            }
+            else -> null
+        }
 
     fun extractReactions(interactionInfo: TdApi.MessageInteractionInfo?): String? {
         val raw = interactionInfo?.reactions?.reactions ?: return null
