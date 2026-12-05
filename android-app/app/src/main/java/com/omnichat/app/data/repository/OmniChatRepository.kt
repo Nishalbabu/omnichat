@@ -87,6 +87,13 @@ class OmniChatRepository(
     fun setInAppTone(tone: LumaInAppTone) = prefs.setInAppTone(tone)
     fun resetCustomization() = prefs.resetCustomization()
 
+    val appLockEnabled = prefs.appLockEnabled
+    val biometricUnlockEnabled = prefs.biometricUnlockEnabled
+    fun setPasscode(pin: String) = prefs.setPasscode(pin)
+    fun verifyPasscode(pin: String): Boolean = prefs.verifyPasscode(pin)
+    fun disablePasscode() = prefs.disablePasscode()
+    fun setBiometricUnlockEnabled(enabled: Boolean) = prefs.setBiometricUnlockEnabled(enabled)
+
     fun observeActiveConversations(): Flow<List<ConversationEntity>> =
         conversationDao.observeActiveConversations()
 

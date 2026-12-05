@@ -83,6 +83,12 @@ class AppPreferences(context: Context) {
     private val _customization = MutableStateFlow(loadCustomization())
     val customization: StateFlow<LumaCustomization> = _customization.asStateFlow()
 
+    private val _appLockEnabled = MutableStateFlow(!prefs.getString(KEY_PASSCODE_HASH, null).isNullOrBlank())
+    val appLockEnabled: StateFlow<Boolean> = _appLockEnabled.asStateFlow()
+
+    private val _biometricUnlockEnabled = MutableStateFlow(prefs.getBoolean(KEY_BIOMETRIC_UNLOCK, true))
+    val biometricUnlockEnabled: StateFlow<Boolean> = _biometricUnlockEnabled.asStateFlow()
+
     private val _isDarkTheme = MutableStateFlow(_customization.value.isDarkTheme)
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
@@ -193,8 +199,41 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_CLEANED_LEGACY_MULTI_PLATFORM, false)
         set(value) = prefs.edit().putBoolean(KEY_CLEANED_LEGACY_MULTI_PLATFORM, value).apply()
 
+    fun setPasscode(pin: String) {
+        val clean = pin.trim()
+        if (clean.length < 4) return
+        prefs.edit().putString(KEY_PASSCODE_HASH, hashPasscode(clean)).apply()
+        _appLockEnabled.value = true
+    }
+
+    fun verifyPasscode(pin: String): Boolean {
+        val stored = prefs.getString(KEY_PASSCODE_HASH, null) ?: return true
+        return stored == hashPasscode(pin.trim())
+    }
+
+    fun disablePasscode() {
+        prefs.edit()
+            .remove(KEY_PASSCODE_HASH)
+            .putBoolean(KEY_BIOMETRIC_UNLOCK, true)
+            .apply()
+        _appLockEnabled.value = false
+    }
+
+    fun setBiometricUnlockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BIOMETRIC_UNLOCK, enabled).apply()
+        _biometricUnlockEnabled.value = enabled
+    }
+
+    private fun hashPasscode(pin: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("luma_pin_salt_v1:$pin".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     companion object {
         private const val PREFS_NAME = "omnichat_prefs"
+        private const val KEY_PASSCODE_HASH = "luma_passcode_hash_v1"
+        private const val KEY_BIOMETRIC_UNLOCK = "luma_biometric_unlock_v1"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_ACCENT = "luma_accent"
         private const val KEY_WALLPAPER = "luma_wallpaper"

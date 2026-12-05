@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,9 +20,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,12 +80,16 @@ fun ProfileAvatarPreviewDialog(
     conversation: ConversationItem,
     profileDetails: ChatProfileDetails?,
     fileStates: Map<Int, TelegramFileState>,
+    sharedMessages: List<ChatMessage> = emptyList(),
+    onOpenSharedItem: ((ChatMessage) -> Unit)? = null,
     onDismiss: () -> Unit,
     onCallClick: (isVideo: Boolean) -> Unit,
     onToggleMute: (Boolean) -> Unit,
     onOpenChat: (() -> Unit)? = null
 ) {
     var showInfoExpanded by remember { mutableStateOf(false) }
+    var activeVaultTab by remember { mutableStateOf(0) } // 0=Media, 1=Files, 2=Links
+    val uriHandler = LocalUriHandler.current
 
     val bigFileId = profileDetails?.bigPhotoFileId ?: 0
     val liveBigPath = if (bigFileId > 0) {
@@ -128,7 +137,12 @@ fun ProfileAvatarPreviewDialog(
                 border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 shadowElevation = 20.dp
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 680.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     // Enlarged HD Profile Photo Header
                     Box(
                         modifier = Modifier
@@ -375,6 +389,172 @@ fun ProfileAvatarPreviewDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+
+                            if (sharedMessages.isNotEmpty()) {
+                                val sharedMedia = remember(sharedMessages) {
+                                    sharedMessages.filter {
+                                        it.media?.type == MessageMediaType.PHOTO || it.media?.type == MessageMediaType.VIDEO
+                                    }.asReversed().take(12)
+                                }
+                                val sharedFiles = remember(sharedMessages) {
+                                    sharedMessages.filter {
+                                        it.media?.type == MessageMediaType.DOCUMENT || it.media?.type == MessageMediaType.AUDIO
+                                    }.asReversed().take(10)
+                                }
+                                val sharedLinks = remember(sharedMessages) {
+                                    val linkRegex = Regex("(https?://[^\\s<>()]+|www\\.[^\\s<>()]+|t\\.me/[A-Za-z0-9_/+]+)")
+                                    sharedMessages.asReversed().flatMap { msg ->
+                                        linkRegex.findAll(msg.text).map { m ->
+                                            val raw = m.value.trimEnd('.', ',', ';', ':', '!', '?', ')')
+                                            val url = if (raw.startsWith("http", ignoreCase = true)) raw else "https://$raw"
+                                            raw to url
+                                        }.toList()
+                                    }.distinctBy { it.second }.take(12)
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                )
+                                Text(
+                                    text = "SHARED VAULT",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.6.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        0 to "Media (${sharedMedia.size})",
+                                        1 to "Files (${sharedFiles.size})",
+                                        2 to "Links (${sharedLinks.size})"
+                                    ).forEach { (idx, label) ->
+                                        val selected = activeVaultTab == idx
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { activeVaultTab = idx }
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                when (activeVaultTab) {
+                                    0 -> {
+                                        if (sharedMedia.isEmpty()) {
+                                            Text("No cached photos/videos yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        } else {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                sharedMedia.forEach { m ->
+                                                    val path = m.media?.previewLocalPath ?: m.media?.localPath
+                                                    val bmp = rememberTelegramBitmap(path, maxDimPx = 220)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(64.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                            .clickable { onOpenSharedItem?.invoke(m) },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (bmp != null) {
+                                                            Image(
+                                                                bitmap = bmp,
+                                                                contentDescription = null,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        } else {
+                                                            Text(
+                                                                text = if (m.media?.type == MessageMediaType.VIDEO) "VID" else "IMG",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    1 -> {
+                                        if (sharedFiles.isEmpty()) {
+                                            Text("No cached files yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        } else {
+                                            sharedFiles.forEach { f ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { onOpenSharedItem?.invoke(f) }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            text = f.media?.fileName ?: "File",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Text(
+                                                            text = formatFileSize(f.media?.sizeBytes ?: 0L),
+                                                            fontSize = 11.sp,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        if (sharedLinks.isEmpty()) {
+                                            Text("No shared links found.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        } else {
+                                            sharedLinks.forEach { (display, url) ->
+                                                Text(
+                                                    text = display,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { runCatching { uriHandler.openUri(url) } }
+                                                        .padding(vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -1071,7 +1071,9 @@ class TelegramIntegrationManager(
     suspend fun sendTelegramMessage(
         tdChatId: Long,
         text: String,
-        replyToMessageId: Long? = null
+        replyToMessageId: Long? = null,
+        disableNotification: Boolean = false,
+        scheduleAtEpochSecs: Int? = null
     ): Result<Unit> {
         val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
         if (_state.value.authStep !is TelegramAuthStep.Ready) {
@@ -1085,13 +1087,33 @@ class TelegramIntegrationManager(
                 false
             )
             val replyTo = replyToMessageId?.let { TdApi.InputMessageReplyToMessage(it, null, 0, "") }
-            val sent = activeClient.send(TdApi.SendMessage(tdChatId, null, replyTo, null, null, content))
-            val chat = runCatching { activeClient.send(TdApi.GetChat(tdChatId)) }.getOrNull()
-            if (chat != null) {
-                lastReadOutboxByChat[tdChatId] = chat.lastReadOutboxMessageId
-                repository.upsertTelegramChat(chat, sent)
+            val schedulingState = scheduleAtEpochSecs?.let { TdApi.MessageSchedulingStateSendAtDate(it, 0) }
+            val sendOptions = if (disableNotification || schedulingState != null) {
+                TdApi.MessageSendOptions(
+                    null,
+                    disableNotification,
+                    false,
+                    false,
+                    false,
+                    0L,
+                    false,
+                    schedulingState,
+                    0L,
+                    0,
+                    false
+                )
             } else {
-                repository.upsertTelegramMessages(listOf(sent), lastReadOutboxByChat[tdChatId] ?: 0L)
+                null
+            }
+            val sent = activeClient.send(TdApi.SendMessage(tdChatId, null, replyTo, sendOptions, null, content))
+            if (schedulingState == null) {
+                val chat = runCatching { activeClient.send(TdApi.GetChat(tdChatId)) }.getOrNull()
+                if (chat != null) {
+                    lastReadOutboxByChat[tdChatId] = chat.lastReadOutboxMessageId
+                    repository.upsertTelegramChat(chat, sent)
+                } else {
+                    repository.upsertTelegramMessages(listOf(sent), lastReadOutboxByChat[tdChatId] ?: 0L)
+                }
             }
             Result.success(Unit)
         } catch (e: Exception) {

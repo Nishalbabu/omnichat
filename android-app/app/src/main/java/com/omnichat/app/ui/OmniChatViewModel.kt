@@ -192,6 +192,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     val chatActionLabels: StateFlow<Map<Long, String>> = telegramManager.chatActionLabels
     val chatPresenceLabels: StateFlow<Map<Long, String>> = telegramManager.chatPresenceLabels
     val pinnedMessagesByChat: StateFlow<Map<Long, Pair<Long, String>>> = telegramManager.pinnedMessagesByChat
+    val appLockEnabled: StateFlow<Boolean> = repository.appLockEnabled
+    val biometricUnlockEnabled: StateFlow<Boolean> = repository.biometricUnlockEnabled
 
     private val _inChatSearchMatchIds = MutableStateFlow<List<String>>(emptyList())
     val inChatSearchMatchIds: StateFlow<List<String>> = _inChatSearchMatchIds
@@ -437,6 +439,56 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             }
         }
     }
+
+    fun sendSilentOrScheduledMessage(
+        conversation: ConversationItem,
+        rawText: String,
+        replyToMessageId: Long? = null,
+        disableNotification: Boolean = false,
+        delaySecs: Int? = null
+    ) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        val scheduleEpochSecs = delaySecs?.let { ((System.currentTimeMillis() / 1000L) + it.toLong()).toInt() }
+        viewModelScope.launch {
+            telegramManager.sendTelegramMessage(
+                tdChatId = tdChatId,
+                text = text,
+                replyToMessageId = replyToMessageId,
+                disableNotification = disableNotification,
+                scheduleAtEpochSecs = scheduleEpochSecs
+            ).onSuccess {
+                _statusBanner.value = when {
+                    scheduleEpochSecs != null -> "Message scheduled on Telegram"
+                    disableNotification -> "Sent quietly without sound"
+                    else -> null
+                }
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Failed to send message"
+            }
+        }
+    }
+
+    fun seekVoicePlayback(fraction: Float) = voicePlayer.seekToFraction(fraction)
+    fun cycleVoicePlaybackSpeed() = voicePlayer.cyclePlaybackSpeed()
+
+    fun setPasscode(pin: String) {
+        repository.setPasscode(pin)
+        _statusBanner.value = "App passcode lock enabled"
+    }
+
+    fun verifyPasscode(pin: String): Boolean = repository.verifyPasscode(pin)
+
+    fun disablePasscode() {
+        repository.disablePasscode()
+        _statusBanner.value = "App passcode lock disabled"
+    }
+
+    fun setBiometricUnlockEnabled(enabled: Boolean) = repository.setBiometricUnlockEnabled(enabled)
+
+    fun observeConversationMessages(conversationId: String): Flow<List<ChatMessage>> =
+        repository.observeMessages(conversationId)
 
     fun sendAttachment(
         conversation: ConversationItem,

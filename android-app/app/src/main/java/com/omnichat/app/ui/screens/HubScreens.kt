@@ -815,6 +815,8 @@ fun SettingsScreen(
     onOpenProfile: () -> Unit = {},
     onSyncTelegramNow: () -> Unit,
     onOpenArchived: () -> Unit,
+    appLockEnabled: Boolean = false,
+    onConfigureAppLock: () -> Unit = {},
     onEraseAllData: () -> Unit
 ) {
     var confirmEraseDialog by remember { mutableStateOf(false) }
@@ -1286,6 +1288,18 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsNavRow(
+                                icon = Icons.Rounded.Lock,
+                                iconColor = Color(0xFF0A84FF),
+                                title = "Passcode & Biometric Lock",
+                                trailingText = if (appLockEnabled) "Enabled" else "Off",
+                                onClick = onConfigureAppLock
+                            )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
                                 thickness = 0.5.dp,

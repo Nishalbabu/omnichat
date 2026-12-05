@@ -97,6 +97,7 @@ import com.omnichat.app.ui.theme.springClickable
 import com.omnichat.app.ui.screens.LumaChatWallpaperLayer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Conversation detail screen with iOS-inspired grouped bubbles, calendar day separators,
@@ -144,6 +145,10 @@ fun ChatScreen(
     onPinMessage: (ChatMessage) -> Unit = {},
     onUnpinMessage: (Long) -> Unit = {},
     onSearchInChatQuery: (String) -> Unit = {},
+    onSeekVoice: (Float) -> Unit = {},
+    onCycleVoiceSpeed: () -> Unit = {},
+    onSendQuietMessage: (String, Long?) -> Unit = { _, _ -> },
+    onScheduleMessage: (String, Long?, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     if (conversation == null) {
@@ -174,6 +179,7 @@ fun ChatScreen(
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var zoomedPhotoMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var playingVideoTarget by remember { mutableStateOf<Pair<ChatMessage, String>?>(null) }
     var actionTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingDeleteMessages by remember { mutableStateOf<List<ChatMessage>?>(null) }
@@ -723,6 +729,34 @@ fun ChatScreen(
                         onCancelVoiceRecord = {
                             voiceRecorder.stopAndDiscard()
                             isRecordingVoice = false
+                        },
+                        onSendQuietClick = if (editingTarget == null) {
+                            {
+                                val textToSend = draftText.trim()
+                                if (textToSend.isNotEmpty()) {
+                                    val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
+                                    onSendQuietMessage(textToSend, replyId)
+                                    draftText = ""
+                                    replyingToMessage = null
+                                    onDraftActivity(false)
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        onScheduleSendClick = if (editingTarget == null) {
+                            { delaySecs ->
+                                val textToSend = draftText.trim()
+                                if (textToSend.isNotEmpty()) {
+                                    val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
+                                    onScheduleMessage(textToSend, replyId, delaySecs)
+                                    draftText = ""
+                                    replyingToMessage = null
+                                    onDraftActivity(false)
+                                }
+                            }
+                        } else {
+                            null
                         }
                     )
                 }
@@ -860,10 +894,21 @@ fun ChatScreen(
                                 clicked.media?.fileId?.takeIf { it > 0 }?.let { onRequestDownload(it) }
                                 zoomedPhotoMessage = clicked
                             },
-                            onDocumentClick = { onOpenDocumentOrVideo(it) },
+                            onDocumentClick = { clicked ->
+                                val clickedMedia = clicked.media
+                                val livePath = clickedMedia?.fileId?.let { fileStates[it]?.takeIf { st -> st.isCompleted }?.localPath }
+                                val diskPath = (livePath ?: clickedMedia?.localPath)?.takeIf { File(it).exists() }
+                                if (clickedMedia?.type == MessageMediaType.VIDEO && diskPath != null) {
+                                    playingVideoTarget = clicked to diskPath
+                                } else {
+                                    onOpenDocumentOrVideo(clicked)
+                                }
+                            },
                             onDownloadMediaClick = { onDownloadMedia(it) },
                             onCancelDownloadClick = onCancelDownload,
                             onVoiceToggle = { onToggleVoiceOrAudio(it) },
+                            onSeekVoice = onSeekVoice,
+                            onCycleVoiceSpeed = onCycleVoiceSpeed,
                             onRequestDownload = onRequestDownload,
                             onReplyClick = if (row.canReply) {
                                 { replyingToMessage = message }
@@ -934,6 +979,19 @@ fun ChatScreen(
             isSavedToDownloads = isPhotoSaved,
             onSaveToDownloads = { onDownloadMedia(latest) },
             onCancelDownload = onCancelDownload
+        )
+    }
+
+    playingVideoTarget?.let { (videoMsg, localVideoPath) ->
+        InAppVideoPlayerDialog(
+            message = videoMsg,
+            videoPath = localVideoPath,
+            onDismiss = { playingVideoTarget = null },
+            onOpenExternal = {
+                playingVideoTarget = null
+                onOpenDocumentOrVideo(videoMsg)
+            },
+            onSaveToDownloads = { onDownloadMedia(videoMsg) }
         )
     }
 

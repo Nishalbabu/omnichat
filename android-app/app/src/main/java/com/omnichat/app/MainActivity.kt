@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,6 +82,8 @@ import com.omnichat.app.ui.screens.ArchivedChatsScreen
 import com.omnichat.app.ui.screens.CustomizeScreen
 import com.omnichat.app.ui.screens.DownloadsScreen
 import com.omnichat.app.ui.screens.GroupsChannelsScreen
+import com.omnichat.app.ui.screens.LumaAppLockOverlay
+import com.omnichat.app.ui.screens.PasscodeSetupDialog
 import com.omnichat.app.ui.screens.ProfileScreen
 import com.omnichat.app.ui.screens.RemindersScreen
 import com.omnichat.app.ui.screens.SavedMessagesScreen
@@ -185,6 +188,16 @@ fun OmniChatApp(
     val activeProfilePreview by viewModel.activeProfilePreview.collectAsState()
     val activeProfileDetails by viewModel.activeProfileDetails.collectAsState()
     val profileFileStates by viewModel.fileStates.collectAsState()
+    val appLockEnabled by viewModel.appLockEnabled.collectAsState()
+    val biometricUnlockEnabled by viewModel.biometricUnlockEnabled.collectAsState()
+    var showPasscodeSetupDialog by remember { mutableStateOf(false) }
+    var isAppUnlocked by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(appLockEnabled) {
+        if (!appLockEnabled) {
+            isAppUnlocked = false
+        }
+    }
 
     var hasNotificationPermission by remember {
         mutableStateOf(ReminderScheduler.hasPostNotificationsPermission(context))
@@ -630,6 +643,8 @@ fun OmniChatApp(
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.ARCHIVED)
                                     },
+                                    appLockEnabled = appLockEnabled,
+                                    onConfigureAppLock = { showPasscodeSetupDialog = true },
                                     onEraseAllData = viewModel::clearAllLocalData
                                 )
                             }
@@ -850,15 +865,23 @@ fun OmniChatApp(
             }
 
             activeProfilePreview?.let { previewTarget ->
+                val sharedMessages by remember(previewTarget.id) {
+                    viewModel.observeConversationMessages(previewTarget.id)
+                }.collectAsState(initial = emptyList())
                 ProfileAvatarPreviewDialog(
                     conversation = previewTarget,
                     profileDetails = activeProfileDetails,
                     fileStates = profileFileStates,
+                    sharedMessages = sharedMessages,
                     onDismiss = viewModel::closeProfilePreview,
                     onCallClick = { isVideo ->
                         viewModel.startTelegramCall(activeProfileDetails, isVideo)
                     },
                     onToggleMute = viewModel::toggleProfileChatMuted,
+                    onOpenSharedItem = { sharedMsg ->
+                        viewModel.closeProfilePreview()
+                        viewModel.openDocumentOrVideo(sharedMsg)
+                    },
                     onOpenChat = if (currentRoute != Routes.CHAT) {
                         {
                             suppressNextPopTransition = false
@@ -881,6 +904,33 @@ fun OmniChatApp(
                         }
                     },
                     onDismiss = { showNewChatDialog = false }
+                )
+            }
+
+            if (showPasscodeSetupDialog) {
+                PasscodeSetupDialog(
+                    hasPasscode = appLockEnabled,
+                    biometricEnabled = biometricUnlockEnabled,
+                    onSavePin = { pin ->
+                        viewModel.setPasscode(pin)
+                        isAppUnlocked = true
+                        showPasscodeSetupDialog = false
+                    },
+                    onToggleBiometric = viewModel::setBiometricUnlockEnabled,
+                    onDisableLock = {
+                        viewModel.disablePasscode()
+                        isAppUnlocked = false
+                        showPasscodeSetupDialog = false
+                    },
+                    onDismiss = { showPasscodeSetupDialog = false }
+                )
+            }
+
+            if (appLockEnabled && !isAppUnlocked) {
+                LumaAppLockOverlay(
+                    biometricEnabled = biometricUnlockEnabled,
+                    onVerifyPin = viewModel::verifyPasscode,
+                    onUnlocked = { isAppUnlocked = true }
                 )
             }
         }
@@ -979,6 +1029,29 @@ private fun ChatRouteContent(
         onCancelDownload = viewModel::cancelMediaDownload,
         onOpenDocumentOrVideo = viewModel::openDocumentOrVideo,
         onToggleVoiceOrAudio = viewModel::toggleVoiceOrAudio,
+        onSeekVoice = viewModel::seekVoicePlayback,
+        onCycleVoiceSpeed = viewModel::cycleVoicePlaybackSpeed,
+        onSendQuietMessage = { text, replyToId ->
+            conversation?.let {
+                viewModel.sendSilentOrScheduledMessage(
+                    conversation = it,
+                    rawText = text,
+                    replyToMessageId = replyToId,
+                    disableNotification = true
+                )
+            }
+        },
+        onScheduleMessage = { text, replyToId, delaySecs ->
+            conversation?.let {
+                viewModel.sendSilentOrScheduledMessage(
+                    conversation = it,
+                    rawText = text,
+                    replyToMessageId = replyToId,
+                    disableNotification = false,
+                    delaySecs = delaySecs
+                )
+            }
+        },
         onLoadOlderMessages = { oldest, forceRetry ->
             viewModel.loadOlderMessages(conversationId, oldest, forceRetry = forceRetry)
         },

@@ -23,6 +23,7 @@ data class VoicePlaybackState(
     val positionSecs: Int = 0,
     val durationSecs: Int = 0,
     val progressFraction: Float = 0f,
+    val speedMultiplier: Float = 1.0f,
     val error: String? = null
 )
 
@@ -37,6 +38,37 @@ class TelegramVoicePlayer {
 
     private val _state = MutableStateFlow(VoicePlaybackState())
     val state: StateFlow<VoicePlaybackState> = _state.asStateFlow()
+
+    @Volatile
+    private var preferredSpeed: Float = 1.0f
+
+    fun cyclePlaybackSpeed() {
+        preferredSpeed = when {
+            preferredSpeed < 1.25f -> 1.5f
+            preferredSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        mediaPlayer?.let { player ->
+            runCatching {
+                player.playbackParams = player.playbackParams.setSpeed(preferredSpeed)
+            }
+        }
+        _state.value = _state.value.copy(speedMultiplier = preferredSpeed)
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val player = mediaPlayer ?: return
+        val clamped = fraction.coerceIn(0f, 1f)
+        val durMs = runCatching { player.duration }.getOrDefault(0)
+        if (durMs > 0) {
+            val targetMs = (durMs * clamped).toInt()
+            runCatching { player.seekTo(targetMs) }
+            _state.value = _state.value.copy(
+                positionSecs = targetMs / 1000,
+                progressFraction = clamped
+            )
+        }
+    }
 
     fun togglePlayPause(messageId: String, localPath: String, fallbackDurationSecs: Int) {
         val current = _state.value
@@ -73,13 +105,17 @@ class TelegramVoicePlayer {
                 setDataSource(localPath)
                 setOnPreparedListener { mp ->
                     val realDurationSecs = (mp.duration / 1000).coerceAtLeast(fallbackDurationSecs)
+                    if (preferredSpeed != 1.0f) {
+                        runCatching { mp.playbackParams = mp.playbackParams.setSpeed(preferredSpeed) }
+                    }
                     mp.start()
                     _state.value = VoicePlaybackState(
                         activeMessageId = messageId,
                         isPlaying = true,
                         positionSecs = 0,
                         durationSecs = realDurationSecs,
-                        progressFraction = 0f
+                        progressFraction = 0f,
+                        speedMultiplier = preferredSpeed
                     )
                     startProgressLoop()
                 }

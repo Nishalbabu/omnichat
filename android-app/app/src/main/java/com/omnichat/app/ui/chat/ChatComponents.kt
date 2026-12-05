@@ -72,6 +72,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
+import android.media.MediaPlayer
+import android.widget.VideoView
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -81,9 +83,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -92,6 +97,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -519,6 +526,8 @@ fun MessageBubble(
     onDownloadMediaClick: ((ChatMessage) -> Unit)? = null,
     onCancelDownloadClick: ((Int) -> Unit)? = null,
     onVoiceToggle: ((ChatMessage) -> Unit)? = null,
+    onSeekVoice: ((Float) -> Unit)? = null,
+    onCycleVoiceSpeed: (() -> Unit)? = null,
     onRequestDownload: ((Int) -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
@@ -844,6 +853,8 @@ fun MessageBubble(
                             },
                             onCancelDownload = { fileId -> onCancelDownloadClick?.invoke(fileId) },
                             onVoiceToggle = { onVoiceToggle?.invoke(message) },
+                            onSeekVoice = onSeekVoice,
+                            onCycleVoiceSpeed = onCycleVoiceSpeed,
                             onRequestDownload = { fileId -> onRequestDownload?.invoke(fileId) }
                         )
                         if (message.text.isNotBlank()) {
@@ -1147,6 +1158,8 @@ private fun MessageMediaContent(
     onDownloadClick: () -> Unit,
     onCancelDownload: (Int) -> Unit,
     onVoiceToggle: () -> Unit,
+    onSeekVoice: ((Float) -> Unit)? = null,
+    onCycleVoiceSpeed: (() -> Unit)? = null,
     onRequestDownload: (Int) -> Unit
 ) {
     val fullPath = fullLive?.takeIf { it.isCompleted }?.localPath
@@ -1314,26 +1327,86 @@ private fun MessageMediaContent(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { if (isDownloading) (fullLive?.progress ?: 0f) else progress },
-                        color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary,
-                        trackColor = metaColor.copy(alpha = 0.25f),
+                    val waveSeed = remember(message.id) { message.id.hashCode() }
+                    val waveFraction = if (isDownloading) (fullLive?.progress ?: 0f) else progress
+                    val activeBarColor = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary
+                    val inactiveBarColor = metaColor.copy(alpha = 0.30f)
+
+                    Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape)
-                    )
+                            .height(24.dp)
+                            .let { baseMod ->
+                                if (isThisActive && onSeekVoice != null) {
+                                    baseMod.pointerInput(message.id) {
+                                        detectTapGestures { offset ->
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            onSeekVoice((offset.x / w).coerceIn(0f, 1f))
+                                        }
+                                    }
+                                } else {
+                                    baseMod
+                                }
+                            }
+                    ) {
+                        val barCount = 26
+                        val gap = 3.dp.toPx()
+                        val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
+                        for (i in 0 until barCount) {
+                            val hFactor = 0.28f + 0.68f * kotlin.math.abs(
+                                kotlin.math.sin((waveSeed + i * 17).toDouble()).toFloat()
+                            )
+                            val barH = size.height * hFactor
+                            val x = i * (barWidth + gap)
+                            val y = (size.height - barH) / 2f
+                            val isFilled = (i.toFloat() / barCount.toFloat()) <= waveFraction
+                            drawRoundRect(
+                                color = if (isFilled && (isThisActive || isDownloading)) activeBarColor else inactiveBarColor,
+                                topLeft = Offset(x, y),
+                                size = Size(barWidth, barH),
+                                cornerRadius = CornerRadius(barWidth / 2f)
+                            )
+                        }
+                    }
+
                     val timeSummary = when {
                         isDownloading -> "Downloading ${(fullLive?.progress?.times(100)?.toInt() ?: 0)}%"
                         isThisActive -> "${formatMediaDuration(posSecs)} / ${formatMediaDuration(totalSecs)}"
                         fullPath != null -> formatMediaDuration(totalSecs)
                         else -> "${formatMediaDuration(totalSecs)} • Tap to download"
                     }
-                    Text(
-                        text = timeSummary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = metaColor
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = timeSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = metaColor
+                        )
+                        if (isThisActive && onCycleVoiceSpeed != null) {
+                            val speed = voicePlaybackState?.speedMultiplier ?: 1.0f
+                            val speedLabel = when {
+                                speed >= 1.9f -> "2x"
+                                speed >= 1.4f -> "1.5x"
+                                else -> "1x"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                modifier = Modifier.springClickable(pressedScale = 0.88f, onClick = onCycleVoiceSpeed)
+                            ) {
+                                Text(
+                                    text = speedLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1828,11 +1901,15 @@ fun MessageComposer(
     onStartVoiceRecord: (() -> Unit)? = null,
     onStopAndSendVoice: (() -> Unit)? = null,
     onCancelVoiceRecord: (() -> Unit)? = null,
+    onSendQuietClick: (() -> Unit)? = null,
+    onScheduleSendClick: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val canSend = draftText.trim().isNotEmpty() || isRecordingVoice
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val barBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+    val haptic = LocalHapticFeedback.current
+    var showSendOptions by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -1953,13 +2030,21 @@ fun MessageComposer(
                             Surface(
                                 modifier = Modifier
                                     .size(29.dp)
-                                    .springClickable(pressedScale = 0.88f) {
-                                        if (isRecordingVoice) {
-                                            onStopAndSendVoice?.invoke()
-                                        } else {
-                                            onSendClick()
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isRecordingVoice) {
+                                                onStopAndSendVoice?.invoke()
+                                            } else {
+                                                onSendClick()
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!isRecordingVoice && (onSendQuietClick != null || onScheduleSendClick != null)) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                showSendOptions = true
+                                            }
                                         }
-                                    }
+                                    )
                                     .clip(CircleShape),
                                 shape = CircleShape,
                                 color = if (isRecordingVoice) Color(0xFF34C759) else MaterialTheme.colorScheme.primary
@@ -1994,6 +2079,54 @@ fun MessageComposer(
                 }
             }
         }
+    }
+
+    if (showSendOptions) {
+        val tomorrow9amSecs = remember {
+            val cal = java.util.Calendar.getInstance().apply {
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                set(java.util.Calendar.HOUR_OF_DAY, 9)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+            }
+            ((cal.timeInMillis - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(3600)
+        }
+        Ios18ActionSheet(
+            title = "Send Options",
+            subtitle = "Deliver quietly or schedule via Telegram",
+            actions = buildList {
+                if (onSendQuietClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Send Without Sound",
+                            isPrimary = true,
+                            onClick = onSendQuietClick
+                        )
+                    )
+                }
+                if (onScheduleSendClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Schedule: In 15 minutes",
+                            onClick = { onScheduleSendClick(15 * 60) }
+                        )
+                    )
+                    add(
+                        Ios18SheetAction(
+                            label = "Schedule: In 1 hour",
+                            onClick = { onScheduleSendClick(60 * 60) }
+                        )
+                    )
+                    add(
+                        Ios18SheetAction(
+                            label = "Schedule: Tomorrow 9:00 AM",
+                            onClick = { onScheduleSendClick(tomorrow9amSecs) }
+                        )
+                    )
+                }
+            },
+            onDismiss = { showSendOptions = false }
+        )
     }
 }
 
@@ -2604,6 +2737,229 @@ fun ForwardTargetDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen iOS 18 in-app Video Theater supporting native playback, scrubbing slider,
+ * 1.0x/1.5x/2.0x speed switching, external player fallback, and Downloads/Telegram save.
+ */
+@Composable
+fun InAppVideoPlayerDialog(
+    message: ChatMessage,
+    videoPath: String,
+    onDismiss: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onSaveToDownloads: (() -> Unit)? = null
+) {
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var durationMs by remember { mutableIntStateOf((message.media?.durationSecs ?: 0) * 1000) }
+    var positionMs by remember { mutableIntStateOf(0) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+
+    LaunchedEffect(isPlaying, videoViewRef) {
+        while (true) {
+            val vv = videoViewRef
+            if (vv != null) {
+                val cur = runCatching { vv.currentPosition }.getOrDefault(positionMs)
+                val dur = runCatching { vv.duration }.getOrDefault(durationMs)
+                if (dur > 0) durationMs = dur
+                if (cur >= 0) positionMs = cur
+            }
+            delay(250L)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        setVideoPath(videoPath)
+                        setOnPreparedListener { mp ->
+                            mediaPlayerRef = mp
+                            durationMs = mp.duration.coerceAtLeast(1)
+                            mp.isLooping = false
+                            start()
+                            isPlaying = true
+                        }
+                        setOnCompletionListener {
+                            isPlaying = false
+                        }
+                        videoViewRef = this
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable {
+                        val vv = videoViewRef ?: return@clickable
+                        if (vv.isPlaying) {
+                            vv.pause()
+                            isPlaying = false
+                        } else {
+                            vv.start()
+                            isPlaying = true
+                        }
+                    }
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier.springClickable { onOpenExternal() }
+                ) {
+                    Text(
+                        text = "Open External",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onSaveToDownloads != null) {
+                        Surface(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .springClickable(pressedScale = 0.9f, onClick = onSaveToDownloads),
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                IosDownloadIcon(tint = Color.White, size = 18.dp, withTray = true)
+                            }
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .springClickable(pressedScale = 0.9f, onClick = onDismiss),
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.65f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close video", tint = Color.White)
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xCC141416),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f))
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    val safeDuration = durationMs.coerceAtLeast(1).toFloat()
+                    Slider(
+                        value = (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f),
+                        onValueChange = { frac ->
+                            val targetMs = (frac * safeDuration).toInt()
+                            positionMs = targetMs
+                            runCatching { videoViewRef?.seekTo(targetMs) }
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color(0xFF0A84FF),
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.18f),
+                                modifier = Modifier.springClickable {
+                                    val vv = videoViewRef ?: return@springClickable
+                                    if (vv.isPlaying) {
+                                        vv.pause()
+                                        isPlaying = false
+                                    } else {
+                                        vv.start()
+                                        isPlaying = true
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = if (isPlaying) "Pause" else "Play",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                            Text(
+                                text = "${formatMediaDuration(positionMs / 1000)} / ${formatMediaDuration(durationMs / 1000)}",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF0A84FF).copy(alpha = 0.24f),
+                            modifier = Modifier.springClickable {
+                                playbackSpeed = when {
+                                    playbackSpeed < 1.25f -> 1.5f
+                                    playbackSpeed < 1.75f -> 2.0f
+                                    else -> 1.0f
+                                }
+                                mediaPlayerRef?.let { mp ->
+                                    runCatching { mp.playbackParams = mp.playbackParams.setSpeed(playbackSpeed) }
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = when {
+                                    playbackSpeed >= 1.9f -> "2.0x"
+                                    playbackSpeed >= 1.4f -> "1.5x"
+                                    else -> "1.0x"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64D2FF),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
