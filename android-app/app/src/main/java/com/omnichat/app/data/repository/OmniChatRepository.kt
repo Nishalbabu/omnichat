@@ -349,8 +349,20 @@ class OmniChatRepository(
             )
         }
         return db.withTransaction {
-            val existingById = loadExistingMessagesMap(rawEntities.map { it.id })
-            val mapped = rawEntities.map { mergePreservedPaths(it, existingById[it.id]) }
+            val convIds = rawEntities.map { it.conversationId }.distinct()
+            val validConvIds = HashSet<String>(convIds.size)
+            convIds.chunked(450).forEach { chunk ->
+                conversationDao.getByIds(chunk).forEach { validConvIds.add(it.id) }
+            }
+            val scopedEntities = if (validConvIds.size == convIds.size) {
+                rawEntities
+            } else {
+                rawEntities.filter { validConvIds.contains(it.conversationId) }
+            }
+            if (scopedEntities.isEmpty()) return@withTransaction emptyList()
+
+            val existingById = loadExistingMessagesMap(scopedEntities.map { it.id })
+            val mapped = scopedEntities.map { mergePreservedPaths(it, existingById[it.id]) }
             for (msg in mapped) {
                 if (msg.isOutgoing) {
                     messageDao.deleteMatchingOptimisticOutgoing(

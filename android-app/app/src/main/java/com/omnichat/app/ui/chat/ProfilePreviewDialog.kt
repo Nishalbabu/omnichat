@@ -140,7 +140,7 @@ fun ProfileAvatarPreviewDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 680.dp)
+                        .heightIn(max = 580.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     // Enlarged HD Profile Photo Header

@@ -8,6 +8,7 @@ import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.ui.inbox.ConversationCategory
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,7 +29,8 @@ class NotificationReplyReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(Dispatchers.IO).launch {
+        val handler = CoroutineExceptionHandler { _, _ -> }
+        CoroutineScope(Dispatchers.IO + handler).launch {
             try {
                 val repository = OmniChatRepository.getInstance(appContext)
                 val telegram = TelegramIntegrationManager.getInstance(appContext, repository)
@@ -63,6 +65,8 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
                     }
                 }
+            } catch (_: Throwable) {
+                // Prevent broadcast coroutine failures from crashing the app process
             } finally {
                 pendingResult.finish()
             }

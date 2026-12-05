@@ -14,6 +14,8 @@ import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.buildAvatarInitials
 import io.github.tdlibandroid.ktx.TdClient
 import io.github.tdlibandroid.ktx.TdException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,7 +51,10 @@ class TelegramIntegrationManager(
     private val repository: OmniChatRepository,
     private val credentialsStore: TelegramCredentialsStore = TelegramCredentialsStore(context)
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Uncaught Telegram coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeExceptionHandler)
     private val lastReadOutboxByChat = ConcurrentHashMap<Long, Long>()
     private val fileCache = ConcurrentHashMap<Int, TelegramFileState>()
     private val lastFileEmitMs = ConcurrentHashMap<Int, Long>()
@@ -180,7 +185,13 @@ class TelegramIntegrationManager(
 
         updatesJob = scope.launch {
             newClient.updates.collect { update ->
-                handleUpdate(newClient, update)
+                try {
+                    handleUpdate(newClient, update)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed handling TDLib update ${update.javaClass.simpleName}", t)
+                }
             }
         }
         errorsJob = scope.launch {
@@ -210,14 +221,16 @@ class TelegramIntegrationManager(
             is TdApi.UpdateMessageInteractionInfo -> {
                 val json = TelegramMapper.extractReactions(update.interactionInfo)
                 scope.launch {
-                    repository.updateTelegramMessageReactions(update.chatId, update.messageId, json)
+                    runCatching {
+                        repository.updateTelegramMessageReactions(update.chatId, update.messageId, json)
+                    }
                 }
             }
             is TdApi.UpdateDeleteMessages -> {
                 if (!update.fromCache && update.isPermanent && update.messageIds != null) {
                     val storedIds = update.messageIds.map { TelegramMapper.messageIdFor(update.chatId, it) }
                     scope.launch {
-                        repository.deleteMessagesByIds(storedIds)
+                        runCatching { repository.deleteMessagesByIds(storedIds) }
                     }
                 }
             }
@@ -231,23 +244,31 @@ class TelegramIntegrationManager(
                     else -> TelegramMapper.extractMessagePreview(c)
                 }
                 scope.launch {
-                    repository.updateTelegramMessageEdited(update.chatId, update.messageId, editedText)
+                    runCatching {
+                        repository.updateTelegramMessageEdited(update.chatId, update.messageId, editedText)
+                    }
                 }
             }
             is TdApi.UpdateMessageEdited -> {
                 scope.launch {
-                    val refreshed = runCatching { tdClient.send(TdApi.GetMessage(update.chatId, update.messageId)) }.getOrNull()
-                    if (refreshed != null) {
-                        val lastRead = lastReadOutboxByChat[update.chatId] ?: 0L
-                        val profiles = resolveGroupSenderProfiles(tdClient, update.chatId, listOf(refreshed))
-                        repository.upsertTelegramMessages(listOf(refreshed), lastRead, profiles)
+                    runCatching {
+                        val refreshed = runCatching { tdClient.send(TdApi.GetMessage(update.chatId, update.messageId)) }.getOrNull()
+                        if (refreshed != null) {
+                            val lastRead = lastReadOutboxByChat[update.chatId] ?: 0L
+                            val profiles = resolveGroupSenderProfiles(tdClient, update.chatId, listOf(refreshed))
+                            repository.upsertTelegramMessages(listOf(refreshed), lastRead, profiles)
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "UpdateMessageEdited sync failed", err)
                     }
                 }
             }
             is TdApi.UpdateMessageIsPinned -> {
                 scope.launch {
-                    repository.updateTelegramMessagePinned(update.chatId, update.messageId, update.isPinned)
-                    refreshPinnedMessageForChat(tdClient, update.chatId)
+                    runCatching {
+                        repository.updateTelegramMessagePinned(update.chatId, update.messageId, update.isPinned)
+                        refreshPinnedMessageForChat(tdClient, update.chatId)
+                    }
                 }
             }
             is TdApi.UpdateChatAction -> {
@@ -286,28 +307,35 @@ class TelegramIntegrationManager(
                     if (!msg.isOutgoing && !isBulkSyncingChats) {
                         val msgMillis = msg.date.toLong() * 1000L
                         if (msgMillis >= System.currentTimeMillis() - 90_000L && seenAlertMessageIds.add(msg.id)) {
-                            scope.launch { dispatchIncomingMessageAlert(tdClient, msg) }
+                            scope.launch {
+                                runCatching { dispatchIncomingMessageAlert(tdClient, msg) }
+                                    .onFailure { Log.w(TAG, "Incoming alert failed", it) }
+                            }
                         }
                     }
                     if (msg.chatId == activeOpenChatId) {
                         scope.launch {
-                            val chat = runCatching { tdClient.send(TdApi.GetChat(msg.chatId)) }.getOrNull()
-                            if (chat != null) {
-                                recordChatType(chat)
-                                lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
-                                val profiles = resolveGroupSenderProfiles(tdClient, chat.id, listOf(msg))
-                                val senderKey = TelegramMapper.senderKeyOf(msg.senderId)
-                                val senderProfile = senderKey?.let { profiles[it] }
-                                repository.upsertTelegramChat(chat, msg, senderProfile)
-                                enqueueChatAvatarPrefetch(chat)
-                                enqueueMessageMediaPrefetch(
-                                    TelegramMapper.mapMessageToEntity(msg, chat.lastReadOutboxMessageId, senderProfile)
-                                )
-                            } else {
-                                val lastRead = lastReadOutboxByChat[msg.chatId] ?: 0L
-                                val profiles = resolveGroupSenderProfiles(tdClient, msg.chatId, listOf(msg))
-                                val inserted = repository.upsertTelegramMessages(listOf(msg), lastRead, profiles)
-                                inserted.forEach { enqueueMessageMediaPrefetch(it) }
+                            runCatching {
+                                val chat = runCatching { tdClient.send(TdApi.GetChat(msg.chatId)) }.getOrNull()
+                                if (chat != null) {
+                                    recordChatType(chat)
+                                    lastReadOutboxByChat[chat.id] = chat.lastReadOutboxMessageId
+                                    val profiles = resolveGroupSenderProfiles(tdClient, chat.id, listOf(msg))
+                                    val senderKey = TelegramMapper.senderKeyOf(msg.senderId)
+                                    val senderProfile = senderKey?.let { profiles[it] }
+                                    repository.upsertTelegramChat(chat, msg, senderProfile)
+                                    enqueueChatAvatarPrefetch(chat)
+                                    enqueueMessageMediaPrefetch(
+                                        TelegramMapper.mapMessageToEntity(msg, chat.lastReadOutboxMessageId, senderProfile)
+                                    )
+                                } else {
+                                    val lastRead = lastReadOutboxByChat[msg.chatId] ?: 0L
+                                    val profiles = resolveGroupSenderProfiles(tdClient, msg.chatId, listOf(msg))
+                                    val inserted = repository.upsertTelegramMessages(listOf(msg), lastRead, profiles)
+                                    inserted.forEach { enqueueMessageMediaPrefetch(it) }
+                                }
+                            }.onFailure { err ->
+                                Log.w(TAG, "Active chat message update failed", err)
                             }
                         }
                     } else if (!isBulkSyncingChats) {
@@ -366,8 +394,12 @@ class TelegramIntegrationManager(
                 }
             }
             if (entries.isNotEmpty()) {
-                repository.upsertTelegramChatsBatch(entries)
-                prefetched.forEach { enqueueChatAvatarPrefetch(it) }
+                runCatching {
+                    repository.upsertTelegramChatsBatch(entries)
+                    prefetched.forEach { enqueueChatAvatarPrefetch(it) }
+                }.onFailure { err ->
+                    Log.w(TAG, "Coalesced chat upsert failed", err)
+                }
             }
         }
     }
@@ -496,7 +528,8 @@ class TelegramIntegrationManager(
             pendingDbFileUpdates.remove(k)?.let { snapshot[k] = it }
         }
         if (snapshot.isNotEmpty()) {
-            repository.onTelegramFilesDownloaded(snapshot)
+            runCatching { repository.onTelegramFilesDownloaded(snapshot) }
+                .onFailure { Log.w(TAG, "flushPendingDbFiles failed", it) }
         }
     }
 

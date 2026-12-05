@@ -3,10 +3,12 @@ package com.omnichat.app
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.util.Log
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.notifications.LumaNotificationCenter
 import com.omnichat.app.security.KeystoreCryptoManager
 import com.omnichat.app.ui.chat.LumaTimeFormatter
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,7 +19,10 @@ import kotlinx.coroutines.launch
  * notification channels, foreground state, and system 12h/24h clock format off the main thread.
  */
 class LumaApplication : Application() {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("LumaApplication", "Uncaught background init error", throwable)
+    }
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
 
     @Volatile
     var prewarmedKeystoreReady: Boolean? = null
@@ -26,8 +31,8 @@ class LumaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val ctx = applicationContext
-        LumaTimeFormatter.syncWithSystem(ctx)
-        LumaNotificationCenter.ensureChannels(ctx)
+        runCatching { LumaTimeFormatter.syncWithSystem(ctx) }
+        runCatching { LumaNotificationCenter.ensureChannels(ctx) }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var startedCount = 0
@@ -48,9 +53,13 @@ class LumaApplication : Application() {
         })
 
         appScope.launch {
-            val repo = OmniChatRepository.getInstance(ctx)
-            repo.ensureInitialSeed()
-            prewarmedKeystoreReady = KeystoreCryptoManager().isKeystoreReady()
+            runCatching {
+                val repo = OmniChatRepository.getInstance(ctx)
+                repo.ensureInitialSeed()
+                prewarmedKeystoreReady = KeystoreCryptoManager().isKeystoreReady()
+            }.onFailure { err ->
+                Log.w("LumaApplication", "Prewarm failed", err)
+            }
         }
     }
 

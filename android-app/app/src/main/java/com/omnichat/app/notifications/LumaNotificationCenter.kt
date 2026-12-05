@@ -63,33 +63,35 @@ object LumaNotificationCenter {
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channels = listOf(
-            NotificationChannel(
-                CHANNEL_PERSONAL,
-                "Personal Chats",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Direct messages from people"
-                enableVibration(true)
-                enableLights(true)
-            },
-            NotificationChannel(
-                CHANNEL_GROUPS,
-                "Groups",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Group conversations"
-            },
-            NotificationChannel(
-                CHANNEL_CHANNELS,
-                "Channels",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Channel broadcasts"
-            }
-        )
-        channels.forEach { manager.createNotificationChannel(it) }
+        runCatching {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channels = listOf(
+                NotificationChannel(
+                    CHANNEL_PERSONAL,
+                    "Personal Chats",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Direct messages from people"
+                    enableVibration(true)
+                    enableLights(true)
+                },
+                NotificationChannel(
+                    CHANNEL_GROUPS,
+                    "Groups",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Group conversations"
+                },
+                NotificationChannel(
+                    CHANNEL_CHANNELS,
+                    "Channels",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Channel broadcasts"
+                }
+            )
+            channels.forEach { manager.createNotificationChannel(it) }
+        }
     }
 
     fun isCategoryEnabled(
@@ -310,14 +312,18 @@ object LumaNotificationCenter {
         }
 
         val notifId = conversationId.hashCode()
-        NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        }
     }
 
     fun clearConversationNotification(context: Context, conversationId: String) {
         synchronized(conversationHistories) {
             conversationHistories.remove(conversationId)
         }
-        NotificationManagerCompat.from(context).cancel(conversationId.hashCode())
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(conversationId.hashCode())
+        }
     }
 
     private fun createCircularAvatarIcon(

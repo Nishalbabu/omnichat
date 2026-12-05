@@ -3,6 +3,7 @@ package com.omnichat.app.integration.telegram
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +33,9 @@ data class VoicePlaybackState(
  * 200ms progress ticks for inline chat bubble playback.
  */
 class TelegramVoicePlayer {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+    )
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
 
