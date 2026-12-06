@@ -4,11 +4,17 @@ import androidx.compose.runtime.Immutable
 import com.omnichat.app.data.local.entity.ConversationEntity
 import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.ui.chat.ChatMediaInfo
+import com.omnichat.app.ui.chat.LumaTextEntity
+import com.omnichat.app.ui.chat.LumaTextEntityKind
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.MessagePollData
 import com.omnichat.app.ui.chat.MessageReactionItem
+import com.omnichat.app.ui.chat.PollOptionItem
+import com.omnichat.app.ui.chat.encodePollData
 import com.omnichat.app.ui.chat.encodeReactions
+import com.omnichat.app.ui.chat.encodeTextEntities
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.DataOriginLabel
 import com.omnichat.app.ui.inbox.MessagingPlatform
@@ -59,6 +65,48 @@ data class NewChatSearchResult(
 )
 
 @Immutable
+data class TelegramChatFolder(
+    val id: Int,
+    val title: String
+)
+
+@Immutable
+data class ChatMemberItem(
+    val userId: Long,
+    val displayName: String,
+    val roleLabel: String,
+    val avatarInitials: String,
+    val avatarLocalPath: String? = null
+)
+
+@Immutable
+data class ForumTopicItem(
+    val topicId: Int,
+    val name: String,
+    val unreadCount: Int,
+    val isPinned: Boolean,
+    val isClosed: Boolean,
+    val lastMessagePreview: String = ""
+)
+
+@Immutable
+data class MessageViewerItem(
+    val userId: Long,
+    val displayName: String,
+    val viewedAtLabel: String,
+    val avatarInitials: String,
+    val avatarLocalPath: String? = null
+)
+
+@Immutable
+data class TelegramStorageSummary(
+    val filesSizeBytes: Long = 0L,
+    val fileCount: Int = 0,
+    val databaseSizeBytes: Long = 0L,
+    val logSizeBytes: Long = 0L
+)
+
+@Immutable
 data class ChatProfileDetails(
     val conversationId: String,
     val tdChatId: Long,
@@ -75,7 +123,12 @@ data class ChatProfileDetails(
     val tdUserId: Long? = null,
     val canBeCalled: Boolean = false,
     val supportsVideoCalls: Boolean = false,
-    val isMuted: Boolean = false
+    val isMuted: Boolean = false,
+    val isJoinedMember: Boolean = true,
+    val viewAsTopics: Boolean = false,
+    val messageAutoDeleteTime: Int = 0,
+    val supergroupId: Long? = null,
+    val isChannel: Boolean = false
 )
 
 @Immutable
@@ -263,6 +316,22 @@ object TelegramMapper {
                     durationSecs = video.duration.coerceAtLeast(0)
                 )
             }
+            is TdApi.MessageAnimation -> {
+                val anim = content.animation ?: return null
+                val file = anim.animation
+                val thumb = anim.thumbnail?.file
+                ChatMediaInfo(
+                    type = MessageMediaType.ANIMATION,
+                    fileId = file?.id ?: 0,
+                    localPath = completedPathOf(file),
+                    previewFileId = thumb?.id ?: 0,
+                    previewLocalPath = completedPathOf(thumb),
+                    fileName = anim.fileName?.takeIf { it.isNotBlank() } ?: "Animation.mp4",
+                    mimeType = anim.mimeType?.takeIf { it.isNotBlank() } ?: "video/mp4",
+                    sizeBytes = (file?.expectedSize ?: 0L).coerceAtLeast(file?.size ?: 0L),
+                    durationSecs = anim.duration.coerceAtLeast(0)
+                )
+            }
             is TdApi.MessageSticker -> {
                 val sticker = content.sticker ?: return null
                 val isWebp = sticker.format is TdApi.StickerFormatWebp
@@ -310,7 +379,14 @@ object TelegramMapper {
                 val caption = content.caption?.text?.takeIf { it.isNotBlank() }
                 if (caption != null) "[Voice note] $caption" else "[Voice note]"
             }
-            is TdApi.MessageAnimation -> "[GIF]"
+            is TdApi.MessageAnimation -> {
+                val caption = content.caption?.text?.takeIf { it.isNotBlank() }
+                if (caption != null) "[GIF] $caption" else "[GIF]"
+            }
+            is TdApi.MessagePoll -> {
+                val q = content.poll?.question?.text?.takeIf { it.isNotBlank() }
+                if (q != null) "Poll: $q" else "[Poll]"
+            }
             is TdApi.MessageSticker -> {
                 val emoji = content.sticker?.emoji?.takeIf { it.isNotBlank() }
                 if (emoji != null) "$emoji [Sticker]" else "[Sticker]"
@@ -338,6 +414,13 @@ object TelegramMapper {
             "No messages yet"
         }
         val avatarSmall = chat.photo?.small
+        val draftText = (chat.draftMessage?.content as? TdApi.DraftMessageContentText)
+            ?.text?.text?.trim()?.takeIf { it.isNotBlank() }
+        val folderIdsCsv = chat.positions
+            ?.mapNotNull { (it.list as? TdApi.ChatListFolder)?.chatFolderId }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+            ?.joinToString(",")
 
         return ConversationEntity(
             id = conversationIdFor(chat.id),
@@ -354,7 +437,12 @@ object TelegramMapper {
             originName = DataOriginLabel.INTEGRATION.name,
             notificationKey = null,
             avatarFileId = avatarSmall?.id ?: 0,
-            avatarLocalPath = completedPathOf(avatarSmall)
+            avatarLocalPath = completedPathOf(avatarSmall),
+            draftText = draftText,
+            folderIdsCsv = folderIdsCsv,
+            unreadMentionCount = chat.unreadMentionCount.coerceAtLeast(0),
+            lastReadInboxMessageId = chat.lastReadInboxMessageId,
+            messageAutoDeleteTime = chat.messageAutoDeleteTime.coerceAtLeast(0)
         )
     }
 
@@ -380,14 +468,33 @@ object TelegramMapper {
         }
         val errorReason = (message.sendingState as? TdApi.MessageSendingStateFailed)?.error?.message
         val media = extractMediaInfo(message.content)
-        val bodyText = when (val c = message.content) {
-            is TdApi.MessagePhoto -> c.caption?.text?.trim().orEmpty()
-            is TdApi.MessageVideo -> c.caption?.text?.trim().orEmpty()
-            is TdApi.MessageDocument -> c.caption?.text?.trim().orEmpty()
-            is TdApi.MessageAudio -> c.caption?.text?.trim().orEmpty()
-            is TdApi.MessageVoiceNote -> c.caption?.text?.trim().orEmpty()
-            else -> extractMessagePreview(c)
+        val formattedSource: TdApi.FormattedText? = when (val c = message.content) {
+            is TdApi.MessageText -> c.text
+            is TdApi.MessagePhoto -> c.caption
+            is TdApi.MessageVideo -> c.caption
+            is TdApi.MessageDocument -> c.caption
+            is TdApi.MessageAudio -> c.caption
+            is TdApi.MessageVoiceNote -> c.caption
+            is TdApi.MessageAnimation -> c.caption
+            else -> null
         }
+        val rawBody = formattedSource?.text
+        val bodyText = if (message.content is TdApi.MessageText) {
+            rawBody?.takeIf { it.isNotBlank() }?.trimEnd() ?: extractMessagePreview(message.content)
+        } else if (formattedSource != null) {
+            rawBody?.trim().orEmpty()
+        } else if (message.content is TdApi.MessagePoll) {
+            ""
+        } else {
+            extractMessagePreview(message.content)
+        }
+        val leadingShift = if (rawBody != null && message.content !is TdApi.MessageText) {
+            val firstNonSpace = rawBody.indexOfFirst { !it.isWhitespace() }
+            if (firstNonSpace > 0) firstNonSpace else 0
+        } else 0
+        val mappedEntities = extractTextEntities(formattedSource, bodyText.length, leadingShift)
+        val pollData = extractPollData(message.content)
+        val replyThreadCount = message.interactionInfo?.replyInfo?.replyCount?.coerceAtLeast(0) ?: 0
 
         return MessageEntity(
             id = "$TG_MSG_PREFIX${message.chatId}_${message.id}",
@@ -416,7 +523,95 @@ object TelegramMapper {
             isPinned = message.isPinned,
             replyToMessageId = (message.replyTo as? TdApi.MessageReplyToMessage)?.messageId ?: 0L,
             replyPreviewText = extractReplyPreview(message.replyTo),
-            forwardFromName = extractForwardOriginLabel(message.forwardInfo)
+            forwardFromName = extractForwardOriginLabel(message.forwardInfo),
+            mediaAlbumId = message.mediaAlbumId,
+            textEntitiesJson = encodeTextEntities(mappedEntities),
+            pollJson = encodePollData(pollData),
+            replyThreadCount = replyThreadCount
+        )
+    }
+
+    fun extractTextEntities(
+        formatted: TdApi.FormattedText?,
+        maxLength: Int = Int.MAX_VALUE,
+        leadingShift: Int = 0
+    ): List<LumaTextEntity> {
+        val raw = formatted?.entities ?: return emptyList()
+        return raw.mapNotNull { entity ->
+            val start = (entity.offset - leadingShift).coerceAtLeast(0)
+            val end = (entity.offset + entity.length - leadingShift).coerceAtMost(maxLength)
+            val len = end - start
+            if (len <= 0) return@mapNotNull null
+            var extra: String? = null
+            val kind = when (val t = entity.type) {
+                is TdApi.TextEntityTypeBold -> LumaTextEntityKind.BOLD
+                is TdApi.TextEntityTypeItalic -> LumaTextEntityKind.ITALIC
+                is TdApi.TextEntityTypeUnderline -> LumaTextEntityKind.UNDERLINE
+                is TdApi.TextEntityTypeStrikethrough -> LumaTextEntityKind.STRIKE
+                is TdApi.TextEntityTypeCode -> LumaTextEntityKind.CODE
+                is TdApi.TextEntityTypePre -> LumaTextEntityKind.PRE
+                is TdApi.TextEntityTypePreCode -> {
+                    extra = t.language?.takeIf { it.isNotBlank() }
+                    LumaTextEntityKind.PRE
+                }
+                is TdApi.TextEntityTypeSpoiler -> LumaTextEntityKind.SPOILER
+                is TdApi.TextEntityTypeBlockQuote,
+                is TdApi.TextEntityTypeExpandableBlockQuote -> LumaTextEntityKind.BLOCKQUOTE
+                is TdApi.TextEntityTypeTextUrl -> {
+                    extra = t.url?.takeIf { it.isNotBlank() }
+                    LumaTextEntityKind.URL
+                }
+                is TdApi.TextEntityTypeUrl -> LumaTextEntityKind.URL
+                is TdApi.TextEntityTypeMention -> LumaTextEntityKind.MENTION
+                else -> return@mapNotNull null
+            }
+            LumaTextEntity(offset = start, length = len, kind = kind, extra = extra)
+        }
+    }
+
+    fun toTdTextEntities(entities: List<LumaTextEntity>): Array<TdApi.TextEntity> {
+        return entities.mapNotNull { e ->
+            val type: TdApi.TextEntityType = when (e.kind) {
+                LumaTextEntityKind.BOLD -> TdApi.TextEntityTypeBold()
+                LumaTextEntityKind.ITALIC -> TdApi.TextEntityTypeItalic()
+                LumaTextEntityKind.UNDERLINE -> TdApi.TextEntityTypeUnderline()
+                LumaTextEntityKind.STRIKE -> TdApi.TextEntityTypeStrikethrough()
+                LumaTextEntityKind.CODE -> TdApi.TextEntityTypeCode()
+                LumaTextEntityKind.PRE -> TdApi.TextEntityTypePre()
+                LumaTextEntityKind.SPOILER -> TdApi.TextEntityTypeSpoiler()
+                LumaTextEntityKind.BLOCKQUOTE -> TdApi.TextEntityTypeBlockQuote()
+                LumaTextEntityKind.URL -> TdApi.TextEntityTypeUrl()
+                LumaTextEntityKind.MENTION -> TdApi.TextEntityTypeMention()
+            }
+            TdApi.TextEntity(e.offset, e.length, type)
+        }.toTypedArray()
+    }
+
+    fun extractPollData(content: TdApi.MessageContent?): MessagePollData? {
+        val mp = content as? TdApi.MessagePoll ?: return null
+        val poll = mp.poll ?: return null
+        val quiz = poll.type as? TdApi.PollTypeQuiz
+        val correctSet = quiz?.correctOptionIds?.toSet().orEmpty()
+        val mappedOptions = poll.options?.mapIndexed { idx, opt ->
+            PollOptionItem(
+                id = idx,
+                text = opt.text?.text.orEmpty(),
+                voterCount = opt.voterCount.coerceAtLeast(0),
+                votePercentage = opt.votePercentage.coerceIn(0, 100),
+                isChosen = opt.isChosen,
+                isCorrect = correctSet.contains(idx)
+            )
+        }.orEmpty()
+        return MessagePollData(
+            pollId = poll.id,
+            question = poll.question?.text.orEmpty(),
+            options = mappedOptions,
+            totalVoterCount = poll.totalVoterCount.coerceAtLeast(0),
+            isAnonymous = poll.isAnonymous,
+            allowsMultipleAnswers = poll.allowsMultipleAnswers,
+            isQuiz = quiz != null,
+            isClosed = poll.isClosed,
+            explanation = quiz?.explanation?.text?.takeIf { it.isNotBlank() }
         )
     }
 

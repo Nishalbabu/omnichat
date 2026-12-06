@@ -10,8 +10,12 @@ import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.decodePollData
 import com.omnichat.app.ui.chat.decodeReactions
+import com.omnichat.app.ui.chat.decodeTextEntities
+import com.omnichat.app.ui.chat.encodePollData
 import com.omnichat.app.ui.chat.encodeReactions
+import com.omnichat.app.ui.chat.encodeTextEntities
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
@@ -48,7 +52,12 @@ fun ConversationEntity.toUiModel(): ConversationItem {
         origin = origin,
         notificationKey = notificationKey,
         avatarFileId = avatarFileId,
-        avatarLocalPath = avatarLocalPath
+        avatarLocalPath = avatarLocalPath,
+        draftText = draftText,
+        folderIds = folderIdsCsv?.split(',')?.mapNotNull { it.trim().toIntOrNull() }.orEmpty(),
+        unreadMentionCount = unreadMentionCount,
+        lastReadInboxMessageId = lastReadInboxMessageId,
+        messageAutoDeleteTime = messageAutoDeleteTime
     )
 }
 
@@ -70,7 +79,12 @@ fun ConversationItem.toEntity(
     originName = origin.name,
     notificationKey = notificationKey,
     avatarFileId = avatarFileId,
-    avatarLocalPath = avatarLocalPath
+    avatarLocalPath = avatarLocalPath,
+    draftText = draftText,
+    folderIdsCsv = folderIds.takeIf { it.isNotEmpty() }?.joinToString(","),
+    unreadMentionCount = unreadMentionCount,
+    lastReadInboxMessageId = lastReadInboxMessageId,
+    messageAutoDeleteTime = messageAutoDeleteTime
 )
 
 fun MessageEntity.toUiModel(): ChatMessage {
@@ -120,7 +134,11 @@ fun MessageEntity.toUiModel(): ChatMessage {
         isPinned = isPinned,
         replyToMessageId = replyToMessageId,
         replyPreviewText = replyPreviewText,
-        forwardFromName = forwardFromName
+        forwardFromName = forwardFromName,
+        mediaAlbumId = mediaAlbumId,
+        textEntities = decodeTextEntities(textEntitiesJson),
+        pollData = decodePollData(pollJson),
+        replyThreadCount = replyThreadCount
     )
 }
 
@@ -151,7 +169,11 @@ fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     isPinned = isPinned,
     replyToMessageId = replyToMessageId,
     replyPreviewText = replyPreviewText,
-    forwardFromName = forwardFromName
+    forwardFromName = forwardFromName,
+    mediaAlbumId = mediaAlbumId,
+    textEntitiesJson = encodeTextEntities(textEntities),
+    pollJson = encodePollData(pollData),
+    replyThreadCount = replyThreadCount
 )
 
 /**

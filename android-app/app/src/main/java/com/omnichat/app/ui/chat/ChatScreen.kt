@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -77,10 +78,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import com.omnichat.app.integration.ThreadCapabilityResolver
+import com.omnichat.app.integration.telegram.MessageViewerItem
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramVoiceRecorder
@@ -149,6 +153,18 @@ fun ChatScreen(
     onCycleVoiceSpeed: () -> Unit = {},
     onSendQuietMessage: (String, Long?) -> Unit = { _, _ -> },
     onScheduleMessage: (String, Long?, Int) -> Unit = { _, _, _ -> },
+    threadComments: List<ChatMessage> = emptyList(),
+    messageViewers: List<MessageViewerItem> = emptyList(),
+    onFindUnreadMentions: (((List<Long>) -> Unit)) -> Unit = { it(emptyList()) },
+    onSyncDraft: (String, Long?) -> Unit = { _, _ -> },
+    onSendAlbum: (List<Uri>, String) -> Unit = { _, _ -> },
+    onVotePoll: (ChatMessage, IntArray) -> Unit = { _, _ -> },
+    onSendPoll: (String, List<String>, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onSetAutoDeleteTime: (Int) -> Unit = {},
+    onLoadComments: (Long) -> Unit = {},
+    onClearComments: () -> Unit = {},
+    onLoadViewers: (Long) -> Unit = {},
+    onClearViewers: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (conversation == null) {
@@ -176,6 +192,11 @@ fun ChatScreen(
     var draftText by rememberSaveable { mutableStateOf("") }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
+    var showPollCreatorDialog by remember { mutableStateOf(false) }
+    var showAutoDeleteDialog by remember { mutableStateOf(false) }
+    var activeCommentsMsgId by remember(conversation.id) { mutableStateOf<Long?>(null) }
+    var activeViewersMsgId by remember(conversation.id) { mutableStateOf<Long?>(null) }
+    var pendingUnreadMentions by remember(conversation.id) { mutableStateOf<List<Long>>(emptyList()) }
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var zoomedPhotoMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -220,6 +241,22 @@ fun ChatScreen(
         }
     }
 
+    LaunchedEffect(conversation.id) {
+        val remoteDraft = conversation.draftText.orEmpty()
+        if (draftText.isEmpty() && remoteDraft.isNotEmpty()) {
+            draftText = remoteDraft
+        }
+        if (conversation.unreadMentionCount > 0) {
+            onFindUnreadMentions { ids -> pendingUnreadMentions = ids }
+        }
+    }
+
+    LaunchedEffect(draftText, replyingToMessage?.id, editingMessage?.id, conversation.id) {
+        if (editingMessage != null) return@LaunchedEffect
+        delay(900L)
+        onSyncDraft(draftText, TelegramMapper.extractMessageId(replyingToMessage?.id ?: ""))
+    }
+
     BackHandler(enabled = isMultiSelectMode || isSearchInChatOpen) {
         if (isMultiSelectMode) {
             selectedMessageIds = emptySet()
@@ -247,6 +284,15 @@ fun ChatScreen(
         }
     }
 
+    val albumPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onSendAlbum(uris, draftText.trim())
+            draftText = ""
+        }
+    }
+
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -261,8 +307,12 @@ fun ChatScreen(
 
     val customization = LocalLumaCustomization.current
     val isGroupChat = conversation.category == ConversationCategory.GROUPS
-    val resolvedRows = displayRows ?: remember(messages, isGroupChat) {
-        buildChatDisplayRows(messages, isGroupChat)
+    val resolvedRows = displayRows ?: remember(messages, isGroupChat, conversation.lastReadInboxMessageId) {
+        buildChatDisplayRows(
+            messages = messages,
+            isGroupChat = isGroupChat,
+            lastReadInboxMessageId = conversation.lastReadInboxMessageId
+        )
     }
 
     var hasPerformedInitialScroll by remember(conversation.id) { mutableStateOf(false) }
@@ -502,6 +552,24 @@ fun ChatScreen(
             )
         }
 
+        val jumpToStoredId: (String) -> Unit = { targetId ->
+            val rowIdx = resolvedRows.indexOfFirst { it.message.id == targetId }
+            if (rowIdx >= 0) {
+                val lazyIdx = rowIdx + if (isLoadingOlderHistory) 1 else 0
+                highlightedMessageId = targetId
+                coroutineScope.launch {
+                    listState.animateScrollToItem(lazyIdx)
+                }
+            }
+        }
+        val jumpToTdMessageId: (Long) -> Unit = { tdId ->
+            val targetId = TelegramMapper.messageIdFor(
+                TelegramMapper.extractChatId(conversation.id) ?: 0L,
+                tdId
+            )
+            jumpToStoredId(targetId)
+        }
+
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -519,23 +587,6 @@ fun ChatScreen(
             }
             val combinedMatches = remember(localMatches, remoteSearchMatchIds) {
                 (localMatches + remoteSearchMatchIds).distinct()
-            }
-            val jumpToStoredId: (String) -> Unit = { targetId ->
-                val rowIdx = resolvedRows.indexOfFirst { it.message.id == targetId }
-                if (rowIdx >= 0) {
-                    val lazyIdx = rowIdx + if (isLoadingOlderHistory) 1 else 0
-                    highlightedMessageId = targetId
-                    coroutineScope.launch {
-                        listState.animateScrollToItem(lazyIdx)
-                    }
-                }
-            }
-            val jumpToTdMessageId: (Long) -> Unit = { tdId ->
-                val targetId = TelegramMapper.messageIdFor(
-                    TelegramMapper.extractChatId(conversation.id) ?: 0L,
-                    tdId
-                )
-                jumpToStoredId(targetId)
             }
 
             Column {
@@ -564,6 +615,7 @@ fun ChatScreen(
                         },
                         onTogglePin = onTogglePin,
                         onScheduleReminderClick = { showReminderDialog = true },
+                        onAutoDeleteMenuClick = { showAutoDeleteDialog = true },
                         onToggleArchive = onToggleArchive
                     )
                 }
@@ -852,6 +904,27 @@ fun ChatScreen(
                         } else {
                             Spacer(modifier = Modifier.height(if (row.isGroupedWithPrev) 3.dp else 10.dp))
                         }
+                        if (row.isFirstUnread) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "Unread Messages",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         MessageBubble(
                             message = message,
@@ -867,6 +940,30 @@ fun ChatScreen(
                             isMediaSavedToDownloads = media != null && media.fileId > 0 && savedDownloadFileIds.contains(media.fileId),
                             precomputedSenderDisplay = row.senderDisplay,
                             precomputedSenderInitials = row.senderInitials,
+                            albumMessages = row.albumMessages,
+                            fileStates = fileStates,
+                            onAlbumMediaClick = { clicked ->
+                                val clickedMedia = clicked.media
+                                val livePath = clickedMedia?.fileId?.let { fileStates[it]?.takeIf { st -> st.isCompleted }?.localPath }
+                                val diskPath = (livePath ?: clickedMedia?.localPath)?.takeIf { File(it).exists() }
+                                if (clickedMedia?.type == MessageMediaType.VIDEO && diskPath != null) {
+                                    playingVideoTarget = clicked to diskPath
+                                } else {
+                                    clickedMedia?.fileId?.takeIf { it > 0 }?.let { onRequestDownload(it) }
+                                    zoomedPhotoMessage = clicked
+                                }
+                            },
+                            onVotePollClick = { optionIds -> onVotePoll(message, optionIds) },
+                            onCommentsClick = if (message.replyThreadCount > 0) {
+                                {
+                                    TelegramMapper.extractMessageId(message.id)?.let { tdId ->
+                                        activeCommentsMsgId = tdId
+                                        onLoadComments(tdId)
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             isMultiSelectMode = isMultiSelectMode,
                             isSelected = selectedMessageIds.contains(message.id),
                             isHighlighted = message.id == highlightedMessageId,
@@ -932,36 +1029,78 @@ fun ChatScreen(
                 }
             }
 
-            AnimatedVisibility(
-                visible = showJumpToBottom,
-                enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
-                exit = scaleOut() + fadeOut(),
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 14.dp)
+                    .padding(end = 16.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .springClickable(pressedScale = 0.88f) {
-                            if (resolvedRows.isNotEmpty()) {
-                                coroutineScope.launch {
-                                    listState.scrollToItem(resolvedRows.size + 1)
+                AnimatedVisibility(
+                    visible = pendingUnreadMentions.isNotEmpty() || conversation.unreadMentionCount > 0,
+                    enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                    exit = scaleOut() + fadeOut()
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .springClickable(pressedScale = 0.88f) {
+                                val nextMention = pendingUnreadMentions.firstOrNull()
+                                if (nextMention != null) {
+                                    pendingUnreadMentions = pendingUnreadMentions.drop(1)
+                                    jumpToTdMessageId(nextMention)
+                                } else {
+                                    onFindUnreadMentions { ids ->
+                                        if (ids.isNotEmpty()) {
+                                            pendingUnreadMentions = ids.drop(1)
+                                            jumpToTdMessageId(ids.first())
+                                        }
+                                    }
                                 }
                             }
+                            .clip(CircleShape),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 6.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "@",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                         }
-                        .clip(CircleShape),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-                    shadowElevation = 6.dp
+                    }
+                }
+                AnimatedVisibility(
+                    visible = showJumpToBottom,
+                    enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                    exit = scaleOut() + fadeOut()
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Jump to latest",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    Surface(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .springClickable(pressedScale = 0.88f) {
+                                if (resolvedRows.isNotEmpty()) {
+                                    coroutineScope.launch {
+                                        listState.scrollToItem(resolvedRows.size + 1)
+                                    }
+                                }
+                            }
+                            .clip(CircleShape),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                        shadowElevation = 6.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Jump to latest",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
@@ -1044,6 +1183,20 @@ fun ChatScreen(
                                 onUnpinMessage(tdMsgId)
                             } else {
                                 onPinMessage(target)
+                            }
+                        }
+                    )
+                )
+            }
+            if (isGroupChat && canReply) {
+                add(
+                    Ios18SheetAction(
+                        label = "Read By",
+                        subtitle = "See group members who viewed this",
+                        onClick = {
+                            TelegramMapper.extractMessageId(target.id)?.let { tdId ->
+                                activeViewersMsgId = tdId
+                                onLoadViewers(tdId)
                             }
                         }
                     )
@@ -1161,8 +1314,56 @@ fun ChatScreen(
                 showAttachmentSheet = false
                 when (option) {
                     AttachmentPlaceholderOption.IMAGE -> photoPickerLauncher.launch("image/*")
+                    AttachmentPlaceholderOption.ALBUM -> albumPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    )
                     AttachmentPlaceholderOption.DOCUMENT -> documentPickerLauncher.launch(arrayOf("*/*"))
+                    AttachmentPlaceholderOption.POLL -> showPollCreatorDialog = true
                 }
+            }
+        )
+    }
+
+    if (showPollCreatorDialog) {
+        CreatePollDialog(
+            onDismiss = { showPollCreatorDialog = false },
+            onCreatePoll = { q, opts, anon, multi ->
+                showPollCreatorDialog = false
+                onSendPoll(q, opts, anon, multi)
+            }
+        )
+    }
+
+    if (showAutoDeleteDialog) {
+        AutoDeleteTimerDialog(
+            currentSeconds = conversation.messageAutoDeleteTime,
+            onDismiss = { showAutoDeleteDialog = false },
+            onSelectSeconds = { secs ->
+                showAutoDeleteDialog = false
+                onSetAutoDeleteTime(secs)
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Auto-delete timer updated")
+                }
+            }
+        )
+    }
+
+    if (activeCommentsMsgId != null) {
+        MessageThreadCommentsDialog(
+            comments = threadComments,
+            onDismiss = {
+                activeCommentsMsgId = null
+                onClearComments()
+            }
+        )
+    }
+
+    if (activeViewersMsgId != null) {
+        MessageViewersDialog(
+            viewers = messageViewers,
+            onDismiss = {
+                activeViewersMsgId = null
+                onClearViewers()
             }
         )
     }

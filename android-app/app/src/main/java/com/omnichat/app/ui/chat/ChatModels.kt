@@ -64,7 +64,8 @@ enum class MessageMediaType {
     VOICE_NOTE,
     AUDIO,
     VIDEO,
-    STICKER
+    STICKER,
+    ANIMATION
 }
 
 /**
@@ -115,6 +116,173 @@ fun decodeReactions(encoded: String?): List<MessageReactionItem> {
     }
 }
 
+enum class LumaTextEntityKind {
+    BOLD,
+    ITALIC,
+    UNDERLINE,
+    STRIKE,
+    CODE,
+    PRE,
+    SPOILER,
+    BLOCKQUOTE,
+    URL,
+    MENTION
+}
+
+@Immutable
+data class LumaTextEntity(
+    val offset: Int,
+    val length: Int,
+    val kind: LumaTextEntityKind,
+    val extra: String? = null
+)
+
+fun encodeTextEntities(entities: List<LumaTextEntity>): String? {
+    if (entities.isEmpty()) return null
+    return entities.joinToString("\u001F") { e ->
+        val safeExtra = (e.extra ?: "").replace("\u001F", "").replace("\u001E", "")
+        "${e.offset}\u001E${e.length}\u001E${e.kind.name}\u001E$safeExtra"
+    }
+}
+
+fun decodeTextEntities(encoded: String?): List<LumaTextEntity> {
+    if (encoded.isNullOrBlank()) return emptyList()
+    return encoded.split("\u001F").mapNotNull { token ->
+        val parts = token.split("\u001E")
+        if (parts.size < 3) return@mapNotNull null
+        val off = parts[0].toIntOrNull() ?: return@mapNotNull null
+        val len = parts[1].toIntOrNull() ?: return@mapNotNull null
+        val kind = LumaTextEntityKind.entries.firstOrNull { it.name == parts[2] } ?: return@mapNotNull null
+        if (len <= 0 || off < 0) return@mapNotNull null
+        LumaTextEntity(offset = off, length = len, kind = kind, extra = parts.getOrNull(3)?.takeIf { it.isNotBlank() })
+    }
+}
+
+/**
+ * Lightweight markdown parser converting `**bold**`, `__italic__`, `~~strike~~`, `` `code` ``,
+ * and `||spoiler||` in outgoing user text into clean plain text plus [LumaTextEntity] offsets.
+ */
+fun parseFormattedOutgoingText(raw: String): Pair<String, List<LumaTextEntity>> {
+    if (raw.isEmpty()) return "" to emptyList()
+    val markers = listOf(
+        "**" to LumaTextEntityKind.BOLD,
+        "__" to LumaTextEntityKind.ITALIC,
+        "~~" to LumaTextEntityKind.STRIKE,
+        "||" to LumaTextEntityKind.SPOILER,
+        "`" to LumaTextEntityKind.CODE
+    )
+    val sb = StringBuilder(raw.length)
+    val outEntities = ArrayList<LumaTextEntity>()
+    var i = 0
+    while (i < raw.length) {
+        var matched = false
+        for ((delim, kind) in markers) {
+            if (raw.startsWith(delim, i)) {
+                val closeIdx = raw.indexOf(delim, i + delim.length)
+                if (closeIdx > i + delim.length) {
+                    val inner = raw.substring(i + delim.length, closeIdx)
+                    if (!inner.contains('\n')) {
+                        val startOut = sb.length
+                        sb.append(inner)
+                        outEntities.add(LumaTextEntity(offset = startOut, length = inner.length, kind = kind))
+                        i = closeIdx + delim.length
+                        matched = true
+                        break
+                    }
+                }
+            }
+        }
+        if (!matched) {
+            sb.append(raw[i])
+            i++
+        }
+    }
+    return sb.toString() to outEntities
+}
+
+@Immutable
+data class PollOptionItem(
+    val id: Int,
+    val text: String,
+    val voterCount: Int,
+    val votePercentage: Int,
+    val isChosen: Boolean,
+    val isCorrect: Boolean = false
+)
+
+@Immutable
+data class MessagePollData(
+    val pollId: Long,
+    val question: String,
+    val options: List<PollOptionItem>,
+    val totalVoterCount: Int,
+    val isAnonymous: Boolean,
+    val allowsMultipleAnswers: Boolean,
+    val isQuiz: Boolean,
+    val isClosed: Boolean,
+    val explanation: String? = null
+)
+
+fun encodePollData(poll: MessagePollData?): String? {
+    if (poll == null) return null
+    fun clean(s: String?) = (s ?: "").replace("\u001D", " ").replace("\u001E", " ").replace("\u001F", " ")
+    val header = listOf(
+        poll.pollId.toString(),
+        clean(poll.question),
+        poll.totalVoterCount.toString(),
+        if (poll.isAnonymous) "1" else "0",
+        if (poll.allowsMultipleAnswers) "1" else "0",
+        if (poll.isQuiz) "1" else "0",
+        if (poll.isClosed) "1" else "0",
+        clean(poll.explanation)
+    ).joinToString("\u001E")
+    val opts = poll.options.joinToString("\u001D") { o ->
+        listOf(
+            o.id.toString(),
+            clean(o.text),
+            o.voterCount.toString(),
+            o.votePercentage.toString(),
+            if (o.isChosen) "1" else "0",
+            if (o.isCorrect) "1" else "0"
+        ).joinToString("\u001E")
+    }
+    return "$header\u001F$opts"
+}
+
+fun decodePollData(encoded: String?): MessagePollData? {
+    if (encoded.isNullOrBlank()) return null
+    val sections = encoded.split("\u001F")
+    if (sections.isEmpty()) return null
+    val h = sections[0].split("\u001E")
+    if (h.size < 7) return null
+    val opts = sections.getOrNull(1)
+        ?.takeIf { it.isNotBlank() }
+        ?.split("\u001D")
+        ?.mapNotNull { tok ->
+            val p = tok.split("\u001E")
+            if (p.size < 5) return@mapNotNull null
+            PollOptionItem(
+                id = p[0].toIntOrNull() ?: return@mapNotNull null,
+                text = p[1],
+                voterCount = p[2].toIntOrNull() ?: 0,
+                votePercentage = p[3].toIntOrNull() ?: 0,
+                isChosen = p[4] == "1",
+                isCorrect = p.getOrNull(5) == "1"
+            )
+        }.orEmpty()
+    return MessagePollData(
+        pollId = h[0].toLongOrNull() ?: 0L,
+        question = h[1],
+        options = opts,
+        totalVoterCount = h[2].toIntOrNull() ?: 0,
+        isAnonymous = h[3] == "1",
+        allowsMultipleAnswers = h[4] == "1",
+        isQuiz = h[5] == "1",
+        isClosed = h[6] == "1",
+        explanation = h.getOrNull(7)?.takeIf { it.isNotBlank() }
+    )
+}
+
 @Immutable
 data class ChatMessage(
     val id: String,
@@ -135,7 +303,11 @@ data class ChatMessage(
     val isPinned: Boolean = false,
     val replyToMessageId: Long = 0L,
     val replyPreviewText: String? = null,
-    val forwardFromName: String? = null
+    val forwardFromName: String? = null,
+    val mediaAlbumId: Long = 0L,
+    val textEntities: List<LumaTextEntity> = emptyList(),
+    val pollData: MessagePollData? = null,
+    val replyThreadCount: Int = 0
 )
 
 /**
@@ -150,20 +322,56 @@ data class ChatDisplayRow(
     val isGroupedWithNext: Boolean,
     val canReply: Boolean,
     val senderDisplay: String,
-    val senderInitials: String
+    val senderInitials: String,
+    val albumMessages: List<ChatMessage> = emptyList(),
+    val isFirstUnread: Boolean = false
 )
 
 fun buildChatDisplayRows(
     messages: List<ChatMessage>,
     isGroupChat: Boolean,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    lastReadInboxMessageId: Long = 0L
 ): List<ChatDisplayRow> {
     if (messages.isEmpty()) return emptyList()
-    val size = messages.size
+    // Group consecutive media-album photos/videos sharing the same non-zero mediaAlbumId
+    val clustered = ArrayList<Pair<ChatMessage, List<ChatMessage>>>(messages.size)
+    var i = 0
+    while (i < messages.size) {
+        val head = messages[i]
+        val albumId = head.mediaAlbumId
+        val isAlbumEligible = albumId != 0L &&
+            (head.media?.type == MessageMediaType.PHOTO || head.media?.type == MessageMediaType.VIDEO)
+        if (isAlbumEligible) {
+            val group = mutableListOf(head)
+            var j = i + 1
+            while (j < messages.size &&
+                messages[j].mediaAlbumId == albumId &&
+                (messages[j].media?.type == MessageMediaType.PHOTO || messages[j].media?.type == MessageMediaType.VIDEO) &&
+                group.size < 10
+            ) {
+                group.add(messages[j])
+                j++
+            }
+            if (group.size > 1) {
+                val primary = group.firstOrNull { it.text.isNotBlank() }?.let { captioned ->
+                    head.copy(text = captioned.text, textEntities = captioned.textEntities)
+                } ?: head
+                clustered.add(primary to group)
+                i = j
+                continue
+            }
+        }
+        clustered.add(head to emptyList())
+        i++
+    }
+
+    var markedFirstUnread = false
+    val size = clustered.size
     return List(size) { index ->
-        val msg = messages[index]
-        val prev = if (index > 0) messages[index - 1] else null
-        val next = if (index + 1 < size) messages[index + 1] else null
+        val (msg, album) = clustered[index]
+        val prev = if (index > 0) clustered[index - 1].first else null
+        val next = if (index + 1 < size) clustered[index + 1].first else null
         val showDateHeader = prev == null || !isSameCalendarDay(prev.sortTimestampMillis, msg.sortTimestampMillis)
         val sameSenderAsPrev = !isGroupChat || prev?.senderName == msg.senderName
         val sameSenderAsNext = !isGroupChat || next?.senderName == msg.senderName
@@ -178,18 +386,29 @@ fun buildChatDisplayRows(
             sameSenderAsNext &&
             (next.sortTimestampMillis - msg.sortTimestampMillis) < 180_000L
         val senderDisplay = msg.senderName?.takeIf { it.isNotBlank() } ?: "Member"
+        val msgTdId = msg.id.substringAfterLast('_').toLongOrNull()
+        val isUnreadIncoming = !markedFirstUnread &&
+            lastReadInboxMessageId > 0L &&
+            !msg.isOutgoing &&
+            msgTdId != null &&
+            msgTdId > lastReadInboxMessageId
+        if (isUnreadIncoming) {
+            markedFirstUnread = true
+        }
         ChatDisplayRow(
             message = msg,
             dateHeaderLabel = if (showDateHeader) formatChatDateSection(msg.sortTimestampMillis, nowMillis) else null,
             isGroupedWithPrev = groupedWithPrev,
             isGroupedWithNext = groupedWithNext,
-            canReply = msg.id.startsWith("tg_msg_") && msg.id.substringAfterLast('_').toLongOrNull() != null,
+            canReply = msg.id.startsWith("tg_msg_") && msgTdId != null,
             senderDisplay = senderDisplay,
             senderInitials = if (isGroupChat && !msg.isOutgoing && !groupedWithNext) {
                 buildAvatarInitials(senderDisplay)
             } else {
                 ""
-            }
+            },
+            albumMessages = album,
+            isFirstUnread = isUnreadIncoming
         )
     }
 }
@@ -199,7 +418,9 @@ fun buildChatDisplayRows(
  */
 enum class AttachmentPlaceholderOption(val title: String, val subtitle: String) {
     IMAGE("Send Photo", "Select an image to upload via Telegram TDLib"),
-    DOCUMENT("Send File / Document", "Select any document or file to send via Telegram TDLib")
+    ALBUM("Send Photo/Video Album", "Group up to 10 photos & videos in one bubble"),
+    DOCUMENT("Send File / Document", "Select any document or file to send via Telegram TDLib"),
+    POLL("Create Poll", "Launch an interactive Telegram poll or quiz")
 }
 
 fun formatFileSize(bytes: Long): String {

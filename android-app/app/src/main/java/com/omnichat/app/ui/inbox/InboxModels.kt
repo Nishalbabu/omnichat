@@ -59,7 +59,12 @@ data class ConversationItem(
     val origin: DataOriginLabel = DataOriginLabel.INTEGRATION,
     val notificationKey: String? = null,
     val avatarFileId: Int = 0,
-    val avatarLocalPath: String? = null
+    val avatarLocalPath: String? = null,
+    val draftText: String? = null,
+    val folderIds: List<Int> = emptyList(),
+    val unreadMentionCount: Int = 0,
+    val lastReadInboxMessageId: Long = 0L,
+    val messageAutoDeleteTime: Int = 0
 )
 
 fun buildAvatarInitials(displayName: String): String {
@@ -116,17 +121,21 @@ fun filterAndSortConversations(
     conversations: List<ConversationItem>,
     selectedFilter: InboxFilter,
     searchQuery: String,
-    platformFilter: MessagingPlatform? = null
+    platformFilter: MessagingPlatform? = null,
+    activeFolderId: Int? = null
 ): List<ConversationItem> {
     val trimmedQuery = searchQuery.trim()
     return conversations
         .filter { item ->
-            val matchesFilter = when (selectedFilter) {
-                InboxFilter.ALL -> true
-                InboxFilter.UNREAD -> item.unreadCount > 0
-                InboxFilter.PERSONAL -> item.category == ConversationCategory.PERSONAL
-                InboxFilter.GROUPS -> item.category == ConversationCategory.GROUPS
-                InboxFilter.WORK -> item.category == ConversationCategory.WORK
+            val matchesFilter = when {
+                activeFolderId != null -> item.folderIds.contains(activeFolderId)
+                else -> when (selectedFilter) {
+                    InboxFilter.ALL -> true
+                    InboxFilter.UNREAD -> item.unreadCount > 0
+                    InboxFilter.PERSONAL -> item.category == ConversationCategory.PERSONAL
+                    InboxFilter.GROUPS -> item.category == ConversationCategory.GROUPS
+                    InboxFilter.WORK -> item.category == ConversationCategory.WORK
+                }
             }
 
             val matchesPlatform = platformFilter == null || item.platform == platformFilter

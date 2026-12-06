@@ -9,7 +9,11 @@ import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.data.repository.TelegramChatUpsertEntry
 import com.omnichat.app.notifications.LumaNotificationCenter
+import com.omnichat.app.data.local.toUiModel
+import com.omnichat.app.ui.chat.ChatMessage
+import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.parseFormattedOutgoingText
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.buildAvatarInitials
 import io.github.tdlibandroid.ktx.TdClient
@@ -98,6 +102,9 @@ class TelegramIntegrationManager(
 
     private val _pinnedMessagesByChat = MutableStateFlow<Map<Long, Pair<Long, String>>>(emptyMap())
     val pinnedMessagesByChat: StateFlow<Map<Long, Pair<Long, String>>> = _pinnedMessagesByChat.asStateFlow()
+
+    private val _chatFolders = MutableStateFlow<List<TelegramChatFolder>>(emptyList())
+    val chatFolders: StateFlow<List<TelegramChatFolder>> = _chatFolders.asStateFlow()
 
     private val userIdToChatIds = ConcurrentHashMap<Long, MutableSet<Long>>()
     private val chatActionExpiryJobs = ConcurrentHashMap<Long, Job>()
@@ -261,6 +268,22 @@ class TelegramIntegrationManager(
                     }.onFailure { err ->
                         Log.w(TAG, "UpdateMessageEdited sync failed", err)
                     }
+                }
+            }
+            is TdApi.UpdateChatDraftMessage -> {
+                val draft = (update.draftMessage?.content as? TdApi.DraftMessageContentText)?.text?.text
+                scope.launch {
+                    runCatching { repository.updateTelegramChatDraft(update.chatId, draft) }
+                }
+            }
+            is TdApi.UpdateChatFolders -> {
+                val folders = update.chatFolders.orEmpty().mapNotNull { info ->
+                    val title = info.name?.text?.text?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    TelegramChatFolder(id = info.id, title = title)
+                }
+                _chatFolders.value = folders
+                if (folders.isNotEmpty()) {
+                    scope.launch { preloadFolderChats(tdClient, folders) }
                 }
             }
             is TdApi.UpdateMessageIsPinned -> {
@@ -1098,6 +1121,13 @@ class TelegramIntegrationManager(
                     requestFileDownload(entity.mediaFileId, priority = 16)
                 }
             }
+            MessageMediaType.ANIMATION.name -> {
+                if (entity.mediaFileId > 0 && entity.mediaLocalPath.isNullOrBlank() &&
+                    entity.mediaSizeBytes in 1..AUTO_ANIMATION_PREFETCH_BYTES
+                ) {
+                    requestFileDownload(entity.mediaFileId, priority = 18)
+                }
+            }
         }
     }
 
@@ -1114,8 +1144,10 @@ class TelegramIntegrationManager(
         }
 
         return try {
+            val (plainText, parsedEntities) = parseFormattedOutgoingText(text)
+            val tdEntities = TelegramMapper.toTdTextEntities(parsedEntities)
             val content = TdApi.InputMessageText(
-                TdApi.FormattedText(text, emptyArray()),
+                TdApi.FormattedText(plainText, tdEntities),
                 null,
                 false
             )
@@ -1305,6 +1337,10 @@ class TelegramIntegrationManager(
         var tdUserId: Long? = null
         var canBeCalled = false
         var supportsVideo = false
+        var isJoinedMember = true
+        var viewAsTopics = chat.viewAsTopics
+        var supergroupId: Long? = null
+        var isChannel = false
         var subtitle = when (category) {
             ConversationCategory.PERSONAL -> "Personal Chat"
             ConversationCategory.GROUPS -> "Group Chat"
@@ -1339,11 +1375,17 @@ class TelegramIntegrationManager(
                 subtitle = "Secret Chat"
             }
             is TdApi.ChatTypeSupergroup -> {
+                supergroupId = type.supergroupId
+                isChannel = type.isChannel
                 val sg = runCatching { activeClient.send(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
                 val full = runCatching { activeClient.send(TdApi.GetSupergroupFullInfo(type.supergroupId)) }.getOrNull()
                 username = sg?.usernames?.activeUsernames?.firstOrNull()
                 memberCount = (full?.memberCount ?: sg?.memberCount ?: 0).takeIf { it > 0 }
                 bioOrDesc = full?.description?.takeIf { it.isNotBlank() }
+                if (sg != null) {
+                    isJoinedMember = sg.status !is TdApi.ChatMemberStatusLeft && sg.status !is TdApi.ChatMemberStatusBanned
+                    viewAsTopics = viewAsTopics || sg.isForum
+                }
                 val labelKind = if (type.isChannel) "subscribers" else "members"
                 subtitle = memberCount?.let { "$it $labelKind" } ?: if (type.isChannel) "Channel" else "Group"
             }
@@ -1352,6 +1394,9 @@ class TelegramIntegrationManager(
                 val full = runCatching { activeClient.send(TdApi.GetBasicGroupFullInfo(type.basicGroupId)) }.getOrNull()
                 memberCount = (bg?.memberCount ?: 0).takeIf { it > 0 }
                 bioOrDesc = full?.description?.takeIf { it.isNotBlank() }
+                if (bg != null) {
+                    isJoinedMember = bg.status !is TdApi.ChatMemberStatusLeft && bg.status !is TdApi.ChatMemberStatusBanned
+                }
                 subtitle = memberCount?.let { "$it members" } ?: "Group Chat"
             }
         }
@@ -1373,7 +1418,12 @@ class TelegramIntegrationManager(
             tdUserId = tdUserId,
             canBeCalled = canBeCalled,
             supportsVideoCalls = supportsVideo,
-            isMuted = isMuted
+            isMuted = isMuted,
+            isJoinedMember = isJoinedMember,
+            viewAsTopics = viewAsTopics,
+            messageAutoDeleteTime = chat.messageAutoDeleteTime.coerceAtLeast(0),
+            supergroupId = supergroupId,
+            isChannel = isChannel
         )
     }
 
@@ -1870,6 +1920,325 @@ class TelegramIntegrationManager(
         )
     }
 
+    private suspend fun preloadFolderChats(tdClient: TdClient, folders: List<TelegramChatFolder>) {
+        folders.take(8).forEach { folder ->
+            runCatching {
+                val list = TdApi.ChatListFolder(folder.id)
+                runCatching { tdClient.send(TdApi.LoadChats(list, 30)) }
+                val chats = tdClient.send(TdApi.GetChats(list, 50))
+                val ids = chats.chatIds?.toList().orEmpty()
+                val entries = ArrayList<TelegramChatUpsertEntry>(ids.size)
+                ids.chunked(8).forEach { chunk ->
+                    val fetched = coroutineScope {
+                        chunk.map { cid -> async { runCatching { tdClient.send(TdApi.GetChat(cid)) }.getOrNull() } }
+                            .awaitAll().filterNotNull()
+                    }
+                    fetched.forEach { ch ->
+                        if (hasStartedConversation(ch.lastMessage)) {
+                            recordChatType(ch)
+                            entries.add(TelegramChatUpsertEntry(ch, ch.lastMessage))
+                        }
+                    }
+                }
+                if (entries.isNotEmpty()) {
+                    repository.upsertTelegramChatsBatch(entries)
+                }
+            }
+        }
+    }
+
+    suspend fun syncChatDraft(tdChatId: Long, draftText: String, replyToMessageId: Long? = null) {
+        val activeClient = client ?: return
+        if (_state.value.authStep !is TelegramAuthStep.Ready) return
+        val cleaned = draftText.trim()
+        runCatching {
+            val draftObj = if (cleaned.isEmpty()) {
+                null
+            } else {
+                val reply = replyToMessageId?.let { TdApi.InputMessageReplyToMessage(it, null, 0, "") }
+                val content = TdApi.DraftMessageContentText(TdApi.FormattedText(cleaned, emptyArray()), null)
+                TdApi.DraftMessage(reply, (System.currentTimeMillis() / 1000L).toInt(), content, 0L, null)
+            }
+            activeClient.send(TdApi.SetChatDraftMessage(tdChatId, null, draftObj))
+            repository.updateTelegramChatDraft(tdChatId, cleaned.ifEmpty { null })
+        }
+    }
+
+    suspend fun sendMediaAlbum(
+        tdChatId: Long,
+        uris: List<Uri>,
+        caption: String = ""
+    ): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        if (_state.value.authStep !is TelegramAuthStep.Ready) {
+            return Result.failure(IllegalStateException("Complete Telegram sign-in before uploading."))
+        }
+        val picks = uris.take(10)
+        if (picks.isEmpty()) return Result.failure(IllegalArgumentException("No media selected."))
+        return runCatching {
+            val resolver = context.applicationContext.contentResolver
+            val contents = ArrayList<TdApi.InputMessageContent>(picks.size)
+            picks.forEachIndexed { index, uri ->
+                val mime = resolver.getType(uri).orEmpty().lowercase()
+                val isVideo = mime.startsWith("video/")
+                val isImage = mime.startsWith("image/") || !isVideo
+                val prepared = copyUriToUploadCache(uri, isPhoto = isImage).getOrThrow()
+                val itemCaption = if (index == 0 && caption.isNotBlank()) {
+                    TdApi.FormattedText(caption.trim(), emptyArray())
+                } else {
+                    TdApi.FormattedText("", emptyArray())
+                }
+                val inputFile = TdApi.InputFileLocal(prepared.localPath)
+                if (isVideo) {
+                    contents.add(
+                        TdApi.InputMessageVideo(
+                            TdApi.InputVideo(inputFile, null, null, 0, IntArray(0), 0, 0, 0, true),
+                            itemCaption,
+                            false,
+                            null,
+                            false
+                        )
+                    )
+                } else {
+                    contents.add(
+                        TdApi.InputMessagePhoto(
+                            TdApi.InputPhoto(inputFile, null, null, null, 0, 0),
+                            itemCaption,
+                            false,
+                            null,
+                            false
+                        )
+                    )
+                }
+            }
+            val result = activeClient.send(
+                TdApi.SendMessageAlbum(tdChatId, null, null, null, contents.toTypedArray())
+            )
+            val msgs = result.messages?.toList().orEmpty()
+            val chat = runCatching { activeClient.send(TdApi.GetChat(tdChatId)) }.getOrNull()
+            if (chat != null && msgs.isNotEmpty()) {
+                lastReadOutboxByChat[tdChatId] = chat.lastReadOutboxMessageId
+                repository.upsertTelegramChat(chat, msgs.last())
+                repository.upsertTelegramMessages(msgs, chat.lastReadOutboxMessageId)
+            }
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun votePoll(tdChatId: Long, tdMessageId: Long, optionIds: IntArray): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.SetPollAnswer(tdChatId, tdMessageId, optionIds))
+            val refreshed = runCatching { activeClient.send(TdApi.GetMessage(tdChatId, tdMessageId)) }.getOrNull()
+            if (refreshed != null) {
+                val lastRead = lastReadOutboxByChat[tdChatId] ?: 0L
+                val profiles = resolveGroupSenderProfiles(activeClient, tdChatId, listOf(refreshed))
+                repository.upsertTelegramMessages(listOf(refreshed), lastRead, profiles)
+            }
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun sendPoll(
+        tdChatId: Long,
+        question: String,
+        options: List<String>,
+        isAnonymous: Boolean = true,
+        allowsMultipleAnswers: Boolean = false
+    ): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        val q = question.trim()
+        val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }.take(10)
+        if (q.isEmpty() || cleanOpts.size < 2) {
+            return Result.failure(IllegalArgumentException("Enter a question and at least 2 options."))
+        }
+        return runCatching {
+            val tdOpts = cleanOpts.map { opt ->
+                TdApi.InputPollOption(TdApi.FormattedText(opt, emptyArray()), null)
+            }.toTypedArray()
+            val content = TdApi.InputMessagePoll(
+                TdApi.FormattedText(q, emptyArray()),
+                tdOpts,
+                null,
+                null,
+                isAnonymous,
+                allowsMultipleAnswers,
+                true,
+                false,
+                emptyArray(),
+                false,
+                false,
+                TdApi.InputPollTypeRegular(false),
+                0,
+                0,
+                false
+            )
+            val sent = activeClient.send(TdApi.SendMessage(tdChatId, null, null, null, null, content))
+            val chat = runCatching { activeClient.send(TdApi.GetChat(tdChatId)) }.getOrNull()
+            if (chat != null) {
+                repository.upsertTelegramChat(chat, sent)
+            }
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun findUnreadMentionMessageIds(tdChatId: Long): List<Long> {
+        val activeClient = client ?: return emptyList()
+        return runCatching {
+            val res = activeClient.send(
+                TdApi.SearchChatMessages(
+                    tdChatId,
+                    null,
+                    "",
+                    null,
+                    0L,
+                    0,
+                    25,
+                    TdApi.SearchMessagesFilterUnreadMention()
+                )
+            )
+            val msgs = res.messages?.toList().orEmpty()
+            if (msgs.isNotEmpty()) {
+                val lastRead = lastReadOutboxByChat[tdChatId] ?: 0L
+                val profiles = resolveGroupSenderProfiles(activeClient, tdChatId, msgs)
+                repository.upsertTelegramMessages(msgs, lastRead, profiles)
+            }
+            msgs.map { it.id }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun setChatAutoDeleteTime(tdChatId: Long, seconds: Int): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.SetChatMessageAutoDeleteTime(tdChatId, seconds.coerceAtLeast(0)))
+            repository.updateTelegramAutoDeleteTime(tdChatId, seconds.coerceAtLeast(0))
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun joinChat(tdChatId: Long): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.JoinChat(tdChatId))
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun leaveChat(tdChatId: Long): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.LeaveChat(tdChatId))
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun fetchGroupMembers(supergroupId: Long, limit: Int = 30): List<ChatMemberItem> {
+        val activeClient = client ?: return emptyList()
+        return runCatching {
+            val res = activeClient.send(TdApi.GetSupergroupMembers(supergroupId, null, 0, limit))
+            res.members?.mapNotNull { m ->
+                val uid = (m.memberId as? TdApi.MessageSenderUser)?.userId ?: return@mapNotNull null
+                val user = runCatching { activeClient.send(TdApi.GetUser(uid)) }.getOrNull()
+                val name = listOfNotNull(
+                    user?.firstName?.takeIf { it.isNotBlank() },
+                    user?.lastName?.takeIf { it.isNotBlank() }
+                ).joinToString(" ").ifBlank { "Member $uid" }
+                val role = when (m.status) {
+                    is TdApi.ChatMemberStatusCreator -> "Owner"
+                    is TdApi.ChatMemberStatusAdministrator -> "Admin"
+                    else -> "Member"
+                }
+                val avatarPath = TelegramMapper.completedPathOf(user?.profilePhoto?.small)
+                ChatMemberItem(
+                    userId = uid,
+                    displayName = name,
+                    roleLabel = role,
+                    avatarInitials = buildAvatarInitials(name),
+                    avatarLocalPath = avatarPath
+                )
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchForumTopics(tdChatId: Long): List<ForumTopicItem> {
+        val activeClient = client ?: return emptyList()
+        return runCatching {
+            val res = activeClient.send(TdApi.GetForumTopics(tdChatId, "", 0L, false, false, 0, 0L, 0, 30))
+            res.topics?.mapNotNull { t ->
+                val info = t.info ?: return@mapNotNull null
+                ForumTopicItem(
+                    topicId = info.forumTopicId,
+                    name = info.name?.takeIf { it.isNotBlank() } ?: "Topic #${info.forumTopicId}",
+                    unreadCount = t.unreadCount.coerceAtLeast(0),
+                    isPinned = t.isPinned,
+                    isClosed = info.isClosed,
+                    lastMessagePreview = t.lastMessage?.let { TelegramMapper.extractMessagePreview(it.content) }.orEmpty()
+                )
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchMessageThreadComments(tdChatId: Long, tdMessageId: Long): List<ChatMessage> {
+        val activeClient = client ?: return emptyList()
+        return runCatching {
+            val thread = activeClient.send(TdApi.GetMessageThread(tdChatId, tdMessageId))
+            val history = activeClient.send(
+                TdApi.GetMessageThreadHistory(tdChatId, tdMessageId, 0L, 0, 40)
+            )
+            val msgs = history.messages?.toList().orEmpty().asReversed()
+            val profiles = resolveGroupSenderProfiles(activeClient, thread.chatId, msgs)
+            msgs.map { m ->
+                val key = TelegramMapper.senderKeyOf(m.senderId)
+                TelegramMapper.mapMessageToEntity(m, 0L, key?.let { profiles[it] }).toUiModel()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchMessageViewers(tdChatId: Long, tdMessageId: Long): List<MessageViewerItem> {
+        val activeClient = client ?: return emptyList()
+        return runCatching {
+            val res = activeClient.send(TdApi.GetMessageViewers(tdChatId, tdMessageId))
+            res.viewers?.map { v ->
+                val user = runCatching { activeClient.send(TdApi.GetUser(v.userId)) }.getOrNull()
+                val name = listOfNotNull(
+                    user?.firstName?.takeIf { it.isNotBlank() },
+                    user?.lastName?.takeIf { it.isNotBlank() }
+                ).joinToString(" ").ifBlank { "User ${v.userId}" }
+                val viewedAt = if (v.viewDate > 0) LumaTimeFormatter.formatTimestamp(v.viewDate.toLong() * 1000L) else "Read"
+                MessageViewerItem(
+                    userId = v.userId,
+                    displayName = name,
+                    viewedAtLabel = viewedAt,
+                    avatarInitials = buildAvatarInitials(name),
+                    avatarLocalPath = TelegramMapper.completedPathOf(user?.profilePhoto?.small)
+                )
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchStorageSummary(): TelegramStorageSummary? {
+        val activeClient = client ?: return null
+        return runCatching {
+            val stats = activeClient.send(TdApi.GetStorageStatisticsFast())
+            TelegramStorageSummary(
+                filesSizeBytes = stats.filesSize.coerceAtLeast(0L),
+                fileCount = stats.fileCount.coerceAtLeast(0),
+                databaseSizeBytes = stats.databaseSize.coerceAtLeast(0L),
+                logSizeBytes = stats.logSize.coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
+    suspend fun optimizeTdlibCache(): TelegramStorageSummary? {
+        val activeClient = client ?: return null
+        return runCatching {
+            activeClient.send(
+                TdApi.OptimizeStorage(0L, 0, 0, 0, emptyArray(), longArrayOf(), longArrayOf(), true, 100)
+            )
+            fetchStorageSummary()
+        }.getOrNull()
+    }
+
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
     }
@@ -1894,6 +2263,7 @@ class TelegramIntegrationManager(
         private const val FILE_DB_COALESCE_MS = 130L
         private const val CHAT_UPDATE_COALESCE_MS = 160L
         private const val AUTO_VOICE_PREFETCH_BYTES = 2 * 1024 * 1024L
+        private const val AUTO_ANIMATION_PREFETCH_BYTES = 4 * 1024 * 1024L
         private const val HISTORY_PAGE_SIZE = 60
         private const val MAX_INITIAL_HISTORY_PAGES = 6
         private const val INITIAL_HISTORY_TARGET = 180

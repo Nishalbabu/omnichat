@@ -1,10 +1,12 @@
 package com.omnichat.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -47,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -188,6 +193,10 @@ fun OmniChatApp(
     val activeProfilePreview by viewModel.activeProfilePreview.collectAsState()
     val activeProfileDetails by viewModel.activeProfileDetails.collectAsState()
     val profileFileStates by viewModel.fileStates.collectAsState()
+    val chatFolders by viewModel.chatFolders.collectAsState()
+    val groupMembers by viewModel.groupMembers.collectAsState()
+    val forumTopics by viewModel.forumTopics.collectAsState()
+    val storageSummary by viewModel.storageSummary.collectAsState()
     val appLockEnabled by viewModel.appLockEnabled.collectAsState()
     val biometricUnlockEnabled by viewModel.biometricUnlockEnabled.collectAsState()
     var showPasscodeSetupDialog by remember { mutableStateOf(false) }
@@ -290,6 +299,42 @@ fun OmniChatApp(
     }
 
     val customization = uiState.customization
+
+    DisposableEffect(customization.flagSecureEnabled) {
+        val window = (context as? Activity)?.window
+        if (customization.flagSecureEnabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {}
+    }
+
+    var lastBackgroundedAtMs by remember { mutableLongStateOf(0L) }
+    val lifecycleOwner = context as? ComponentActivity
+    DisposableEffect(lifecycleOwner, appLockEnabled, customization.autoLockTimeoutSecs) {
+        val lifecycle = lifecycleOwner?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    lastBackgroundedAtMs = System.currentTimeMillis()
+                }
+                Lifecycle.Event.ON_START -> {
+                    val timeoutSecs = customization.autoLockTimeoutSecs
+                    if (appLockEnabled && timeoutSecs > 0 && lastBackgroundedAtMs > 0L) {
+                        val thresholdMs = if (timeoutSecs <= 1) 0L else timeoutSecs * 1000L
+                        if (System.currentTimeMillis() - lastBackgroundedAtMs >= thresholdMs) {
+                            isAppUnlocked = false
+                        }
+                    }
+                    lastBackgroundedAtMs = 0L
+                }
+                else -> Unit
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
     val tabs = remember(
         uiState.totalUnread,
         uiState.groupsAndChannelsUnread,
@@ -471,6 +516,9 @@ fun OmniChatApp(
                                     hasLoadedInitialData = uiState.hasLoadedInitialData,
                                     showCategoryFilters = !customization.separateGroupsChannelsTab,
                                     chatActionLabels = chatActionLabels,
+                                    chatFolders = chatFolders,
+                                    activeFolderId = uiState.activeFolderId,
+                                    onFolderSelected = viewModel::onFolderSelected,
                                     onSearchQueryChange = viewModel::onSearchQueryChange,
                                     onFilterSelected = viewModel::onFilterSelected,
                                     onConversationClick = { conv ->
@@ -644,7 +692,12 @@ fun OmniChatApp(
                                         navController.navigate(Routes.ARCHIVED)
                                     },
                                     appLockEnabled = appLockEnabled,
+                                    storageSummary = storageSummary,
                                     onConfigureAppLock = { showPasscodeSetupDialog = true },
+                                    onSelectAutoLockTimeout = viewModel::setAutoLockTimeoutSecs,
+                                    onToggleFlagSecure = viewModel::setFlagSecureEnabled,
+                                    onRefreshStorage = viewModel::refreshStorageSummary,
+                                    onOptimizeStorage = viewModel::optimizeTdlibStorage,
                                     onEraseAllData = viewModel::clearAllLocalData
                                 )
                             }
@@ -873,6 +926,9 @@ fun OmniChatApp(
                     profileDetails = activeProfileDetails,
                     fileStates = profileFileStates,
                     sharedMessages = sharedMessages,
+                    groupMembers = groupMembers,
+                    forumTopics = forumTopics,
+                    onJoinOrLeave = { viewModel.joinOrLeaveChat(activeProfileDetails) },
                     onDismiss = viewModel::closeProfilePreview,
                     onCallClick = { isVideo ->
                         viewModel.startTelegramCall(activeProfileDetails, isVideo)
@@ -965,8 +1021,9 @@ private fun ChatRouteContent(
     }
 
     val isGroupChat = conversation?.category == ConversationCategory.GROUPS
-    val displayRowsFlow = remember(conversationId, isGroupChat) {
-        viewModel.observeChatDisplayRows(conversationId, isGroupChat)
+    val lastReadInboxMessageId = conversation?.lastReadInboxMessageId ?: 0L
+    val displayRowsFlow = remember(conversationId, isGroupChat, lastReadInboxMessageId) {
+        viewModel.observeChatDisplayRows(conversationId, isGroupChat, lastReadInboxMessageId)
     }
     val displayRows by displayRowsFlow.collectAsState(initial = emptyList())
     val fileStates by viewModel.fileStates.collectAsState()
@@ -977,6 +1034,8 @@ private fun ChatRouteContent(
     val chatPresenceLabels by viewModel.chatPresenceLabels.collectAsState()
     val pinnedMessagesByChat by viewModel.pinnedMessagesByChat.collectAsState()
     val inChatSearchMatchIds by viewModel.inChatSearchMatchIds.collectAsState()
+    val threadComments by viewModel.threadComments.collectAsState()
+    val messageViewers by viewModel.messageViewers.collectAsState()
     val tdChatId = remember(conversationId) {
         TelegramMapper.extractChatId(conversationId)
     }
@@ -1090,6 +1149,34 @@ private fun ChatRouteContent(
         },
         onSearchInChatQuery = { query ->
             viewModel.searchInChat(conversationId, query)
-        }
+        },
+        threadComments = threadComments,
+        messageViewers = messageViewers,
+        onFindUnreadMentions = { cb ->
+            viewModel.findUnreadMentions(conversationId, cb)
+        },
+        onSyncDraft = { dText, replyTdId ->
+            viewModel.syncChatDraft(conversationId, dText, replyTdId)
+        },
+        onSendAlbum = { uris, caption ->
+            conversation?.let { viewModel.sendMediaAlbum(it, uris, caption) }
+        },
+        onVotePoll = { msg, optionIds ->
+            conversation?.let { viewModel.votePoll(it, msg, optionIds) }
+        },
+        onSendPoll = { q, opts, anon, multi ->
+            conversation?.let { viewModel.sendPoll(it, q, opts, anon, multi) }
+        },
+        onSetAutoDeleteTime = { secs ->
+            viewModel.setChatAutoDeleteTime(conversationId, secs)
+        },
+        onLoadComments = { tdMsgId ->
+            viewModel.loadMessageThreadComments(conversationId, tdMsgId)
+        },
+        onClearComments = viewModel::clearThreadComments,
+        onLoadViewers = { tdMsgId ->
+            viewModel.loadMessageViewers(conversationId, tdMsgId)
+        },
+        onClearViewers = viewModel::clearMessageViewers
     )
 }

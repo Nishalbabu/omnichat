@@ -30,7 +30,12 @@ data class ConversationEntity(
     val originName: String,
     val notificationKey: String? = null,
     val avatarFileId: Int = 0,
-    val avatarLocalPath: String? = null
+    val avatarLocalPath: String? = null,
+    val draftText: String? = null,
+    val folderIdsCsv: String? = null,
+    val unreadMentionCount: Int = 0,
+    val lastReadInboxMessageId: Long = 0L,
+    val messageAutoDeleteTime: Int = 0
 )
 
 /**
@@ -81,7 +86,11 @@ data class MessageEntity(
     val isPinned: Boolean = false,
     val replyToMessageId: Long = 0L,
     val replyPreviewText: String? = null,
-    val forwardFromName: String? = null
+    val forwardFromName: String? = null,
+    val mediaAlbumId: Long = 0L,
+    val textEntitiesJson: String? = null,
+    val pollJson: String? = null,
+    val replyThreadCount: Int = 0
 )
 
 /**

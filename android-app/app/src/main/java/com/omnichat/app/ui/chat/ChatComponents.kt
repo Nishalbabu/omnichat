@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import android.media.MediaPlayer
+import android.net.Uri
 import android.widget.VideoView
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +87,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -128,6 +131,8 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -141,6 +146,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.integration.ThreadCapabilities
+import com.omnichat.app.integration.telegram.MessageViewerItem
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.VoicePlaybackState
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
@@ -175,6 +181,7 @@ fun ChatTopBar(
     onSearchInChatClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onScheduleReminderClick: () -> Unit,
+    onAutoDeleteMenuClick: (() -> Unit)? = null,
     onToggleArchive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -358,6 +365,21 @@ fun ChatTopBar(
                         onClick = onTogglePin
                     )
                 )
+                if (onAutoDeleteMenuClick != null) {
+                    val adLabel = when {
+                        conversation.messageAutoDeleteTime >= 2592000 -> "30d"
+                        conversation.messageAutoDeleteTime >= 604800 -> "7d"
+                        conversation.messageAutoDeleteTime >= 86400 -> "24h"
+                        else -> "Off"
+                    }
+                    add(
+                        Ios18SheetAction(
+                            label = "Auto-Delete Timer",
+                            subtitle = "Current: $adLabel",
+                            onClick = onAutoDeleteMenuClick
+                        )
+                    )
+                }
                 add(
                     Ios18SheetAction(
                         label = "Schedule Follow-Up Reminder",
@@ -529,6 +551,11 @@ fun MessageBubble(
     onSeekVoice: ((Float) -> Unit)? = null,
     onCycleVoiceSpeed: (() -> Unit)? = null,
     onRequestDownload: ((Int) -> Unit)? = null,
+    albumMessages: List<ChatMessage> = emptyList(),
+    fileStates: Map<Int, TelegramFileState> = emptyMap(),
+    onAlbumMediaClick: ((ChatMessage) -> Unit)? = null,
+    onVotePollClick: ((IntArray) -> Unit)? = null,
+    onCommentsClick: (() -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
@@ -832,44 +859,90 @@ fun MessageBubble(
                         }
                     }
 
-                    message.media?.let { media ->
-                        MessageMediaContent(
-                            message = message,
-                            media = media,
+                    if (albumMessages.size > 1) {
+                        AlbumMediaCollage(
+                            albumMessages = albumMessages,
+                            fileStates = fileStates,
+                            onMediaClick = { clicked ->
+                                onAlbumMediaClick?.invoke(clicked) ?: onPhotoClick?.invoke(clicked)
+                            },
+                            onRequestDownload = { fid -> onRequestDownload?.invoke(fid) }
+                        )
+                        if (message.text.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                    } else {
+                        message.media?.let { media ->
+                            MessageMediaContent(
+                                message = message,
+                                media = media,
+                                textColor = textColor,
+                                metaColor = metaColor,
+                                fullLive = fullFileState,
+                                previewLive = previewFileState,
+                                voicePlaybackState = activeVoicePlaybackState,
+                                isMediaSavedToDownloads = isMediaSavedToDownloads,
+                                onPhotoClick = { onPhotoClick?.invoke(message) },
+                                onDocumentClick = { onDocumentClick?.invoke(message) },
+                                onDownloadClick = {
+                                    if (onDownloadMediaClick != null) {
+                                        onDownloadMediaClick(message)
+                                    } else {
+                                        onDocumentClick?.invoke(message)
+                                    }
+                                },
+                                onCancelDownload = { fileId -> onCancelDownloadClick?.invoke(fileId) },
+                                onVoiceToggle = { onVoiceToggle?.invoke(message) },
+                                onSeekVoice = onSeekVoice,
+                                onCycleVoiceSpeed = onCycleVoiceSpeed,
+                                onRequestDownload = { fileId -> onRequestDownload?.invoke(fileId) }
+                            )
+                            if (message.text.isNotBlank() || message.pollData != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                        }
+                    }
+                    message.pollData?.let { poll ->
+                        MessagePollCard(
+                            poll = poll,
+                            isOutgoing = message.isOutgoing,
                             textColor = textColor,
                             metaColor = metaColor,
-                            fullLive = fullFileState,
-                            previewLive = previewFileState,
-                            voicePlaybackState = activeVoicePlaybackState,
-                            isMediaSavedToDownloads = isMediaSavedToDownloads,
-                            onPhotoClick = { onPhotoClick?.invoke(message) },
-                            onDocumentClick = { onDocumentClick?.invoke(message) },
-                            onDownloadClick = {
-                                if (onDownloadMediaClick != null) {
-                                    onDownloadMediaClick(message)
-                                } else {
-                                    onDocumentClick?.invoke(message)
-                                }
-                            },
-                            onCancelDownload = { fileId -> onCancelDownloadClick?.invoke(fileId) },
-                            onVoiceToggle = { onVoiceToggle?.invoke(message) },
-                            onSeekVoice = onSeekVoice,
-                            onCycleVoiceSpeed = onCycleVoiceSpeed,
-                            onRequestDownload = { fileId -> onRequestDownload?.invoke(fileId) }
+                            onVote = { optionIds -> onVotePollClick?.invoke(optionIds) }
                         )
                         if (message.text.isNotBlank()) {
                             Spacer(modifier = Modifier.height(6.dp))
                         }
                     }
                     if (message.text.isNotBlank()) {
+                        var revealSpoilers by remember(message.id) { mutableStateOf(false) }
+                        val hasSpoiler = remember(message.textEntities) {
+                            message.textEntities.any { it.kind == LumaTextEntityKind.SPOILER }
+                        }
                         val linkColor = if (message.isOutgoing) Color(0xFFD6F0FF) else MaterialTheme.colorScheme.primary
-                        val annotated = remember(message.text, linkColor) {
-                            buildLinkifiedMessageText(message.text, linkColor)
+                        val codeBg = if (message.isOutgoing) {
+                            Color.Black.copy(alpha = 0.22f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                        }
+                        val annotated = remember(message.text, message.textEntities, linkColor, codeBg, revealSpoilers) {
+                            buildRichMessageText(
+                                text = message.text,
+                                entities = message.textEntities,
+                                linkColor = linkColor,
+                                codeBg = codeBg,
+                                revealSpoilers = revealSpoilers
+                            )
                         }
                         Text(
                             text = annotated,
                             style = MaterialTheme.typography.bodyLarge.copy(color = textColor),
-                            color = textColor
+                            color = textColor,
+                            modifier = if (hasSpoiler && !revealSpoilers && !isMultiSelectMode) {
+                                Modifier.clickable { revealSpoilers = true }
+                            } else {
+                                Modifier
+                            }
                         )
                     }
                     if (customization.showTimeInBubbles || isSaved || message.deliveryStatus != MessageDeliveryStatus.NONE) {
@@ -949,6 +1022,34 @@ fun MessageBubble(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (message.replyThreadCount > 0 && onCommentsClick != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCommentsClick() }
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (message.replyThreadCount == 1) "1 comment" else "${message.replyThreadCount} comments",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "›",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (message.isOutgoing) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                     if (isFailed) {
@@ -1239,6 +1340,88 @@ private fun MessageMediaContent(
                                 color = metaColor
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        MessageMediaType.ANIMATION -> {
+            val thumbBitmap = rememberTelegramBitmap(previewPath, maxDimPx = 480)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 210.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        if (fullPath != null) {
+                            onDocumentClick()
+                        } else {
+                            onRequestDownload(media.fileId)
+                        }
+                    },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (fullPath != null) {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    setVideoURI(Uri.fromFile(java.io.File(fullPath)))
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = true
+                                        mp.setVolume(0f, 0f)
+                                        start()
+                                    }
+                                    setOnErrorListener { _, _, _ -> true }
+                                }
+                            },
+                            update = { vv ->
+                                if (!vv.isPlaying) {
+                                    runCatching { vv.start() }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                        )
+                    } else if (thumbBitmap != null) {
+                        Image(
+                            bitmap = thumbBitmap,
+                            contentDescription = "GIF animation",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(170.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(130.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp,
+                                color = textColor
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.58f)
+                    ) {
+                        Text(
+                            text = "GIF",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }
@@ -2960,6 +3143,613 @@ fun InAppVideoPlayerDialog(
                                 color = Color(0xFF64D2FF),
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumMediaCollage(
+    albumMessages: List<ChatMessage>,
+    fileStates: Map<Int, TelegramFileState>,
+    onMediaClick: (ChatMessage) -> Unit,
+    onRequestDownload: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp)),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        albumMessages.chunked(2).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                rowItems.forEach { item ->
+                    val media = item.media
+                    val fullPath = media?.fileId?.let { fid ->
+                        fileStates[fid]?.takeIf { it.isCompleted }?.localPath
+                    } ?: media?.localPath?.takeIf { it.isNotBlank() }
+                    val prevPath = media?.previewFileId?.let { pid ->
+                        fileStates[pid]?.takeIf { it.isCompleted }?.localPath
+                    } ?: media?.previewLocalPath?.takeIf { it.isNotBlank() }
+                    val bmp = rememberTelegramBitmap(fullPath ?: prevPath, maxDimPx = 420)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(if (albumMessages.size <= 2) 150.dp else 112.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                            .clickable {
+                                if (bmp != null || fullPath != null) {
+                                    onMediaClick(item)
+                                } else if ((media?.fileId ?: 0) > 0) {
+                                    onRequestDownload(media!!.fileId)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = media?.fileName ?: "Album media",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                        if (media?.type == MessageMediaType.VIDEO) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.Black.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = formatMediaDuration(media.durationSecs).ifBlank { "VID" },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessagePollCard(
+    poll: MessagePollData,
+    isOutgoing: Boolean,
+    textColor: Color,
+    metaColor: Color,
+    onVote: (IntArray) -> Unit
+) {
+    var multiSelection by remember(poll.pollId, poll.options) { mutableStateOf(emptySet<Int>()) }
+    val hasVoted = poll.options.any { it.isChosen } || poll.isClosed
+    val typeLabel = buildString {
+        append(if (poll.isAnonymous) "Anonymous " else "Public ")
+        append(if (poll.isQuiz) "Quiz" else "Poll")
+        if (poll.isClosed) append(" • Closed")
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Text(
+            text = poll.question,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor
+        )
+        Text(
+            text = typeLabel,
+            fontSize = 11.sp,
+            color = metaColor
+        )
+        poll.options.forEach { option ->
+            val isCorrect = poll.isQuiz && hasVoted && option.isCorrect
+            val isSelectedNow = if (hasVoted) option.isChosen else multiSelection.contains(option.id)
+            val fillBg = when {
+                isCorrect -> Color(0xFF34C759).copy(alpha = 0.25f)
+                isSelectedNow && isOutgoing -> Color.White.copy(alpha = 0.24f)
+                isSelectedNow -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                isOutgoing -> Color.Black.copy(alpha = 0.14f)
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+            }
+            val borderStroke = when {
+                isCorrect -> BorderStroke(1.dp, Color(0xFF34C759))
+                isSelectedNow -> BorderStroke(1.dp, if (isOutgoing) Color.White else MaterialTheme.colorScheme.primary)
+                else -> BorderStroke(0.5.dp, Color.Transparent)
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = fillBg,
+                border = borderStroke,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !poll.isClosed) {
+                        if (poll.allowsMultipleAnswers && !hasVoted) {
+                            multiSelection = if (multiSelection.contains(option.id)) {
+                                multiSelection - option.id
+                            } else {
+                                multiSelection + option.id
+                            }
+                        } else {
+                            onVote(intArrayOf(option.id))
+                        }
+                    }
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = (if (option.isChosen) "✓ " else "") + option.text,
+                            fontSize = 13.sp,
+                            fontWeight = if (option.isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                            color = textColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (hasVoted) {
+                            Text(
+                                text = "${option.votePercentage}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textColor
+                            )
+                        }
+                    }
+                    if (hasVoted) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { (option.votePercentage / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = if (isCorrect) Color(0xFF34C759) else if (isOutgoing) Color.White else MaterialTheme.colorScheme.primary,
+                            trackColor = if (isOutgoing) Color.White.copy(alpha = 0.2f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                        )
+                    }
+                }
+            }
+        }
+        if (poll.allowsMultipleAnswers && !hasVoted && multiSelection.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isOutgoing) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onVote(multiSelection.toIntArray()) }
+            ) {
+                Text(
+                    text = "Submit Vote (${multiSelection.size})",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "${poll.totalVoterCount} votes",
+                fontSize = 11.sp,
+                color = metaColor
+            )
+            val explanationText = poll.explanation?.takeIf { it.isNotBlank() }
+            if (poll.isQuiz && hasVoted && explanationText != null) {
+                Text(
+                    text = explanationText,
+                    fontSize = 11.sp,
+                    color = metaColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Formats TDLib text entities (bold, italic, underline, strikethrough, code/pre, blockquote,
+ * tap-to-reveal spoilers, URLs, mentions) plus auto-detected fallback links.
+ */
+fun buildRichMessageText(
+    text: String,
+    entities: List<LumaTextEntity>,
+    linkColor: Color,
+    codeBg: Color,
+    revealSpoilers: Boolean = false
+): AnnotatedString {
+    if (entities.isEmpty()) return buildLinkifiedMessageText(text, linkColor)
+    return buildAnnotatedString {
+        append(text)
+        val coveredUrlRanges = mutableListOf<IntRange>()
+        entities.forEach { entity ->
+            val start = entity.offset.coerceIn(0, text.length)
+            val end = (entity.offset + entity.length).coerceIn(start, text.length)
+            if (end <= start) return@forEach
+            when (entity.kind) {
+                LumaTextEntityKind.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, end)
+                LumaTextEntityKind.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, end)
+                LumaTextEntityKind.UNDERLINE -> addStyle(SpanStyle(textDecoration = TextDecoration.Underline), start, end)
+                LumaTextEntityKind.STRIKE -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, end)
+                LumaTextEntityKind.CODE, LumaTextEntityKind.PRE -> addStyle(
+                    SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg),
+                    start,
+                    end
+                )
+                LumaTextEntityKind.BLOCKQUOTE -> addStyle(
+                    SpanStyle(fontStyle = FontStyle.Italic, background = codeBg.copy(alpha = 0.45f)),
+                    start,
+                    end
+                )
+                LumaTextEntityKind.SPOILER -> if (!revealSpoilers) {
+                    addStyle(
+                        SpanStyle(
+                            color = Color.Transparent,
+                            background = linkColor.copy(alpha = 0.55f)
+                        ),
+                        start,
+                        end
+                    )
+                }
+                LumaTextEntityKind.URL, LumaTextEntityKind.MENTION -> {
+                    val raw = entity.extra?.takeIf { it.isNotBlank() } ?: text.substring(start, end)
+                    val targetUrl = when {
+                        raw.startsWith("http://", ignoreCase = true) ||
+                            raw.startsWith("https://", ignoreCase = true) -> raw
+                        raw.startsWith("@") -> "https://t.me/${raw.removePrefix("@")}"
+                        raw.contains("@") && !raw.contains("/") -> "mailto:$raw"
+                        else -> "https://$raw"
+                    }
+                    coveredUrlRanges.add(start until end)
+                    addLink(
+                        url = LinkAnnotation.Url(
+                            url = targetUrl,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            )
+                        ),
+                        start = start,
+                        end = end
+                    )
+                }
+            }
+        }
+        LUMA_LINK_PATTERN.findAll(text).forEach { match ->
+            var raw = match.value
+            var end = match.range.last + 1
+            while (raw.isNotEmpty() && raw.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')')) {
+                raw = raw.dropLast(1)
+                end--
+            }
+            if (raw.isEmpty()) return@forEach
+            val start = match.range.first
+            val overlaps = coveredUrlRanges.any { r -> start < r.last + 1 && end > r.first }
+            if (overlaps) return@forEach
+            val targetUrl = when {
+                raw.startsWith("http://", ignoreCase = true) ||
+                    raw.startsWith("https://", ignoreCase = true) -> raw
+                raw.startsWith("www.", ignoreCase = true) -> "https://$raw"
+                raw.startsWith("t.me/", ignoreCase = true) -> "https://$raw"
+                raw.startsWith("@") -> "https://t.me/${raw.removePrefix("@")}"
+                raw.contains("@") -> "mailto:$raw"
+                else -> "https://$raw"
+            }
+            addLink(
+                url = LinkAnnotation.Url(
+                    url = targetUrl,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                ),
+                start = start,
+                end = end
+            )
+        }
+    }
+}
+
+@Composable
+fun CreatePollDialog(
+    onDismiss: () -> Unit,
+    onCreatePoll: (question: String, options: List<String>, isAnonymous: Boolean, allowsMultiple: Boolean) -> Unit
+) {
+    var question by remember { mutableStateOf("") }
+    var option1 by remember { mutableStateOf("") }
+    var option2 by remember { mutableStateOf("") }
+    var option3 by remember { mutableStateOf("") }
+    var isAnonymous by remember { mutableStateOf(true) }
+    var allowsMultiple by remember { mutableStateOf(false) }
+
+    val cleanedOptions = listOf(option1, option2, option3).map { it.trim() }.filter { it.isNotEmpty() }
+    val canSubmit = question.isNotBlank() && cleanedOptions.size >= 2
+
+    Ios18AlertDialog(
+        title = "Create Poll",
+        message = "Ask the chat a question with 2 or 3 options.",
+        confirmLabel = "Send Poll",
+        onDismiss = onDismiss,
+        onConfirm = {
+            if (canSubmit) {
+                onCreatePoll(question.trim(), cleanedOptions, isAnonymous, allowsMultiple)
+            }
+        }
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = question,
+                onValueChange = { question = it },
+                placeholder = { Text("Poll question", fontSize = 13.5.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = option1,
+                onValueChange = { option1 = it },
+                placeholder = { Text("Option 1", fontSize = 13.5.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = option2,
+                onValueChange = { option2 = it },
+                placeholder = { Text("Option 2", fontSize = 13.5.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = option3,
+                onValueChange = { option3 = it },
+                placeholder = { Text("Option 3 (optional)", fontSize = 13.5.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Anonymous Voting", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                Switch(checked = isAnonymous, onCheckedChange = { isAnonymous = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Multiple Answers", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                Switch(checked = allowsMultiple, onCheckedChange = { allowsMultiple = it })
+            }
+        }
+    }
+}
+
+@Composable
+fun AutoDeleteTimerDialog(
+    currentSeconds: Int,
+    onDismiss: () -> Unit,
+    onSelectSeconds: (Int) -> Unit
+) {
+    val options = listOf(
+        0 to "Off",
+        86400 to "24 Hours",
+        604800 to "7 Days",
+        2592000 to "30 Days"
+    )
+    Ios18ActionSheet(
+        title = "Auto-Delete Messages",
+        subtitle = "Automatically clear new messages for everyone",
+        actions = options.map { (secs, label) ->
+            Ios18SheetAction(
+                label = if (currentSeconds == secs) "✓ $label" else label,
+                isPrimary = currentSeconds == secs,
+                onClick = { onSelectSeconds(secs) }
+            )
+        },
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun MessageThreadCommentsDialog(
+    comments: List<ChatMessage>,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 200.dp, max = 460.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Post Comments",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Close",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(onClick = onDismiss)
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                if (comments.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Loading thread or no comments yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(comments, key = { it.id }) { comment ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = comment.senderName ?: "Member",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = comment.timestamp,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = comment.text.ifBlank { comment.media?.fileName ?: "[Media]" },
+                                        fontSize = 13.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MessageViewersDialog(
+    viewers: List<MessageViewerItem>,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 160.dp, max = 380.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Read By (${viewers.size})",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Close",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(onClick = onDismiss)
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                if (viewers.isEmpty()) {
+                    Text(
+                        text = "No read receipts available yet.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(viewers, key = { it.userId }) { viewer ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ContactAvatar(
+                                    initials = viewer.avatarInitials,
+                                    platform = MessagingPlatform.TELEGRAM,
+                                    avatarLocalPath = viewer.avatarLocalPath,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = viewer.displayName,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (viewer.viewedAtLabel.isNotBlank()) {
+                                        Text(
+                                            text = viewer.viewedAtLabel,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

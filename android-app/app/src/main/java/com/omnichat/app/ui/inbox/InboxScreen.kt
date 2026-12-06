@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -43,10 +46,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnichat.app.integration.telegram.TelegramChatFolder
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18SearchField
@@ -73,6 +80,9 @@ fun InboxScreen(
     hasLoadedInitialData: Boolean = true,
     showCategoryFilters: Boolean = true,
     chatActionLabels: Map<Long, String> = emptyMap(),
+    chatFolders: List<TelegramChatFolder> = emptyList(),
+    activeFolderId: Int? = null,
+    onFolderSelected: (Int?) -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onFilterSelected: (InboxFilter) -> Unit,
     onConversationClick: (ConversationItem) -> Unit,
@@ -190,8 +200,39 @@ fun InboxScreen(
                                     filter.label
                                 }
                             },
-                            onItemSelected = onFilterSelected
+                            onItemSelected = { filter ->
+                                if (activeFolderId != null) onFolderSelected(null)
+                                onFilterSelected(filter)
+                            }
                         )
+
+                        if (chatFolders.isNotEmpty()) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, bottom = 2.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item(key = "folder_all") {
+                                    val selected = activeFolderId == null
+                                    FolderFilterChip(
+                                        title = "All Folders",
+                                        selected = selected,
+                                        onClick = { onFolderSelected(null) }
+                                    )
+                                }
+                                items(chatFolders, key = { it.id }) { folder ->
+                                    FolderFilterChip(
+                                        title = folder.title,
+                                        selected = activeFolderId == folder.id,
+                                        onClick = {
+                                            onFolderSelected(if (activeFolderId == folder.id) null else folder.id)
+                                        }
+                                    )
+                                }
+                            }
+                        }
 
                         val trimmedQuery = searchQuery.trim()
                         if (trimmedQuery.isNotEmpty()) {
@@ -328,6 +369,39 @@ fun InboxScreen(
                 )
             },
             onDismiss = { actionTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun FolderFilterChip(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
+        border = if (selected) {
+            null
+        } else {
+            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        },
+        modifier = Modifier
+            .clip(CircleShape)
+            .springClickable(pressedScale = 0.94f, onClick = onClick)
+    ) {
+        Text(
+            text = title,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
 }

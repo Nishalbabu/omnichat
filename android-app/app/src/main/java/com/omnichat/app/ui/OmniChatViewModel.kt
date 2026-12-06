@@ -22,13 +22,18 @@ import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.data.repository.OmniChatRepository
+import com.omnichat.app.integration.telegram.ChatMemberItem
 import com.omnichat.app.integration.telegram.ChatProfileDetails
 import com.omnichat.app.integration.telegram.DownloadedDeviceFile
+import com.omnichat.app.integration.telegram.ForumTopicItem
+import com.omnichat.app.integration.telegram.MessageViewerItem
 import com.omnichat.app.integration.telegram.MyTelegramProfile
 import com.omnichat.app.integration.telegram.NewChatSearchResult
+import com.omnichat.app.integration.telegram.TelegramChatFolder
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
 import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.integration.telegram.TelegramStorageSummary
 import com.omnichat.app.integration.telegram.TelegramUiState
 import com.omnichat.app.integration.telegram.TelegramVoicePlayer
 import com.omnichat.app.integration.telegram.VoicePlaybackState
@@ -88,6 +93,7 @@ data class OmniChatUiState(
     val reminders: List<FollowUpReminderEntity> = emptyList(),
     val searchQuery: String = "",
     val selectedFilter: InboxFilter = InboxFilter.ALL,
+    val activeFolderId: Int? = null,
     val customization: LumaCustomization = LumaCustomization(),
     val isDarkTheme: Boolean = true,
     val isKeystoreReady: Boolean = false
@@ -95,7 +101,8 @@ data class OmniChatUiState(
 
 private data class QueryControls(
     val searchQuery: String = "",
-    val selectedFilter: InboxFilter = InboxFilter.ALL
+    val selectedFilter: InboxFilter = InboxFilter.ALL,
+    val activeFolderId: Int? = null
 )
 
 private data class DataBundle(
@@ -194,6 +201,22 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     val pinnedMessagesByChat: StateFlow<Map<Long, Pair<Long, String>>> = telegramManager.pinnedMessagesByChat
     val appLockEnabled: StateFlow<Boolean> = repository.appLockEnabled
     val biometricUnlockEnabled: StateFlow<Boolean> = repository.biometricUnlockEnabled
+    val chatFolders: StateFlow<List<TelegramChatFolder>> = telegramManager.chatFolders
+
+    private val _groupMembers = MutableStateFlow<List<ChatMemberItem>>(emptyList())
+    val groupMembers: StateFlow<List<ChatMemberItem>> = _groupMembers
+
+    private val _forumTopics = MutableStateFlow<List<ForumTopicItem>>(emptyList())
+    val forumTopics: StateFlow<List<ForumTopicItem>> = _forumTopics
+
+    private val _storageSummary = MutableStateFlow<TelegramStorageSummary?>(null)
+    val storageSummary: StateFlow<TelegramStorageSummary?> = _storageSummary
+
+    private val _messageViewers = MutableStateFlow<List<MessageViewerItem>>(emptyList())
+    val messageViewers: StateFlow<List<MessageViewerItem>> = _messageViewers
+
+    private val _threadComments = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val threadComments: StateFlow<List<ChatMessage>> = _threadComments
 
     private val _inChatSearchMatchIds = MutableStateFlow<List<String>>(emptyList())
     val inChatSearchMatchIds: StateFlow<List<String>> = _inChatSearchMatchIds
@@ -274,7 +297,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         val visible = filterAndSortConversations(
             conversations = mainPool,
             selectedFilter = effectiveFilter,
-            searchQuery = meta.controls.searchQuery
+            searchQuery = meta.controls.searchQuery,
+            activeFolderId = meta.controls.activeFolderId
         )
         val counts = computeFilterCounts(mainPool)
         val unread = mainPool.sumOf { it.unreadCount }
@@ -294,6 +318,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             reminders = data.reminders,
             searchQuery = meta.controls.searchQuery,
             selectedFilter = effectiveFilter,
+            activeFolderId = meta.controls.activeFolderId,
             customization = meta.customization,
             isDarkTheme = meta.customization.isDarkTheme,
             isKeystoreReady = keystoreReady
@@ -372,15 +397,23 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
         repository.observeMessages(conversationId)
 
-    fun observeChatDisplayRows(conversationId: String, isGroupChat: Boolean): Flow<List<ChatDisplayRow>> =
-        repository.observeChatDisplayRows(conversationId, isGroupChat)
+    fun observeChatDisplayRows(
+        conversationId: String,
+        isGroupChat: Boolean,
+        lastReadInboxMessageId: Long = 0L
+    ): Flow<List<ChatDisplayRow>> =
+        repository.observeChatDisplayRows(conversationId, isGroupChat, lastReadInboxMessageId)
 
     fun onSearchQueryChange(query: String) {
         queryControls.value = queryControls.value.copy(searchQuery = query)
     }
 
     fun onFilterSelected(filter: InboxFilter) {
-        queryControls.value = queryControls.value.copy(selectedFilter = filter)
+        queryControls.value = queryControls.value.copy(selectedFilter = filter, activeFolderId = null)
+    }
+
+    fun onFolderSelected(folderId: Int?) {
+        queryControls.value = queryControls.value.copy(activeFolderId = folderId)
     }
 
     fun togglePin(conversationId: String) {
@@ -636,15 +669,43 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun openProfilePreview(conversation: ConversationItem) {
         _activeProfilePreview.value = conversation
         _activeProfileDetails.value = null
+        _groupMembers.value = emptyList()
+        _forumTopics.value = emptyList()
         val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
         viewModelScope.launch {
-            _activeProfileDetails.value = telegramManager.fetchChatProfileDetails(tdChatId)
+            val details = telegramManager.fetchChatProfileDetails(tdChatId)
+            _activeProfileDetails.value = details
+            if (details?.supergroupId != null && !details.isChannel) {
+                _groupMembers.value = telegramManager.fetchGroupMembers(details.supergroupId)
+            }
+            if (details?.viewAsTopics == true) {
+                _forumTopics.value = telegramManager.fetchForumTopics(tdChatId)
+            }
         }
     }
 
     fun closeProfilePreview() {
         _activeProfilePreview.value = null
         _activeProfileDetails.value = null
+        _groupMembers.value = emptyList()
+        _forumTopics.value = emptyList()
+    }
+
+    fun joinOrLeaveChat(details: ChatProfileDetails?) {
+        val target = details ?: return
+        viewModelScope.launch {
+            val res = if (target.isJoinedMember) {
+                telegramManager.leaveChat(target.tdChatId)
+            } else {
+                telegramManager.joinChat(target.tdChatId)
+            }
+            res.onSuccess {
+                _activeProfileDetails.value = target.copy(isJoinedMember = !target.isJoinedMember)
+                _statusBanner.value = if (target.isJoinedMember) "Left ${target.title}" else "Joined ${target.title}"
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Unable to update membership"
+            }
+        }
     }
 
     fun startTelegramCall(details: ChatProfileDetails?, isVideo: Boolean) {
@@ -745,6 +806,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private fun defaultFileNameForMedia(media: ChatMediaInfo): String = when (media.type) {
         MessageMediaType.PHOTO -> "IMG_${media.fileId}.jpg"
         MessageMediaType.VIDEO -> "VID_${media.fileId}.mp4"
+        MessageMediaType.ANIMATION -> "GIF_${media.fileId}.mp4"
         MessageMediaType.VOICE_NOTE -> "VOICE_${media.fileId}.ogg"
         MessageMediaType.AUDIO -> "AUDIO_${media.fileId}.mp3"
         MessageMediaType.STICKER -> "STICKER_${media.fileId}.webp"
@@ -862,6 +924,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         repository.setInAppTone(tone)
         LumaNotificationCenter.playInAppTone(tone, ignoreRateLimit = true)
     }
+    fun setAutoLockTimeoutSecs(secs: Int) = repository.setAutoLockTimeoutSecs(secs)
+    fun setFlagSecureEnabled(enabled: Boolean) = repository.setFlagSecureEnabled(enabled)
     fun previewCurrentInAppTone() {
         LumaNotificationCenter.playInAppTone(uiState.value.customization.inAppTone, ignoreRateLimit = true)
     }
@@ -1171,6 +1235,109 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             }
             res.onSuccess { convId -> onOpened(convId) }
                 .onFailure { err -> _statusBanner.value = err.message ?: "Unable to open chat" }
+        }
+    }
+
+    fun syncChatDraft(conversationId: String, draftText: String, replyToMessageId: Long? = null) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        viewModelScope.launch {
+            telegramManager.syncChatDraft(tdChatId, draftText, replyToMessageId)
+        }
+    }
+
+    fun sendMediaAlbum(conversation: ConversationItem, uris: List<Uri>, caption: String = "") {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendMediaAlbum(tdChatId, uris, caption)
+                .onSuccess { _statusBanner.value = "Sent ${uris.size} items" }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Failed to send album" }
+        }
+    }
+
+    fun votePoll(conversation: ConversationItem, message: ChatMessage, optionIds: IntArray) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        val tdMsgId = TelegramMapper.extractMessageId(message.id) ?: return
+        viewModelScope.launch {
+            telegramManager.votePoll(tdChatId, tdMsgId, optionIds)
+                .onFailure { err -> _statusBanner.value = err.message ?: "Unable to vote on poll" }
+        }
+    }
+
+    fun sendPoll(
+        conversation: ConversationItem,
+        question: String,
+        options: List<String>,
+        isAnonymous: Boolean,
+        allowsMultipleAnswers: Boolean
+    ) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendPoll(tdChatId, question, options, isAnonymous, allowsMultipleAnswers)
+                .onSuccess { _statusBanner.value = "Poll created" }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Unable to create poll" }
+        }
+    }
+
+    fun findUnreadMentions(conversationId: String, onResult: (List<Long>) -> Unit) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        viewModelScope.launch {
+            val ids = telegramManager.findUnreadMentionMessageIds(tdChatId)
+            onResult(ids)
+        }
+    }
+
+    fun setChatAutoDeleteTime(conversationId: String, seconds: Int) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        viewModelScope.launch {
+            telegramManager.setChatAutoDeleteTime(tdChatId, seconds)
+                .onSuccess {
+                    _statusBanner.value = when (seconds) {
+                        0 -> "Auto-delete disabled"
+                        86_400 -> "Auto-delete set to 24 hours"
+                        604_800 -> "Auto-delete set to 7 days"
+                        2_592_000 -> "Auto-delete set to 30 days"
+                        else -> "Auto-delete timer updated"
+                    }
+                }
+                .onFailure { err -> _statusBanner.value = err.message ?: "Unable to change auto-delete timer" }
+        }
+    }
+
+    fun loadMessageThreadComments(conversationId: String, tdMessageId: Long) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        viewModelScope.launch {
+            _threadComments.value = telegramManager.fetchMessageThreadComments(tdChatId, tdMessageId)
+        }
+    }
+
+    fun clearThreadComments() {
+        _threadComments.value = emptyList()
+    }
+
+    fun loadMessageViewers(conversationId: String, tdMessageId: Long) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        viewModelScope.launch {
+            _messageViewers.value = telegramManager.fetchMessageViewers(tdChatId, tdMessageId)
+        }
+    }
+
+    fun clearMessageViewers() {
+        _messageViewers.value = emptyList()
+    }
+
+    fun refreshStorageSummary() {
+        viewModelScope.launch {
+            _storageSummary.value = telegramManager.fetchStorageSummary()
+        }
+    }
+
+    fun optimizeTdlibStorage() {
+        viewModelScope.launch {
+            val updated = telegramManager.optimizeTdlibCache()
+            if (updated != null) {
+                _storageSummary.value = updated
+            }
+            _statusBanner.value = "Telegram cache optimized"
         }
     }
 

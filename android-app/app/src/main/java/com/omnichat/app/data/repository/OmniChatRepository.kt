@@ -85,6 +85,8 @@ class OmniChatRepository(
     fun setNotifyChannels(enabled: Boolean) = prefs.setNotifyChannels(enabled)
     fun setInAppNotificationSound(enabled: Boolean) = prefs.setInAppNotificationSound(enabled)
     fun setInAppTone(tone: LumaInAppTone) = prefs.setInAppTone(tone)
+    fun setAutoLockTimeoutSecs(secs: Int) = prefs.setAutoLockTimeoutSecs(secs)
+    fun setFlagSecureEnabled(enabled: Boolean) = prefs.setFlagSecureEnabled(enabled)
     fun resetCustomization() = prefs.resetCustomization()
 
     val appLockEnabled = prefs.appLockEnabled
@@ -107,11 +109,21 @@ class OmniChatRepository(
         ) { list, _ -> list.map { it.toUiModel() } }
             .flowOn(Dispatchers.Default)
 
-    fun observeChatDisplayRows(conversationId: String, isGroupChat: Boolean): Flow<List<ChatDisplayRow>> =
+    fun observeChatDisplayRows(
+        conversationId: String,
+        isGroupChat: Boolean,
+        lastReadInboxMessageId: Long = 0L
+    ): Flow<List<ChatDisplayRow>> =
         combine(
             messageDao.observeMessagesForConversation(conversationId),
             LumaTimeFormatter.versionFlow
-        ) { list, _ -> buildChatDisplayRows(list.map { it.toUiModel() }, isGroupChat = isGroupChat) }
+        ) { list, _ ->
+            buildChatDisplayRows(
+                messages = list.map { it.toUiModel() },
+                isGroupChat = isGroupChat,
+                lastReadInboxMessageId = lastReadInboxMessageId
+            )
+        }
             .flowOn(Dispatchers.Default)
 
     suspend fun getMessageCount(conversationId: String): Int =
@@ -504,6 +516,20 @@ class OmniChatRepository(
     ) {
         val msgId = TelegramMapper.messageIdFor(tdChatId, tdMessageId)
         messageDao.updateMessagePinned(msgId, isPinned)
+    }
+
+    suspend fun updateTelegramChatDraft(tdChatId: Long, draftText: String?) {
+        conversationDao.updateDraftText(
+            id = TelegramMapper.conversationIdFor(tdChatId),
+            draftText = draftText?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    suspend fun updateTelegramAutoDeleteTime(tdChatId: Long, seconds: Int) {
+        conversationDao.updateAutoDeleteTime(
+            id = TelegramMapper.conversationIdFor(tdChatId),
+            seconds = seconds.coerceAtLeast(0)
+        )
     }
 
     suspend fun searchIdsInConversation(conversationId: String, query: String): List<String> {

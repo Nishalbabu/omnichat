@@ -63,6 +63,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import com.omnichat.app.integration.telegram.TelegramStorageSummary
+import com.omnichat.app.ui.chat.formatFileSize
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -816,10 +818,18 @@ fun SettingsScreen(
     onSyncTelegramNow: () -> Unit,
     onOpenArchived: () -> Unit,
     appLockEnabled: Boolean = false,
+    storageSummary: TelegramStorageSummary? = null,
     onConfigureAppLock: () -> Unit = {},
+    onSelectAutoLockTimeout: (Int) -> Unit = {},
+    onToggleFlagSecure: (Boolean) -> Unit = {},
+    onRefreshStorage: () -> Unit = {},
+    onOptimizeStorage: () -> Unit = {},
     onEraseAllData: () -> Unit
 ) {
     var confirmEraseDialog by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        onRefreshStorage()
+    }
     val listState = rememberLazyListState()
     val isCollapsed by remember {
         derivedStateOf {
@@ -1300,6 +1310,89 @@ fun SettingsScreen(
                                 trailingText = if (appLockEnabled) "Enabled" else "Off",
                                 onClick = onConfigureAppLock
                             )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            val lockTimeoutLabel = when (customization.autoLockTimeoutSecs) {
+                                1 -> "Immediate"
+                                60 -> "1 min"
+                                300 -> "5 min"
+                                else -> "Off"
+                            }
+                            SettingsNavRow(
+                                icon = Icons.Rounded.DateRange,
+                                iconColor = Color(0xFF5856D6),
+                                title = "Auto-Lock Timeout",
+                                trailingText = lockTimeoutLabel,
+                                onClick = {
+                                    val next = when (customization.autoLockTimeoutSecs) {
+                                        0 -> 1
+                                        1 -> 60
+                                        60 -> 300
+                                        else -> 0
+                                    }
+                                    onSelectAutoLockTimeout(next)
+                                }
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Screen & Recents Privacy",
+                                subtitle = "Enable FLAG_SECURE to block screenshots",
+                                checked = customization.flagSecureEnabled,
+                                onCheckedChange = onToggleFlagSecure
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            val storageSubtitle = storageSummary?.let {
+                                val totalBytes = it.filesSizeBytes + it.databaseSizeBytes + it.logSizeBytes
+                                val sizeStr = formatFileSize(totalBytes).ifBlank { "0 B" }
+                                "$sizeStr across ${it.fileCount} cached files"
+                            } ?: "Inspect & trim cached TDLib media"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .springClickable(pressedScale = 0.985f, onClick = onOptimizeStorage)
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                IosIconBadge(
+                                    icon = Icons.Rounded.Delete,
+                                    tint = Color(0xFF32ADE6)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "TDLib Cache Inspector",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = storageSubtitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "Optimize",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
                                 thickness = 0.5.dp,

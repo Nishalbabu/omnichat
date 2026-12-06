@@ -46,6 +46,12 @@ interface ConversationDao {
     @Query("UPDATE conversations SET unreadCount = 0 WHERE id = :id")
     suspend fun markRead(id: String)
 
+    @Query("UPDATE conversations SET draftText = :draftText WHERE id = :id")
+    suspend fun updateDraftText(id: String, draftText: String?)
+
+    @Query("UPDATE conversations SET messageAutoDeleteTime = :seconds WHERE id = :id")
+    suspend fun updateAutoDeleteTime(id: String, seconds: Int)
+
     @Query("UPDATE conversations SET avatarLocalPath = :localPath WHERE avatarFileId = :fileId AND :fileId > 0")
     suspend fun updateAvatarLocalPath(fileId: Int, localPath: String)
 

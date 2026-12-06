@@ -31,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -159,6 +159,24 @@ abstract class OmniChatDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds synced Telegram drafts, folder memberships, unread mentions, inbox read cursor,
+         * auto-delete timer, grouped media album IDs, rich text entities, polls, and comment counts.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN draftText TEXT")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN folderIdsCsv TEXT")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN unreadMentionCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN lastReadInboxMessageId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN messageAutoDeleteTime INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN mediaAlbumId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN textEntitiesJson TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN pollJson TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN replyThreadCount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -176,7 +194,8 @@ abstract class OmniChatDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { instance = it }
