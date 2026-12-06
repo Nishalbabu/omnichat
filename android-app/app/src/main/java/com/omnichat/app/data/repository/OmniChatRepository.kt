@@ -94,9 +94,13 @@ class OmniChatRepository(
     fun setQuickReplyBarEnabled(enabled: Boolean) = prefs.setQuickReplyBarEnabled(enabled)
 
     val appLockEnabled = prefs.appLockEnabled
+    val decoyPasscodeEnabled = prefs.decoyPasscodeEnabled
     val biometricUnlockEnabled = prefs.biometricUnlockEnabled
     fun setPasscode(pin: String) = prefs.setPasscode(pin)
     fun verifyPasscode(pin: String): Boolean = prefs.verifyPasscode(pin)
+    fun verifyPasscodeWithMode(pin: String) = prefs.verifyPasscodeWithMode(pin)
+    fun setDecoyPasscode(pin: String) = prefs.setDecoyPasscode(pin)
+    fun clearDecoyPasscode() = prefs.clearDecoyPasscode()
     fun disablePasscode() = prefs.disablePasscode()
     fun setBiometricUnlockEnabled(enabled: Boolean) = prefs.setBiometricUnlockEnabled(enabled)
 
@@ -105,6 +109,9 @@ class OmniChatRepository(
 
     fun observeArchivedConversations(): Flow<List<ConversationEntity>> =
         conversationDao.observeArchivedConversations()
+
+    fun observeVaultConversations(): Flow<List<ConversationEntity>> =
+        conversationDao.observeVaultConversations()
 
     fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
         combine(
@@ -170,6 +177,16 @@ class OmniChatRepository(
     suspend fun setArchived(conversationId: String, archived: Boolean) {
         conversationDao.updateArchived(conversationId, archived)
     }
+
+    suspend fun setHiddenVault(conversationId: String, hidden: Boolean) {
+        conversationDao.updateHiddenVault(conversationId, hidden)
+    }
+
+    suspend fun isConversationHidden(conversationId: String): Boolean =
+        conversationDao.getById(conversationId)?.isHiddenVault == true
+
+    suspend fun getRecentUnreadMessages(): List<MessageEntity> =
+        messageDao.getRecentUnreadMessages()
 
     suspend fun markConversationRead(conversationId: String) {
         conversationDao.markRead(conversationId)
@@ -316,6 +333,7 @@ class OmniChatRepository(
                     rawMapped.copy(
                         isPinned = existing?.isPinned ?: false,
                         isArchived = existing?.isArchived ?: false,
+                        isHiddenVault = existing?.isHiddenVault ?: false,
                         avatarLocalPath = preservedAvatarPath
                     )
                 )

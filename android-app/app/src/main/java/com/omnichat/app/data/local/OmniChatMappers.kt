@@ -57,7 +57,8 @@ fun ConversationEntity.toUiModel(): ConversationItem {
         folderIds = folderIdsCsv?.split(',')?.mapNotNull { it.trim().toIntOrNull() }.orEmpty(),
         unreadMentionCount = unreadMentionCount,
         lastReadInboxMessageId = lastReadInboxMessageId,
-        messageAutoDeleteTime = messageAutoDeleteTime
+        messageAutoDeleteTime = messageAutoDeleteTime,
+        isHiddenVault = isHiddenVault
     )
 }
 
@@ -84,7 +85,8 @@ fun ConversationItem.toEntity(
     folderIdsCsv = folderIds.takeIf { it.isNotEmpty() }?.joinToString(","),
     unreadMentionCount = unreadMentionCount,
     lastReadInboxMessageId = lastReadInboxMessageId,
-    messageAutoDeleteTime = messageAutoDeleteTime
+    messageAutoDeleteTime = messageAutoDeleteTime,
+    isHiddenVault = isHiddenVault
 )
 
 fun MessageEntity.toUiModel(): ChatMessage {

@@ -13,11 +13,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ConversationDao {
-    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY isPinned DESC, (unreadCount > 0) DESC, sortTimestampMillis DESC")
+    @Query("SELECT * FROM conversations WHERE isArchived = 0 AND isHiddenVault = 0 ORDER BY isPinned DESC, (unreadCount > 0) DESC, sortTimestampMillis DESC")
     fun observeActiveConversations(): Flow<List<ConversationEntity>>
 
-    @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY sortTimestampMillis DESC")
+    @Query("SELECT * FROM conversations WHERE isArchived = 1 AND isHiddenVault = 0 ORDER BY sortTimestampMillis DESC")
     fun observeArchivedConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE isHiddenVault = 1 ORDER BY isPinned DESC, (unreadCount > 0) DESC, sortTimestampMillis DESC")
+    fun observeVaultConversations(): Flow<List<ConversationEntity>>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ConversationEntity?
@@ -51,6 +54,9 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET messageAutoDeleteTime = :seconds WHERE id = :id")
     suspend fun updateAutoDeleteTime(id: String, seconds: Int)
+
+    @Query("UPDATE conversations SET isHiddenVault = :hidden WHERE id = :id")
+    suspend fun updateHiddenVault(id: String, hidden: Boolean)
 
     @Query("UPDATE conversations SET avatarLocalPath = :localPath WHERE avatarFileId = :fileId AND :fileId > 0")
     suspend fun updateAvatarLocalPath(fileId: Int, localPath: String)
@@ -140,7 +146,8 @@ interface MessageDao {
                m.originName AS originName
         FROM messages m
         INNER JOIN conversations c ON c.id = m.conversationId
-        WHERE m.text LIKE '%' || :query || '%' OR c.contactName LIKE '%' || :query || '%'
+        WHERE c.isHiddenVault = 0
+          AND (m.text LIKE '%' || :query || '%' OR c.contactName LIKE '%' || :query || '%')
         ORDER BY m.sortTimestampMillis DESC
         LIMIT 50
         """
@@ -208,13 +215,27 @@ interface MessageDao {
                m.sortTimestampMillis AS sortTimestampMillis
         FROM messages m
         INNER JOIN conversations c ON c.id = m.conversationId
-        WHERE m.mediaFileId > 0
+        WHERE c.isHiddenVault = 0
+          AND m.mediaFileId > 0
           AND m.mediaTypeName IN ('DOCUMENT', 'VIDEO', 'AUDIO', 'PHOTO')
         ORDER BY m.sortTimestampMillis DESC
         LIMIT 150
         """
     )
     fun observeDownloadableMedia(): Flow<List<DownloadableMediaHit>>
+
+    @Query(
+        """
+        SELECT m.* FROM messages m
+        INNER JOIN conversations c ON c.id = m.conversationId
+        WHERE c.isHiddenVault = 0
+          AND c.unreadCount > 0
+          AND m.isOutgoing = 0
+        ORDER BY m.sortTimestampMillis DESC
+        LIMIT 240
+        """
+    )
+    suspend fun getRecentUnreadMessages(): List<MessageEntity>
 
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND isOutgoing = 1 AND deliveryStatusName = 'SENT'")
     suspend fun getSentOutgoingMessages(conversationId: String): List<MessageEntity>

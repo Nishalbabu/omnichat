@@ -80,10 +80,12 @@ import com.omnichat.app.ui.chat.ChatScreen
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.ProfileAvatarPreviewDialog
 import com.omnichat.app.ui.chat.SneakPeekDialog
+import com.omnichat.app.ui.inbox.CatchUpBriefingDialog
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.InboxScreen
 import com.omnichat.app.ui.inbox.NewChatSearchDialog
+import com.omnichat.app.ui.inbox.StealthVaultDialog
 import com.omnichat.app.ui.screens.ArchivedChatsScreen
 import com.omnichat.app.ui.screens.CustomizeScreen
 import com.omnichat.app.ui.screens.DownloadsScreen
@@ -201,8 +203,14 @@ fun OmniChatApp(
     val sneakPeekTarget by viewModel.sneakPeekConversation.collectAsState()
     val sneakPeekMessages by viewModel.sneakPeekMessages.collectAsState()
     val appLockEnabled by viewModel.appLockEnabled.collectAsState()
+    val decoyPasscodeEnabled by viewModel.decoyPasscodeEnabled.collectAsState()
     val biometricUnlockEnabled by viewModel.biometricUnlockEnabled.collectAsState()
+    val isDecoySession by viewModel.isDecoySession.collectAsState()
+    val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsState()
+    val vaultConversations by viewModel.vaultConversations.collectAsState()
+    val catchUpBriefing by viewModel.catchUpBriefing.collectAsState()
     var showPasscodeSetupDialog by remember { mutableStateOf(false) }
+    var showVaultPinOverlay by remember { mutableStateOf(false) }
     var isAppUnlocked by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(appLockEnabled) {
@@ -302,10 +310,13 @@ fun OmniChatApp(
     }
 
     val customization = uiState.customization
+    val activeChatArgId = navBackStackEntry?.arguments?.getString("conversationId")
+    val inVaultChat = currentRoute == Routes.CHAT && vaultConversations.any { it.id == activeChatArgId }
+    val enforceSecure = customization.flagSecureEnabled || isVaultUnlocked || showVaultPinOverlay || inVaultChat
 
-    DisposableEffect(customization.flagSecureEnabled) {
+    DisposableEffect(enforceSecure) {
         val window = (context as? Activity)?.window
-        if (customization.flagSecureEnabled) {
+        if (enforceSecure) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -321,6 +332,8 @@ fun OmniChatApp(
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
                     lastBackgroundedAtMs = System.currentTimeMillis()
+                    viewModel.lockVault()
+                    showVaultPinOverlay = false
                 }
                 Lifecycle.Event.ON_START -> {
                     val timeoutSecs = customization.autoLockTimeoutSecs
@@ -328,6 +341,7 @@ fun OmniChatApp(
                         val thresholdMs = if (timeoutSecs <= 1) 0L else timeoutSecs * 1000L
                         if (System.currentTimeMillis() - lastBackgroundedAtMs >= thresholdMs) {
                             isAppUnlocked = false
+                            viewModel.setDecoySession(false)
                         }
                     }
                     lastBackgroundedAtMs = 0L
@@ -524,6 +538,19 @@ fun OmniChatApp(
                                     onFolderSelected = viewModel::onFolderSelected,
                                     isGhostMode = customization.ghostReadMode,
                                     onToggleGhostMode = { viewModel.setGhostReadMode(!customization.ghostReadMode) },
+                                    onChatsTitleLongPress = if (!isDecoySession) {
+                                        {
+                                            if (appLockEnabled) {
+                                                showVaultPinOverlay = true
+                                            } else {
+                                                viewModel.unlockVault()
+                                            }
+                                        }
+                                    } else null,
+                                    onOpenCatchUpClick = viewModel::openCatchUpBriefing,
+                                    onHideToVault = if (!isDecoySession) {
+                                        { conv -> viewModel.setHiddenVault(conv.id, true) }
+                                    } else null,
                                     onSearchQueryChange = viewModel::onSearchQueryChange,
                                     onFilterSelected = viewModel::onFilterSelected,
                                     onConversationClick = { conv ->
@@ -850,11 +877,14 @@ fun OmniChatApp(
                             conversationId,
                             uiState.conversations,
                             uiState.groupsAndChannelsConversations,
-                            uiState.archivedConversations
+                            uiState.archivedConversations,
+                            vaultConversations,
+                            isDecoySession
                         ) {
                             uiState.conversations.firstOrNull { it.id == conversationId }
                                 ?: uiState.groupsAndChannelsConversations.firstOrNull { it.id == conversationId }
                                 ?: uiState.archivedConversations.firstOrNull { it.id == conversationId }
+                                ?: if (!isDecoySession) vaultConversations.firstOrNull { it.id == conversationId } else null
                         }
                         ChatRouteContent(
                             conversationId = conversationId,
@@ -970,15 +1000,66 @@ fun OmniChatApp(
                 )
             }
 
+            catchUpBriefing?.let { briefing ->
+                CatchUpBriefingDialog(
+                    briefing = briefing,
+                    onDismiss = viewModel::closeCatchUpBriefing,
+                    onOpenConversation = { conv ->
+                        viewModel.closeCatchUpBriefing()
+                        suppressNextPopTransition = false
+                        navController.navigate(Routes.chat(conv.id))
+                    },
+                    onMarkAllCaughtUp = viewModel::markCatchUpAllRead
+                )
+            }
+
+            if (isVaultUnlocked && !isDecoySession) {
+                StealthVaultDialog(
+                    vaultConversations = vaultConversations,
+                    onOpenConversation = { conv ->
+                        viewModel.lockVault()
+                        suppressNextPopTransition = false
+                        navController.navigate(Routes.chat(conv.id))
+                    },
+                    onRestoreFromVault = { conv ->
+                        viewModel.setHiddenVault(conv.id, false)
+                    },
+                    onLockAndClose = viewModel::lockVault
+                )
+            }
+
+            if (showVaultPinOverlay && !isDecoySession) {
+                BackHandler { showVaultPinOverlay = false }
+                LumaAppLockOverlay(
+                    title = "Unlock Stealth Vault",
+                    allowDecoyPin = false,
+                    biometricEnabled = biometricUnlockEnabled,
+                    onVerifyPin = viewModel::verifyPasscode,
+                    onVerifyOutcome = viewModel::verifyPasscodeWithMode,
+                    onUnlocked = {
+                        showVaultPinOverlay = false
+                        viewModel.unlockVault()
+                    },
+                    onUnlockedWithMode = { isDecoy ->
+                        if (!isDecoy) {
+                            showVaultPinOverlay = false
+                            viewModel.unlockVault()
+                        }
+                    }
+                )
+            }
+
             if (showPasscodeSetupDialog) {
                 PasscodeSetupDialog(
                     hasPasscode = appLockEnabled,
+                    hasDecoyPasscode = decoyPasscodeEnabled,
                     biometricEnabled = biometricUnlockEnabled,
                     onSavePin = { pin ->
                         viewModel.setPasscode(pin)
                         isAppUnlocked = true
-                        showPasscodeSetupDialog = false
                     },
+                    onSaveDecoyPin = viewModel::setDecoyPasscode,
+                    onClearDecoyPin = viewModel::clearDecoyPasscode,
                     onToggleBiometric = viewModel::setBiometricUnlockEnabled,
                     onDisableLock = {
                         viewModel.disablePasscode()
@@ -993,7 +1074,15 @@ fun OmniChatApp(
                 LumaAppLockOverlay(
                     biometricEnabled = biometricUnlockEnabled,
                     onVerifyPin = viewModel::verifyPasscode,
-                    onUnlocked = { isAppUnlocked = true }
+                    onVerifyOutcome = viewModel::verifyPasscodeWithMode,
+                    onUnlocked = {
+                        viewModel.setDecoySession(false)
+                        isAppUnlocked = true
+                    },
+                    onUnlockedWithMode = { isDecoy ->
+                        viewModel.setDecoySession(isDecoy)
+                        isAppUnlocked = true
+                    }
                 )
             }
         }

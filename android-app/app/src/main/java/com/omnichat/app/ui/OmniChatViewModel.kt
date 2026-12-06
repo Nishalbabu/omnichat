@@ -21,6 +21,7 @@ import com.omnichat.app.data.preferences.LumaChatWallpaper
 import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
+import com.omnichat.app.data.preferences.PasscodeVerifyOutcome
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.integration.telegram.ChatMemberItem
 import com.omnichat.app.integration.telegram.ChatProfileDetails
@@ -56,6 +57,8 @@ import com.omnichat.app.ui.chat.ChatMediaInfo
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.inbox.CatchUpBriefing
+import com.omnichat.app.ui.inbox.CatchUpEngine
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.DataOriginLabel
@@ -201,8 +204,26 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     val chatPresenceLabels: StateFlow<Map<Long, String>> = telegramManager.chatPresenceLabels
     val pinnedMessagesByChat: StateFlow<Map<Long, Pair<Long, String>>> = telegramManager.pinnedMessagesByChat
     val appLockEnabled: StateFlow<Boolean> = repository.appLockEnabled
+    val decoyPasscodeEnabled: StateFlow<Boolean> = repository.decoyPasscodeEnabled
     val biometricUnlockEnabled: StateFlow<Boolean> = repository.biometricUnlockEnabled
     val chatFolders: StateFlow<List<TelegramChatFolder>> = telegramManager.chatFolders
+
+    private val _isDecoySession = MutableStateFlow(false)
+    val isDecoySession: StateFlow<Boolean> = _isDecoySession
+
+    private val _isVaultUnlocked = MutableStateFlow(false)
+    val isVaultUnlocked: StateFlow<Boolean> = _isVaultUnlocked
+
+    val vaultConversations: StateFlow<List<ConversationItem>> = combine(
+        repository.observeVaultConversations(),
+        _isDecoySession,
+        LumaTimeFormatter.versionFlow
+    ) { list, isDecoy, _ ->
+        if (isDecoy) emptyList() else list.map { it.toUiModel() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _catchUpBriefing = MutableStateFlow<CatchUpBriefing?>(null)
+    val catchUpBriefing: StateFlow<CatchUpBriefing?> = _catchUpBriefing
 
     private val _groupMembers = MutableStateFlow<List<ChatMemberItem>>(emptyList())
     val groupMembers: StateFlow<List<ChatMemberItem>> = _groupMembers
@@ -445,7 +466,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun onConversationOpened(conversationId: String) {
         viewModelScope.launch {
             LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
-            val ghost = uiState.value.customization.ghostReadMode
+            val hiddenInVault = repository.isConversationHidden(conversationId)
+            val ghost = uiState.value.customization.ghostReadMode || hiddenInVault
             if (!ghost) {
                 repository.markConversationRead(conversationId)
             }
@@ -539,12 +561,79 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun verifyPasscode(pin: String): Boolean = repository.verifyPasscode(pin)
 
+    fun verifyPasscodeWithMode(pin: String): PasscodeVerifyOutcome = repository.verifyPasscodeWithMode(pin)
+
+    fun setDecoyPasscode(pin: String) {
+        repository.setDecoyPasscode(pin)
+        _statusBanner.value = "Decoy passcode saved"
+    }
+
+    fun clearDecoyPasscode() {
+        repository.clearDecoyPasscode()
+        _statusBanner.value = "Decoy passcode removed"
+    }
+
     fun disablePasscode() {
         repository.disablePasscode()
+        _isDecoySession.value = false
         _statusBanner.value = "App passcode lock disabled"
     }
 
     fun setBiometricUnlockEnabled(enabled: Boolean) = repository.setBiometricUnlockEnabled(enabled)
+
+    fun setDecoySession(decoy: Boolean) {
+        _isDecoySession.value = decoy
+        if (decoy) {
+            _isVaultUnlocked.value = false
+        }
+    }
+
+    fun unlockVault() {
+        if (!_isDecoySession.value) {
+            _isVaultUnlocked.value = true
+        }
+    }
+
+    fun lockVault() {
+        _isVaultUnlocked.value = false
+    }
+
+    fun setHiddenVault(conversationId: String, hidden: Boolean) {
+        viewModelScope.launch {
+            repository.setHiddenVault(conversationId, hidden)
+            _statusBanner.value = if (hidden) {
+                "Moved to Stealth Vault (long-press Chats title to open)"
+            } else {
+                "Restored from Stealth Vault"
+            }
+        }
+    }
+
+    fun openCatchUpBriefing() {
+        viewModelScope.launch {
+            val convs = uiState.value.conversations
+            val recentMsgs = repository.getRecentUnreadMessages().map { it.toUiModel() }
+            _catchUpBriefing.value = CatchUpEngine.buildBriefing(convs, recentMsgs)
+        }
+    }
+
+    fun closeCatchUpBriefing() {
+        _catchUpBriefing.value = null
+    }
+
+    fun markCatchUpAllRead() {
+        viewModelScope.launch {
+            val unread = uiState.value.conversations.filter { !it.isHiddenVault && it.unreadCount > 0 }
+            unread.forEach { conv ->
+                repository.markConversationRead(conv.id)
+                TelegramMapper.extractChatId(conv.id)?.let { tdChatId ->
+                    telegramManager.markChatRead(tdChatId, 0L)
+                }
+            }
+            _catchUpBriefing.value = null
+            _statusBanner.value = "Caught up ${unread.size} chats"
+        }
+    }
 
     fun observeConversationMessages(conversationId: String): Flow<List<ChatMessage>> =
         repository.observeMessages(conversationId)

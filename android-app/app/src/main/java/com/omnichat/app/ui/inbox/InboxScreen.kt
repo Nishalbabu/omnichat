@@ -85,6 +85,9 @@ fun InboxScreen(
     onFolderSelected: (Int?) -> Unit = {},
     isGhostMode: Boolean = false,
     onToggleGhostMode: (() -> Unit)? = null,
+    onChatsTitleLongPress: (() -> Unit)? = null,
+    onOpenCatchUpClick: (() -> Unit)? = null,
+    onHideToVault: ((ConversationItem) -> Unit)? = null,
     onSearchQueryChange: (String) -> Unit,
     onFilterSelected: (InboxFilter) -> Unit,
     onConversationClick: (ConversationItem) -> Unit,
@@ -125,6 +128,7 @@ fun InboxScreen(
             isCollapsed = isCollapsed,
             isGhostMode = isGhostMode,
             onToggleGhostMode = onToggleGhostMode,
+            onChatsTitleLongPress = onChatsTitleLongPress,
             onUnifiedSearchClick = onUnifiedSearchClick,
             onSyncClick = onSyncClick,
             onSettingsClick = onSettingsClick,
@@ -240,6 +244,37 @@ fun InboxScreen(
                         }
 
                         val trimmedQuery = searchQuery.trim()
+                        if (totalUnread >= 3 && trimmedQuery.isEmpty() && onOpenCatchUpClick != null) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .springClickable(pressedScale = 0.98f, onClick = onOpenCatchUpClick),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Catch-Up Briefing • $totalUnread unread",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         if (trimmedQuery.isNotEmpty()) {
                             val matchWord = if (visibleConversations.size == 1) "chat" else "chats"
                             Row(
@@ -374,6 +409,15 @@ fun InboxScreen(
                         onClick = { onTogglePin(target.id) }
                     )
                 )
+                if (onHideToVault != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Move to Stealth Vault",
+                            subtitle = "Hide from Chats, Search & Notifications",
+                            onClick = { onHideToVault(target) }
+                        )
+                    )
+                }
                 add(
                     Ios18SheetAction(
                         label = if (target.isArchived) "Unarchive Chat" else "Archive Chat",

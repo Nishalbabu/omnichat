@@ -35,7 +35,8 @@ data class ConversationEntity(
     val folderIdsCsv: String? = null,
     val unreadMentionCount: Int = 0,
     val lastReadInboxMessageId: Long = 0L,
-    val messageAutoDeleteTime: Int = 0
+    val messageAutoDeleteTime: Int = 0,
+    val isHiddenVault: Boolean = false
 )
 
 /**

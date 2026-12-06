@@ -1895,6 +1895,8 @@ class TelegramIntegrationManager(
 
     private suspend fun dispatchIncomingMessageAlert(tdClient: TdClient, msg: TdApi.Message) {
         if (!hasStartedConversation(msg)) return
+        val convId = TelegramMapper.conversationIdFor(msg.chatId)
+        if (repository.isConversationHidden(convId)) return
         val chat = runCatching { tdClient.send(TdApi.GetChat(msg.chatId)) }.getOrNull() ?: return
         val category = TelegramMapper.mapChatCategory(chat.type)
         val customization = repository.customization.value

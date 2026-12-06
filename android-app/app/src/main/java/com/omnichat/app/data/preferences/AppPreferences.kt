@@ -80,6 +80,13 @@ data class LumaCustomization(
     val quickReplyBarEnabled: Boolean = true
 )
 
+enum class PasscodeVerifyOutcome {
+    NONE_REQUIRED,
+    REAL_UNLOCK,
+    DECOY_UNLOCK,
+    INVALID
+}
+
 /**
  * Local preferences store persisting appearance, gesture, chat density, and workspace flags.
  */
@@ -91,6 +98,9 @@ class AppPreferences(context: Context) {
 
     private val _appLockEnabled = MutableStateFlow(!prefs.getString(KEY_PASSCODE_HASH, null).isNullOrBlank())
     val appLockEnabled: StateFlow<Boolean> = _appLockEnabled.asStateFlow()
+
+    private val _decoyPasscodeEnabled = MutableStateFlow(!prefs.getString(KEY_DECOY_PASSCODE_HASH, null).isNullOrBlank())
+    val decoyPasscodeEnabled: StateFlow<Boolean> = _decoyPasscodeEnabled.asStateFlow()
 
     private val _biometricUnlockEnabled = MutableStateFlow(prefs.getBoolean(KEY_BIOMETRIC_UNLOCK, true))
     val biometricUnlockEnabled: StateFlow<Boolean> = _biometricUnlockEnabled.asStateFlow()
@@ -237,16 +247,43 @@ class AppPreferences(context: Context) {
     }
 
     fun verifyPasscode(pin: String): Boolean {
-        val stored = prefs.getString(KEY_PASSCODE_HASH, null) ?: return true
-        return stored == hashPasscode(pin.trim())
+        val outcome = verifyPasscodeWithMode(pin)
+        return outcome == PasscodeVerifyOutcome.NONE_REQUIRED ||
+            outcome == PasscodeVerifyOutcome.REAL_UNLOCK ||
+            outcome == PasscodeVerifyOutcome.DECOY_UNLOCK
+    }
+
+    fun verifyPasscodeWithMode(pin: String): PasscodeVerifyOutcome {
+        val storedReal = prefs.getString(KEY_PASSCODE_HASH, null) ?: return PasscodeVerifyOutcome.NONE_REQUIRED
+        val hashed = hashPasscode(pin.trim())
+        if (storedReal == hashed) return PasscodeVerifyOutcome.REAL_UNLOCK
+        val storedDecoy = prefs.getString(KEY_DECOY_PASSCODE_HASH, null)
+        if (!storedDecoy.isNullOrBlank() && storedDecoy == hashed) {
+            return PasscodeVerifyOutcome.DECOY_UNLOCK
+        }
+        return PasscodeVerifyOutcome.INVALID
+    }
+
+    fun setDecoyPasscode(pin: String) {
+        val clean = pin.trim()
+        if (clean.length < 4) return
+        prefs.edit().putString(KEY_DECOY_PASSCODE_HASH, hashPasscode(clean)).apply()
+        _decoyPasscodeEnabled.value = true
+    }
+
+    fun clearDecoyPasscode() {
+        prefs.edit().remove(KEY_DECOY_PASSCODE_HASH).apply()
+        _decoyPasscodeEnabled.value = false
     }
 
     fun disablePasscode() {
         prefs.edit()
             .remove(KEY_PASSCODE_HASH)
+            .remove(KEY_DECOY_PASSCODE_HASH)
             .putBoolean(KEY_BIOMETRIC_UNLOCK, true)
             .apply()
         _appLockEnabled.value = false
+        _decoyPasscodeEnabled.value = false
     }
 
     fun setBiometricUnlockEnabled(enabled: Boolean) {
@@ -263,6 +300,7 @@ class AppPreferences(context: Context) {
     companion object {
         private const val PREFS_NAME = "omnichat_prefs"
         private const val KEY_PASSCODE_HASH = "luma_passcode_hash_v1"
+        private const val KEY_DECOY_PASSCODE_HASH = "luma_decoy_passcode_hash_v1"
         private const val KEY_BIOMETRIC_UNLOCK = "luma_biometric_unlock_v1"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_ACCENT = "luma_accent"

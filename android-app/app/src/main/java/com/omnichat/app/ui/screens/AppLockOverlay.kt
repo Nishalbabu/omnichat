@@ -54,6 +54,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.omnichat.app.data.preferences.PasscodeVerifyOutcome
 import com.omnichat.app.ui.theme.springClickable
 
 private const val PIN_LENGTH = 4
@@ -65,7 +67,11 @@ private const val PIN_LENGTH = 4
 fun LumaAppLockOverlay(
     biometricEnabled: Boolean,
     onVerifyPin: (String) -> Boolean,
-    onUnlocked: () -> Unit
+    onUnlocked: () -> Unit,
+    title: String = "Luma Locked",
+    allowDecoyPin: Boolean = true,
+    onVerifyOutcome: ((String) -> PasscodeVerifyOutcome)? = null,
+    onUnlockedWithMode: ((isDecoy: Boolean) -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -73,11 +79,13 @@ fun LumaAppLockOverlay(
     var enteredPin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    val triggerBiometric = remember(context, onUnlocked) {
+    val triggerBiometric = remember(context, onUnlocked, onUnlockedWithMode) {
         {
             launchNativeBiometricPrompt(
                 context = context,
-                onSuccess = onUnlocked
+                onSuccess = {
+                    onUnlockedWithMode?.invoke(false) ?: onUnlocked()
+                }
             )
         }
     }
@@ -94,9 +102,22 @@ fun LumaAppLockOverlay(
             val next = enteredPin + digit
             errorText = null
             if (next.length == PIN_LENGTH) {
-                if (onVerifyPin(next)) {
-                    onUnlocked()
-                } else {
+                val outcome = onVerifyOutcome?.invoke(next)
+                    ?: if (onVerifyPin(next)) PasscodeVerifyOutcome.REAL_UNLOCK else PasscodeVerifyOutcome.INVALID
+                val accepted = when (outcome) {
+                    PasscodeVerifyOutcome.NONE_REQUIRED, PasscodeVerifyOutcome.REAL_UNLOCK -> {
+                        onUnlockedWithMode?.invoke(false) ?: onUnlocked()
+                        true
+                    }
+                    PasscodeVerifyOutcome.DECOY_UNLOCK -> if (allowDecoyPin) {
+                        onUnlockedWithMode?.invoke(true) ?: onUnlocked()
+                        true
+                    } else {
+                        false
+                    }
+                    PasscodeVerifyOutcome.INVALID -> false
+                }
+                if (!accepted) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     enteredPin = ""
                     errorText = "Incorrect passcode"
@@ -137,7 +158,7 @@ fun LumaAppLockOverlay(
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Luma Locked",
+                    text = title,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = cs.onBackground
@@ -282,8 +303,11 @@ private fun launchNativeBiometricPrompt(
 @Composable
 fun PasscodeSetupDialog(
     hasPasscode: Boolean,
+    hasDecoyPasscode: Boolean = false,
     biometricEnabled: Boolean,
     onSavePin: (String) -> Unit,
+    onSaveDecoyPin: (String) -> Unit = {},
+    onClearDecoyPin: () -> Unit = {},
     onToggleBiometric: (Boolean) -> Unit,
     onDisableLock: () -> Unit,
     onDismiss: () -> Unit
@@ -291,6 +315,7 @@ fun PasscodeSetupDialog(
     val cs = MaterialTheme.colorScheme
     var pinInput by remember { mutableStateOf("") }
     var confirmInput by remember { mutableStateOf("") }
+    var decoyInput by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -298,7 +323,7 @@ fun PasscodeSetupDialog(
         containerColor = cs.surface,
         title = {
             Text(
-                text = if (hasPasscode) "App Lock Settings" else "Enable Passcode Lock",
+                text = if (hasPasscode) "App Lock & Dual-PIN" else "Enable Passcode Lock",
                 fontWeight = FontWeight.SemiBold,
                 color = cs.onSurface
             )
@@ -306,7 +331,7 @@ fun PasscodeSetupDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Protect Luma with a 4-digit passcode and optional biometric unlock.",
+                    text = "Protect Luma with a 4-digit passcode. Optional Decoy PIN opens a clean view hiding your Stealth Vault.",
                     fontSize = 13.sp,
                     color = cs.onSurfaceVariant
                 )
@@ -328,6 +353,19 @@ fun PasscodeSetupDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (hasPasscode || pinInput.length == 4) {
+                    OutlinedTextField(
+                        value = decoyInput,
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) decoyInput = it; error = null },
+                        label = {
+                            Text(if (hasDecoyPasscode) "Update Decoy 4-digit PIN (optional)" else "Decoy 4-digit PIN (optional)")
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -348,6 +386,16 @@ fun PasscodeSetupDialog(
                 if (error != null) {
                     Text(text = error.orEmpty(), fontSize = 12.sp, color = Color(0xFFFF3B30))
                 }
+                if (hasDecoyPasscode) {
+                    TextButton(
+                        onClick = {
+                            onClearDecoyPin()
+                            decoyInput = ""
+                        }
+                    ) {
+                        Text("Remove Decoy PIN", color = cs.onSurfaceVariant)
+                    }
+                }
                 if (hasPasscode) {
                     TextButton(
                         onClick = {
@@ -363,18 +411,35 @@ fun PasscodeSetupDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (pinInput.length == 4) {
-                        if (pinInput == confirmInput) {
-                            onSavePin(pinInput)
-                            onDismiss()
-                        } else {
-                            error = "Passcodes do not match"
+                    val changingMain = pinInput.isNotEmpty()
+                    if (changingMain) {
+                        if (pinInput.length != 4) {
+                            error = "Enter a 4-digit PIN"
+                            return@TextButton
                         }
-                    } else if (hasPasscode && pinInput.isEmpty()) {
-                        onDismiss()
-                    } else {
+                        if (pinInput != confirmInput) {
+                            error = "Passcodes do not match"
+                            return@TextButton
+                        }
+                    } else if (!hasPasscode) {
                         error = "Enter a 4-digit PIN"
+                        return@TextButton
                     }
+
+                    if (decoyInput.isNotEmpty()) {
+                        if (decoyInput.length != 4) {
+                            error = "Decoy PIN must be 4 digits"
+                            return@TextButton
+                        }
+                        if (changingMain && decoyInput == pinInput) {
+                            error = "Decoy PIN must differ from real PIN"
+                            return@TextButton
+                        }
+                    }
+
+                    if (changingMain) onSavePin(pinInput)
+                    if (decoyInput.length == 4) onSaveDecoyPin(decoyInput)
+                    onDismiss()
                 }
             ) {
                 Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
