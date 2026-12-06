@@ -1,13 +1,15 @@
 package com.omnichat.app.integration.telegram
 
 import android.content.Context
+import android.util.Log
 import com.omnichat.app.BuildConfig
 import com.omnichat.app.security.KeystoreCryptoManager
 
 data class TelegramApiCredentials(
     val apiId: Int,
     val apiHash: String,
-    val fromBuildSecrets: Boolean
+    val fromBuildSecrets: Boolean,
+    val loadError: String? = null
 ) {
     val isValid: Boolean
         get() = apiId > 0 && apiHash.isNotBlank()
@@ -48,15 +50,22 @@ class TelegramCredentialsStore(
 
         val savedId = prefs.getInt(KEY_API_ID, 0)
         val encryptedHash = prefs.getString(KEY_API_HASH_ENC, null)
+        var loadError: String? = null
         val decryptedHash = if (!encryptedHash.isNullOrBlank()) {
-            runCatching { crypto.decrypt(encryptedHash) }.getOrDefault("")
+            runCatching { crypto.decrypt(encryptedHash) }
+                .onFailure { err ->
+                    Log.w("TelegramCredentialsStore", "Failed to decrypt stored API hash", err)
+                    loadError = "Stored Telegram credentials could not be decrypted by Android Keystore. Please re-enter them."
+                }
+                .getOrDefault("")
         } else {
             ""
         }
         return TelegramApiCredentials(
             apiId = savedId,
             apiHash = decryptedHash,
-            fromBuildSecrets = false
+            fromBuildSecrets = false,
+            loadError = loadError
         )
     }
 
@@ -72,11 +81,14 @@ class TelegramCredentialsStore(
             .apply()
     }
 
-    fun clearRuntimeCredentials() {
+    fun clearRuntimeCredentials(deleteKeystoreKey: Boolean = false) {
         prefs.edit()
             .remove(KEY_API_ID)
             .remove(KEY_API_HASH_ENC)
             .apply()
+        if (deleteKeystoreKey) {
+            crypto.deleteKey()
+        }
     }
 
     companion object {

@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -119,7 +120,8 @@ fun DownloadsScreen(
     onOpenFile: (DownloadedDeviceFile) -> Unit,
     onDeleteFile: (DownloadedDeviceFile) -> Unit,
     onDownloadAvailableHit: (DownloadableMediaHit) -> Unit = {},
-    onCancelDownload: (Int) -> Unit = {}
+    onCancelDownload: (Int) -> Unit = {},
+    onBackClick: (() -> Unit)? = null
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(DownloadCategoryFilter.ALL) }
@@ -217,19 +219,34 @@ fun DownloadsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Downloads",
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.8).sp,
-                        color = cs.onBackground
-                    )
-                    Text(
-                        text = "Saved directly to Downloads/Telegram",
-                        fontSize = 13.sp,
-                        color = cs.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onBackClick != null) {
+                        IconButton(onClick = onBackClick) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = cs.primary
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Downloads",
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.8).sp,
+                            color = cs.onBackground
+                        )
+                        Text(
+                            text = "Saved directly to Downloads/Telegram",
+                            fontSize = 13.sp,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(16.dp),

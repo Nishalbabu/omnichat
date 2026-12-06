@@ -8,6 +8,7 @@ import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.notifications.LumaNotificationCenter
 import com.omnichat.app.security.KeystoreCryptoManager
 import com.omnichat.app.ui.chat.LumaTimeFormatter
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,10 +24,13 @@ class LumaApplication : Application() {
         Log.e("LumaApplication", "Uncaught background init error", throwable)
     }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
+    private val prewarmResult = CompletableDeferred<Boolean>()
 
     @Volatile
     var prewarmedKeystoreReady: Boolean? = null
         private set
+
+    suspend fun awaitPrewarmedKeystoreReady(): Boolean = prewarmResult.await()
 
     override fun onCreate() {
         super.onCreate()
@@ -53,13 +57,15 @@ class LumaApplication : Application() {
         })
 
         appScope.launch {
-            runCatching {
+            val ready = runCatching {
                 val repo = OmniChatRepository.getInstance(ctx)
                 repo.ensureInitialSeed()
-                prewarmedKeystoreReady = KeystoreCryptoManager().isKeystoreReady()
+                KeystoreCryptoManager().isKeystoreReady()
             }.onFailure { err ->
                 Log.w("LumaApplication", "Prewarm failed", err)
-            }
+            }.getOrDefault(false)
+            prewarmedKeystoreReady = ready
+            prewarmResult.complete(ready)
         }
     }
 

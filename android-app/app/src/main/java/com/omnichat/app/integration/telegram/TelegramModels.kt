@@ -155,6 +155,12 @@ data class MyTelegramProfile(
         ).joinToString(" ").ifEmpty { "Telegram Account" }
 }
 
+enum class AlbumMediaKind {
+    PHOTO,
+    VIDEO,
+    DOCUMENT
+}
+
 @Immutable
 data class TelegramFileState(
     val fileId: Int,
@@ -188,6 +194,15 @@ object TelegramMapper {
     fun extractChatId(conversationId: String): Long? {
         if (!conversationId.startsWith(TG_PREFIX)) return null
         return conversationId.removePrefix(TG_PREFIX).toLongOrNull()
+    }
+
+    fun classifyAlbumMediaKind(mimeType: String?): AlbumMediaKind {
+        val normalized = mimeType?.trim()?.lowercase().orEmpty()
+        return when {
+            normalized.startsWith("image/") -> AlbumMediaKind.PHOTO
+            normalized.startsWith("video/") -> AlbumMediaKind.VIDEO
+            else -> AlbumMediaKind.DOCUMENT
+        }
     }
 
     fun extractMessageId(storedMessageId: String): Long? {
@@ -421,6 +436,10 @@ object TelegramMapper {
             ?.distinct()
             ?.takeIf { it.isNotEmpty() }
             ?.joinToString(",")
+        val isServerPinned = chat.positions?.any { it.list is TdApi.ChatListMain && it.isPinned } == true
+        val hasMainList = chat.positions?.any { it.list is TdApi.ChatListMain } == true
+        val hasArchiveList = chat.positions?.any { it.list is TdApi.ChatListArchive } == true
+        val isServerArchived = hasArchiveList && !hasMainList
 
         return ConversationEntity(
             id = conversationIdFor(chat.id),
@@ -432,8 +451,8 @@ object TelegramMapper {
             unreadCount = chat.unreadCount.coerceAtLeast(0),
             platformName = MessagingPlatform.TELEGRAM.name,
             categoryName = mapChatCategory(chat.type).name,
-            isPinned = false,
-            isArchived = false,
+            isPinned = isServerPinned,
+            isArchived = isServerArchived,
             originName = DataOriginLabel.INTEGRATION.name,
             notificationKey = null,
             avatarFileId = avatarSmall?.id ?: 0,

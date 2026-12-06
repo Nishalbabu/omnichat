@@ -326,13 +326,14 @@ class OmniChatRepository(
             for (entry in entries) {
                 val rawMapped = TelegramMapper.mapChatToEntity(entry.chat)
                 val existing = existingConvs[rawMapped.id]
+                val hasServerPositions = !entry.chat.positions.isNullOrEmpty()
                 val preservedAvatarPath = rawMapped.avatarLocalPath ?: existing
                     ?.takeIf { it.avatarFileId == rawMapped.avatarFileId && !it.avatarLocalPath.isNullOrBlank() }
                     ?.avatarLocalPath
                 convEntities.add(
                     rawMapped.copy(
-                        isPinned = existing?.isPinned ?: false,
-                        isArchived = existing?.isArchived ?: false,
+                        isPinned = if (hasServerPositions) rawMapped.isPinned else (existing?.isPinned ?: false),
+                        isArchived = if (hasServerPositions) rawMapped.isArchived else (existing?.isArchived ?: false),
                         isHiddenVault = existing?.isHiddenVault ?: false,
                         avatarLocalPath = preservedAvatarPath
                     )
@@ -617,6 +618,10 @@ class OmniChatRepository(
 
     suspend fun deleteReminder(id: String) {
         reminderDao.deleteById(id)
+    }
+
+    suspend fun getPendingReminders(nowMillis: Long = System.currentTimeMillis()): List<FollowUpReminderEntity> {
+        return reminderDao.getPendingAfter(nowMillis)
     }
 
     suspend fun clearAllLocalData() {

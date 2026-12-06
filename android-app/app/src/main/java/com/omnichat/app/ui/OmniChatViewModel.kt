@@ -78,7 +78,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class OmniChatUiState(
@@ -146,7 +148,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private val telegramManager = TelegramIntegrationManager.getInstance(appContext, repository)
     private val voicePlayer = TelegramVoicePlayer()
 
-    private val pendingFileActions = mutableMapOf<Int, PendingFileAction>()
+    private val pendingFileActions = ConcurrentHashMap<Int, PendingFileAction>()
     private val savedDownloadsPrefs by lazy(LazyThreadSafetyMode.NONE) {
         appContext.getSharedPreferences("luma_saved_downloads", Context.MODE_PRIVATE)
     }
@@ -372,12 +374,11 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val lumaApp = appContext as? LumaApplication
-            val prewarmed = lumaApp?.prewarmedKeystoreReady
-            if (prewarmed != null) {
-                keystoreReadyFlow.value = prewarmed
+            keystoreReadyFlow.value = if (lumaApp != null) {
+                lumaApp.awaitPrewarmedKeystoreReady()
             } else {
                 repository.ensureInitialSeed()
-                keystoreReadyFlow.value = keystoreCrypto.isKeystoreReady()
+                keystoreCrypto.isKeystoreReady()
             }
             val persistedSaved = savedDownloadsPrefs.getStringSet("file_ids", emptySet())
                 ?.mapNotNull { it.toIntOrNull() }
@@ -385,6 +386,14 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                 .orEmpty()
             if (persistedSaved.isNotEmpty()) {
                 _savedDownloadFileIds.value = persistedSaved
+            }
+        }
+        viewModelScope.launch {
+            telegramManager.fileDownloadFailures.collect { (fileId, reason) ->
+                val removed = pendingFileActions.remove(fileId)
+                if (removed != null) {
+                    _statusBanner.value = reason ?: "Download failed."
+                }
             }
         }
         viewModelScope.launch {
@@ -451,15 +460,35 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun togglePin(conversationId: String) {
+        val currentPinned = uiState.value.conversations.firstOrNull { it.id == conversationId }?.isPinned
+            ?: uiState.value.archivedConversations.firstOrNull { it.id == conversationId }?.isPinned
+            ?: false
+        val targetPinned = !currentPinned
         viewModelScope.launch {
             repository.togglePin(conversationId)
+            val tdChatId = TelegramMapper.extractChatId(conversationId)
+            if (tdChatId != null) {
+                telegramManager.setChatPinned(tdChatId, targetPinned).onFailure { err ->
+                    _statusBanner.value = err.message ?: "Saved locally; Telegram pin sync failed."
+                }
+            }
         }
     }
 
     fun setArchived(conversationId: String, archived: Boolean) {
         viewModelScope.launch {
             repository.setArchived(conversationId, archived)
-            _statusBanner.value = if (archived) "Conversation archived" else "Conversation restored to inbox"
+            val tdChatId = TelegramMapper.extractChatId(conversationId)
+            val syncErr = if (tdChatId != null) {
+                telegramManager.setChatArchived(tdChatId, archived).exceptionOrNull()
+            } else {
+                null
+            }
+            _statusBanner.value = when {
+                syncErr != null -> syncErr.message ?: "Saved locally; Telegram archive sync failed."
+                archived -> "Conversation archived"
+                else -> "Conversation restored to inbox"
+            }
         }
     }
 
@@ -686,24 +715,26 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         val media = message.media ?: return
         val fileId = media.fileId
         val resolvedName = media.fileName?.takeIf { it.isNotBlank() } ?: defaultFileNameForMedia(media)
-        val localPath = resolveAvailablePath(media.localPath, fileId)
-        if (localPath != null) {
-            exportCompletedFileToTelegramFolder(
-                fileId = fileId,
-                localPath = localPath,
-                fileName = resolvedName,
-                mimeType = media.mimeType,
-                notifyUser = true
-            )
-        } else if (fileId > 0) {
-            pendingFileActions[fileId] = PendingFileAction.SaveToTelegramFolder(
-                fileName = resolvedName,
-                mimeType = media.mimeType,
-                notifyUser = true
-            )
-            telegramManager.requestFileDownload(fileId, priority = 32, forceEvenIfCached = true)
-        } else {
-            _statusBanner.value = "Download unavailable for this item."
+        viewModelScope.launch {
+            val localPath = resolveAvailablePath(media.localPath, fileId)
+            if (localPath != null) {
+                exportCompletedFileToTelegramFolder(
+                    fileId = fileId,
+                    localPath = localPath,
+                    fileName = resolvedName,
+                    mimeType = media.mimeType,
+                    notifyUser = true
+                )
+            } else if (fileId > 0) {
+                pendingFileActions[fileId] = PendingFileAction.SaveToTelegramFolder(
+                    fileName = resolvedName,
+                    mimeType = media.mimeType,
+                    notifyUser = true
+                )
+                telegramManager.requestFileDownload(fileId, priority = 32, forceEvenIfCached = true)
+            } else {
+                _statusBanner.value = "Download unavailable for this item."
+            }
         }
     }
 
@@ -716,9 +747,11 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun openDocumentOrVideo(message: ChatMessage) {
         val media = message.media ?: return
         val resolvedName = media.fileName?.takeIf { it.isNotBlank() } ?: defaultFileNameForMedia(media)
-        val savedUri = savedDownloadsPrefs.getString("uri_${media.fileId}", null)
-        if (!savedUri.isNullOrBlank()) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            val savedUri = withContext(Dispatchers.IO) {
+                savedDownloadsPrefs.getString("uri_${media.fileId}", null)
+            }
+            if (!savedUri.isNullOrBlank()) {
                 if (doesDeviceDownloadExist(appContext, savedUri)) {
                     val err = openDeviceDownloadWithSystemApp(appContext, savedUri, media.mimeType)
                     if (err != null) _statusBanner.value = err
@@ -726,21 +759,21 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                     removeTrackedSavedDownload(media.fileId)
                     downloadMediaToTelegramFolder(message)
                 }
+                return@launch
             }
-            return
-        }
-        val localPath = resolveAvailablePath(media.localPath, media.fileId)
-        if (localPath != null) {
-            val err = openTelegramFileWithSystemApp(appContext, localPath, media.mimeType)
-            if (err != null) _statusBanner.value = err
-        } else if (media.fileId > 0) {
-            pendingFileActions[media.fileId] = PendingFileAction.OpenDocument(
-                fileName = resolvedName,
-                mimeType = media.mimeType
-            )
-            telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
-        } else {
-            _statusBanner.value = "File download unavailable for this item."
+            val localPath = resolveAvailablePath(media.localPath, media.fileId)
+            if (localPath != null) {
+                val err = openTelegramFileWithSystemApp(appContext, localPath, media.mimeType)
+                if (err != null) _statusBanner.value = err
+            } else if (media.fileId > 0) {
+                pendingFileActions[media.fileId] = PendingFileAction.OpenDocument(
+                    fileName = resolvedName,
+                    mimeType = media.mimeType
+                )
+                telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
+            } else {
+                _statusBanner.value = "File download unavailable for this item."
+            }
         }
     }
 
@@ -946,21 +979,23 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleVoiceOrAudio(message: ChatMessage) {
         val media = message.media ?: return
-        val localPath = resolveAvailablePath(media.localPath, media.fileId)
-        if (localPath != null) {
-            voicePlayer.togglePlayPause(message.id, localPath, media.durationSecs)
-        } else if (media.fileId > 0) {
-            pendingFileActions[media.fileId] = PendingFileAction.PlayVoice(message.id, media.durationSecs)
-            telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
-        } else {
-            _statusBanner.value = "Audio file is unavailable."
+        viewModelScope.launch {
+            val localPath = resolveAvailablePath(media.localPath, media.fileId)
+            if (localPath != null) {
+                voicePlayer.togglePlayPause(message.id, localPath, media.durationSecs)
+            } else if (media.fileId > 0) {
+                pendingFileActions[media.fileId] = PendingFileAction.PlayVoice(message.id, media.durationSecs)
+                telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
+            } else {
+                _statusBanner.value = "Audio file is unavailable."
+            }
         }
     }
 
-    private fun resolveAvailablePath(dbPath: String?, fileId: Int): String? {
+    private suspend fun resolveAvailablePath(dbPath: String?, fileId: Int): String? = withContext(Dispatchers.IO) {
         val livePath = fileStates.value[fileId]?.takeIf { it.isCompleted }?.localPath
         val candidate = livePath ?: dbPath
-        return candidate?.takeIf { it.isNotBlank() && File(it).exists() }
+        candidate?.takeIf { it.isNotBlank() && File(it).exists() }
     }
 
     fun toggleSavedMessage(message: ChatMessage, conversation: ConversationItem) {
@@ -1119,55 +1154,59 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                 ChatMediaInfo(type = type, fileId = fileId)
             )
         }
-        val localPath = resolveAvailablePath(hit.mediaLocalPath, fileId)
-        if (localPath != null) {
-            exportCompletedFileToTelegramFolder(
-                fileId = fileId,
-                localPath = localPath,
-                fileName = resolvedName,
-                mimeType = hit.mediaMimeType,
-                notifyUser = true
-            )
-        } else {
-            pendingFileActions[fileId] = PendingFileAction.SaveToTelegramFolder(
-                fileName = resolvedName,
-                mimeType = hit.mediaMimeType,
-                notifyUser = true
-            )
-            telegramManager.requestFileDownload(fileId, priority = 32, forceEvenIfCached = true)
+        viewModelScope.launch {
+            val localPath = resolveAvailablePath(hit.mediaLocalPath, fileId)
+            if (localPath != null) {
+                exportCompletedFileToTelegramFolder(
+                    fileId = fileId,
+                    localPath = localPath,
+                    fileName = resolvedName,
+                    mimeType = hit.mediaMimeType,
+                    notifyUser = true
+                )
+            } else {
+                pendingFileActions[fileId] = PendingFileAction.SaveToTelegramFolder(
+                    fileName = resolvedName,
+                    mimeType = hit.mediaMimeType,
+                    notifyUser = true
+                )
+                telegramManager.requestFileDownload(fileId, priority = 32, forceEvenIfCached = true)
+            }
         }
     }
 
     fun downloadSelectedMedia(messages: List<ChatMessage>) {
-        var startedCount = 0
-        messages.forEach { msg ->
-            val media = msg.media ?: return@forEach
-            if (media.fileId > 0) {
-                startedCount++
-                val resolvedName = media.fileName?.takeIf { it.isNotBlank() } ?: defaultFileNameForMedia(media)
-                val localPath = resolveAvailablePath(media.localPath, media.fileId)
-                if (localPath != null) {
-                    exportCompletedFileToTelegramFolder(
-                        fileId = media.fileId,
-                        localPath = localPath,
-                        fileName = resolvedName,
-                        mimeType = media.mimeType,
-                        notifyUser = false
-                    )
-                } else {
-                    pendingFileActions[media.fileId] = PendingFileAction.SaveToTelegramFolder(
-                        fileName = resolvedName,
-                        mimeType = media.mimeType,
-                        notifyUser = false
-                    )
-                    telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
+        viewModelScope.launch {
+            var startedCount = 0
+            messages.forEach { msg ->
+                val media = msg.media ?: return@forEach
+                if (media.fileId > 0) {
+                    startedCount++
+                    val resolvedName = media.fileName?.takeIf { it.isNotBlank() } ?: defaultFileNameForMedia(media)
+                    val localPath = resolveAvailablePath(media.localPath, media.fileId)
+                    if (localPath != null) {
+                        exportCompletedFileToTelegramFolder(
+                            fileId = media.fileId,
+                            localPath = localPath,
+                            fileName = resolvedName,
+                            mimeType = media.mimeType,
+                            notifyUser = false
+                        )
+                    } else {
+                        pendingFileActions[media.fileId] = PendingFileAction.SaveToTelegramFolder(
+                            fileName = resolvedName,
+                            mimeType = media.mimeType,
+                            notifyUser = false
+                        )
+                        telegramManager.requestFileDownload(media.fileId, priority = 32, forceEvenIfCached = true)
+                    }
                 }
             }
-        }
-        _statusBanner.value = if (startedCount > 0) {
-            "Saving $startedCount item(s) directly to Downloads/Telegram"
-        } else {
-            "Selected messages have no downloadable media"
+            _statusBanner.value = if (startedCount > 0) {
+                "Saving $startedCount item(s) directly to Downloads/Telegram"
+            } else {
+                "Selected messages have no downloadable media"
+            }
         }
     }
 

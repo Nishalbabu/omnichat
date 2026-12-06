@@ -32,7 +32,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         FollowUpReminderEntity::class
     ],
     version = 9,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class OmniChatDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao

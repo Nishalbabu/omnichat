@@ -318,6 +318,9 @@ interface FollowUpReminderDao {
     @Query("SELECT * FROM follow_up_reminders ORDER BY isCompleted ASC, dueAtMillis ASC")
     fun observeAll(): Flow<List<FollowUpReminderEntity>>
 
+    @Query("SELECT * FROM follow_up_reminders WHERE isCompleted = 0 AND dueAtMillis > :nowMillis ORDER BY dueAtMillis ASC")
+    suspend fun getPendingAfter(nowMillis: Long): List<FollowUpReminderEntity>
+
     @Upsert
     suspend fun upsert(reminder: FollowUpReminderEntity)
 

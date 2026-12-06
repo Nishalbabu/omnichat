@@ -28,12 +28,17 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -103,6 +108,9 @@ class TelegramIntegrationManager(
     private val _pinnedMessagesByChat = MutableStateFlow<Map<Long, Pair<Long, String>>>(emptyMap())
     val pinnedMessagesByChat: StateFlow<Map<Long, Pair<Long, String>>> = _pinnedMessagesByChat.asStateFlow()
 
+    private val _fileDownloadFailures = MutableSharedFlow<Pair<Int, String?>>(extraBufferCapacity = 32)
+    val fileDownloadFailures: SharedFlow<Pair<Int, String?>> = _fileDownloadFailures.asSharedFlow()
+
     private val _chatFolders = MutableStateFlow<List<TelegramChatFolder>>(emptyList())
     val chatFolders: StateFlow<List<TelegramChatFolder>> = _chatFolders.asStateFlow()
 
@@ -137,6 +145,7 @@ class TelegramIntegrationManager(
                 hasCredentials = creds.isValid,
                 credentialsFromSecretsFile = creds.fromBuildSecrets,
                 savedApiId = creds.apiId,
+                errorMessage = creds.loadError ?: current.errorMessage,
                 authStep = if (!creds.isValid && client == null) {
                     TelegramAuthStep.CredentialsMissing
                 } else {
@@ -149,24 +158,39 @@ class TelegramIntegrationManager(
         }
     }
 
+    suspend fun awaitReady(timeoutMs: Long = 10_000L): Boolean {
+        if (_state.value.authStep is TelegramAuthStep.Ready) return true
+        refreshCredentialStatus()
+        if (_state.value.authStep is TelegramAuthStep.Ready) return true
+        return withTimeoutOrNull(timeoutMs) {
+            state.first { it.authStep is TelegramAuthStep.Ready }
+            true
+        } ?: false
+    }
+
     fun saveCredentialsAndConnect(apiIdText: String, apiHash: String) {
         val parsedId = apiIdText.trim().toIntOrNull()
-        if (parsedId == null || parsedId <= 0 || apiHash.trim().isEmpty()) {
+        val cleanHash = apiHash.trim()
+        if (parsedId == null || parsedId <= 0 || cleanHash.isEmpty()) {
             _state.update {
                 it.copy(errorMessage = "Enter a valid numeric api_id and non-empty api_hash from my.telegram.org.")
             }
             return
         }
 
-        runCatching {
-            credentialsStore.saveRuntimeCredentials(parsedId, apiHash)
-        }.onFailure { err ->
-            _state.update { it.copy(errorMessage = err.message ?: "Failed to encrypt credentials.") }
-            return
-        }
+        _state.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            runCatching {
+                credentialsStore.saveRuntimeCredentials(parsedId, cleanHash)
+            }.onFailure { err ->
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Failed to encrypt credentials.") }
+                return@launch
+            }
 
-        shutdownClient()
-        refreshCredentialStatus()
+            shutdownClient()
+            refreshCredentialStatus()
+            _state.update { it.copy(isBusy = false) }
+        }
     }
 
     private fun startClient(creds: TelegramApiCredentials) {
@@ -251,8 +275,17 @@ class TelegramIntegrationManager(
                     else -> TelegramMapper.extractMessagePreview(c)
                 }
                 scope.launch {
-                    runCatching {
-                        repository.updateTelegramMessageEdited(update.chatId, update.messageId, editedText)
+                    val refreshed = runCatching {
+                        tdClient.send(TdApi.GetMessage(update.chatId, update.messageId))
+                    }.getOrNull()
+                    if (refreshed != null) {
+                        val lastRead = lastReadOutboxByChat[update.chatId] ?: 0L
+                        val profiles = resolveGroupSenderProfiles(tdClient, update.chatId, listOf(refreshed))
+                        repository.upsertTelegramMessages(listOf(refreshed), lastRead, profiles)
+                    } else {
+                        runCatching {
+                            repository.updateTelegramMessageEdited(update.chatId, update.messageId, editedText)
+                        }
                     }
                 }
             }
@@ -966,6 +999,7 @@ class TelegramIntegrationManager(
                     fileCache[fileId] = stale.copy(isDownloading = false, speedBytesPerSec = 0L)
                     scheduleFileStateEmit()
                 }
+                _fileDownloadFailures.tryEmit(fileId to TelegramMapper.formatTelegramError(err))
             }
         }
     }
@@ -1277,21 +1311,34 @@ class TelegramIntegrationManager(
             groupChatIds.clear()
             senderProfileCache.clear()
             interactiveFileIds.clear()
+            activePriorityDownloads.clear()
+            lastSpeedSampleMs.clear()
+            lastSpeedBytes.clear()
             pendingDbFileUpdates.clear()
             pendingChatLastUpdates.clear()
             seenAlertMessageIds.clear()
+            userIdToChatIds.clear()
+            chatActionExpiryJobs.values.forEach { it.cancel() }
+            chatActionExpiryJobs.clear()
+            lastDraftActionSentMs.clear()
+            currentUserId = 0L
             isBulkSyncingChats = false
             fileDbFlushJob?.cancel()
             fileStateFlushJob?.cancel()
             chatUpdateFlushJob?.cancel()
             activeOpenChatId = null
+            _myProfile.value = null
             _loadingHistoryChatIds.value = emptySet()
+            _chatActionLabels.value = emptyMap()
+            _chatPresenceLabels.value = emptyMap()
+            _pinnedMessagesByChat.value = emptyMap()
+            _chatFolders.value = emptyList()
             _fileStates.value = emptyMap()
             repository.clearTelegramIntegrationData()
             repository.updateTelegramAccountStatus("Not connected", "Disconnected")
             runCatching { File(context.applicationContext.filesDir, "td_uploads").deleteRecursively() }
             if (clearRuntimeCredentials) {
-                credentialsStore.clearRuntimeCredentials()
+                credentialsStore.clearRuntimeCredentials(deleteKeystoreKey = true)
             }
             shutdownClient()
             refreshCredentialStatus()
@@ -1996,17 +2043,16 @@ class TelegramIntegrationManager(
             val contents = ArrayList<TdApi.InputMessageContent>(picks.size)
             picks.forEachIndexed { index, uri ->
                 val mime = resolver.getType(uri).orEmpty().lowercase()
-                val isVideo = mime.startsWith("video/")
-                val isImage = mime.startsWith("image/") || !isVideo
-                val prepared = copyUriToUploadCache(uri, isPhoto = isImage).getOrThrow()
+                val mediaKind = TelegramMapper.classifyAlbumMediaKind(mime)
+                val prepared = copyUriToUploadCache(uri, isPhoto = mediaKind == AlbumMediaKind.PHOTO).getOrThrow()
                 val itemCaption = if (index == 0 && caption.isNotBlank()) {
                     TdApi.FormattedText(caption.trim(), emptyArray())
                 } else {
                     TdApi.FormattedText("", emptyArray())
                 }
                 val inputFile = TdApi.InputFileLocal(prepared.localPath)
-                if (isVideo) {
-                    contents.add(
+                when (mediaKind) {
+                    AlbumMediaKind.VIDEO -> contents.add(
                         TdApi.InputMessageVideo(
                             TdApi.InputVideo(inputFile, null, null, 0, IntArray(0), 0, 0, 0, true),
                             itemCaption,
@@ -2015,14 +2061,19 @@ class TelegramIntegrationManager(
                             false
                         )
                     )
-                } else {
-                    contents.add(
+                    AlbumMediaKind.PHOTO -> contents.add(
                         TdApi.InputMessagePhoto(
                             TdApi.InputPhoto(inputFile, null, null, null, 0, 0),
                             itemCaption,
                             false,
                             null,
                             false
+                        )
+                    )
+                    AlbumMediaKind.DOCUMENT -> contents.add(
+                        TdApi.InputMessageDocument(
+                            TdApi.InputDocument(inputFile, null, false),
+                            itemCaption
                         )
                     )
                 }
@@ -2121,6 +2172,23 @@ class TelegramIntegrationManager(
             }
             msgs.map { it.id }
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun setChatPinned(tdChatId: Long, pinned: Boolean): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.ToggleChatIsPinned(TdApi.ChatListMain(), tdChatId, pinned))
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun setChatArchived(tdChatId: Long, archived: Boolean): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        val targetList: TdApi.ChatList = if (archived) TdApi.ChatListArchive() else TdApi.ChatListMain()
+        return runCatching {
+            activeClient.send(TdApi.AddChatToList(tdChatId, targetList))
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
     }
 
     suspend fun setChatAutoDeleteTime(tdChatId: Long, seconds: Int): Result<Unit> {

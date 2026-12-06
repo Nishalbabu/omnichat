@@ -770,7 +770,8 @@ fun OmniChatApp(
                             onOpenFile = viewModel::openDeviceDownload,
                             onDeleteFile = viewModel::deleteDeviceDownloadFile,
                             onDownloadAvailableHit = viewModel::downloadMediaHit,
-                            onCancelDownload = viewModel::cancelMediaDownload
+                            onCancelDownload = viewModel::cancelMediaDownload,
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
 

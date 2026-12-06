@@ -2,6 +2,8 @@ package com.omnichat.app.data.preferences
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import com.omnichat.app.security.PasscodeCheckResult
+import com.omnichat.app.security.PasscodeHasher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -242,7 +244,7 @@ class AppPreferences(context: Context) {
     fun setPasscode(pin: String) {
         val clean = pin.trim()
         if (clean.length < 4) return
-        prefs.edit().putString(KEY_PASSCODE_HASH, hashPasscode(clean)).apply()
+        prefs.edit().putString(KEY_PASSCODE_HASH, PasscodeHasher.hash(clean)).apply()
         _appLockEnabled.value = true
     }
 
@@ -255,10 +257,12 @@ class AppPreferences(context: Context) {
 
     fun verifyPasscodeWithMode(pin: String): PasscodeVerifyOutcome {
         val storedReal = prefs.getString(KEY_PASSCODE_HASH, null) ?: return PasscodeVerifyOutcome.NONE_REQUIRED
-        val hashed = hashPasscode(pin.trim())
-        if (storedReal == hashed) return PasscodeVerifyOutcome.REAL_UNLOCK
+        val clean = pin.trim()
+        if (verifyAndUpgrade(KEY_PASSCODE_HASH, clean, storedReal)) {
+            return PasscodeVerifyOutcome.REAL_UNLOCK
+        }
         val storedDecoy = prefs.getString(KEY_DECOY_PASSCODE_HASH, null)
-        if (!storedDecoy.isNullOrBlank() && storedDecoy == hashed) {
+        if (!storedDecoy.isNullOrBlank() && verifyAndUpgrade(KEY_DECOY_PASSCODE_HASH, clean, storedDecoy)) {
             return PasscodeVerifyOutcome.DECOY_UNLOCK
         }
         return PasscodeVerifyOutcome.INVALID
@@ -267,7 +271,7 @@ class AppPreferences(context: Context) {
     fun setDecoyPasscode(pin: String) {
         val clean = pin.trim()
         if (clean.length < 4) return
-        prefs.edit().putString(KEY_DECOY_PASSCODE_HASH, hashPasscode(clean)).apply()
+        prefs.edit().putString(KEY_DECOY_PASSCODE_HASH, PasscodeHasher.hash(clean)).apply()
         _decoyPasscodeEnabled.value = true
     }
 
@@ -291,10 +295,16 @@ class AppPreferences(context: Context) {
         _biometricUnlockEnabled.value = enabled
     }
 
-    private fun hashPasscode(pin: String): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest("luma_pin_salt_v1:$pin".toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+    private fun verifyAndUpgrade(prefKey: String, cleanPin: String, storedHash: String): Boolean {
+        return when (val res = PasscodeHasher.verify(cleanPin, storedHash)) {
+            is PasscodeCheckResult.Match -> {
+                if (res.needsUpgrade) {
+                    prefs.edit().putString(prefKey, PasscodeHasher.hash(cleanPin)).apply()
+                }
+                true
+            }
+            PasscodeCheckResult.Mismatch -> false
+        }
     }
 
     companion object {
