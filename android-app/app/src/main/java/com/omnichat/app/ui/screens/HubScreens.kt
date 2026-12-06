@@ -94,7 +94,7 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-private fun IosPushTopBar(
+internal fun IosPushTopBar(
     title: String,
     subtitle: String? = null,
     backLabel: String = "Back",
@@ -185,7 +185,7 @@ private fun IosSectionLabel(
 }
 
 @Composable
-private fun IosIconBadge(
+internal fun IosIconBadge(
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier
@@ -498,6 +498,8 @@ fun SavedMessagesScreen(
     savedMessages: List<SavedMessageEntity>,
     onOpenConversation: (String) -> Unit,
     onUnsave: (String) -> Unit,
+    onUpdateMetadata: ((String, String, String, String) -> Unit)? = null,
+    onTogglePin: ((String, Boolean) -> Unit)? = null,
     onBackClick: (() -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
@@ -507,6 +509,31 @@ fun SavedMessagesScreen(
         }
     }
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var memoryQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCollection by rememberSaveable { mutableStateOf("All") }
+    var editingMemory by remember { mutableStateOf<SavedMessageEntity?>(null) }
+
+    val collections = remember(savedMessages) {
+        val dynamicCols = savedMessages.map { it.collectionName.ifBlank { "General" } }.distinct().sorted()
+        listOf("All", "Pinned") + dynamicCols
+    }
+    val visibleMemories = remember(savedMessages, memoryQuery, selectedCollection) {
+        val q = memoryQuery.trim().lowercase()
+        savedMessages.filter { item ->
+            val colOk = when (selectedCollection) {
+                "All" -> true
+                "Pinned" -> item.isPinned
+                else -> item.collectionName.equals(selectedCollection, ignoreCase = true)
+            }
+            val textOk = q.isEmpty() ||
+                item.messageText.lowercase().contains(q) ||
+                item.contactName.lowercase().contains(q) ||
+                item.tagsCsv.lowercase().contains(q) ||
+                item.note.lowercase().contains(q) ||
+                item.collectionName.lowercase().contains(q)
+            colOk && textOk
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -515,102 +542,202 @@ fun SavedMessagesScreen(
     ) {
         if (onBackClick != null) {
             IosPushTopBar(
-                title = "Saved Messages",
-                subtitle = if (savedMessages.isEmpty()) "Bookmarks" else "${savedMessages.size} bookmarked",
+                title = "Message Memory",
+                subtitle = if (savedMessages.isEmpty()) "Knowledge Base" else "${savedMessages.size} memories",
                 backLabel = "Settings",
                 onBackClick = onBackClick
             )
         } else {
             Ios18CollapsingHeader(
-                title = "Saved",
+                title = "Memory",
                 isCollapsed = isCollapsed,
-                subtitle = if (savedMessages.isEmpty()) "Bookmarks" else "${savedMessages.size} bookmarked"
+                subtitle = if (savedMessages.isEmpty()) "Knowledge Base" else "${savedMessages.size} saved"
             )
         }
 
         if (savedMessages.isEmpty()) {
             InfoCard(
-                title = "No Saved Messages Yet",
-                body = "Long-press any message bubble inside a chat and tap Save Message to keep it here.",
+                title = "No Saved Memories Yet",
+                body = "Long-press any message bubble inside a chat and tap Save Message to organize notes, tags, and collections here.",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             )
         } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = 104.dp + navBottomPadding
-                )
+            Ios18SearchField(
+                query = memoryQuery,
+                placeholder = "Search text, #tags, notes, or collections",
+                onQueryChange = { memoryQuery = it }
+            )
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item(key = "saved_group") {
-                    IosSectionLabel("Bookmarked Messages")
+                items(collections, key = { it }) { col ->
+                    val active = selectedCollection == col
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                        shape = CircleShape,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .springClickable { selectedCollection = col }
                     ) {
-                        Column {
-                            savedMessages.forEachIndexed { idx, saved ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .springClickable(pressedScale = 0.985f) {
-                                            onOpenConversation(saved.conversationId)
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    IosIconBadge(
-                                        icon = Icons.Rounded.Star,
-                                        tint = Color(0xFFFF9F0A)
-                                    )
+                        Text(
+                            text = col,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            if (visibleMemories.isEmpty()) {
+                InfoCard(
+                    title = "No Matching Memories",
+                    body = "Try another keyword or switch collection.",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = 104.dp + navBottomPadding
+                    )
+                ) {
+                    item(key = "saved_group") {
+                        IosSectionLabel("${visibleMemories.size} Saved Items")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                        ) {
+                            Column {
+                                visibleMemories.forEachIndexed { idx, saved ->
                                     Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = saved.contactName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = saved.messageText,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Box(
                                         modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                                            .springClickable(pressedScale = 0.85f) {
-                                                onUnsave(saved.messageId)
-                                            },
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .springClickable(pressedScale = 0.985f) {
+                                                onOpenConversation(saved.conversationId)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Star,
-                                            contentDescription = "Remove saved",
-                                            tint = Color(0xFFFF9F0A),
-                                            modifier = Modifier.size(16.dp)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            IosIconBadge(
+                                                icon = Icons.Rounded.Star,
+                                                tint = if (saved.isPinned) Color(0xFFFF9F0A) else MaterialTheme.colorScheme.primary
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = saved.contactName,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                    ) {
+                                                        Text(
+                                                            text = saved.collectionName.ifBlank { "General" },
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = saved.messageText,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (saved.note.isNotBlank()) {
+                                                    Text(
+                                                        text = "Note: ${saved.note}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                                if (saved.tagsCsv.isNotBlank()) {
+                                                    Text(
+                                                        text = saved.tagsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                                                            .joinToString("  ") { if (it.startsWith("#")) it else "#$it" },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color(0xFF34C759)
+                                                    )
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                                    .springClickable(pressedScale = 0.85f) {
+                                                        onUnsave(saved.messageId)
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = "Remove saved",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        if (onUpdateMetadata != null || onTogglePin != null) {
+                                            Row(
+                                                modifier = Modifier.padding(start = 42.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                if (onTogglePin != null) {
+                                                    Text(
+                                                        text = if (saved.isPinned) "Unpin" else "Pin",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color(0xFFFF9F0A),
+                                                        modifier = Modifier.springClickable {
+                                                            onTogglePin(saved.messageId, saved.isPinned)
+                                                        }
+                                                    )
+                                                }
+                                                if (onUpdateMetadata != null) {
+                                                    Text(
+                                                        text = "Edit Note & Tags",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.springClickable { editingMemory = saved }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (idx < visibleMemories.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 56.dp),
+                                            thickness = 0.5.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                         )
                                     }
-                                }
-                                if (idx < savedMessages.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 56.dp),
-                                        thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                                    )
                                 }
                             }
                         }
@@ -618,6 +745,53 @@ fun SavedMessagesScreen(
                 }
             }
         }
+    }
+
+    editingMemory?.let { target ->
+        var colInput by remember(target.messageId) { mutableStateOf(target.collectionName.ifBlank { "General" }) }
+        var tagsInput by remember(target.messageId) { mutableStateOf(target.tagsCsv) }
+        var noteInput by remember(target.messageId) { mutableStateOf(target.note) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editingMemory = null },
+            title = { Text("Organize Memory") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = colInput,
+                        onValueChange = { colInput = it },
+                        label = { Text("Collection (e.g. Work, Finance, Ideas)") },
+                        singleLine = true
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = tagsInput,
+                        onValueChange = { tagsInput = it },
+                        label = { Text("Tags (comma separated)") },
+                        singleLine = true
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { noteInput = it },
+                        label = { Text("Personal note") },
+                        maxLines = 3
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        onUpdateMetadata?.invoke(target.messageId, colInput, tagsInput, noteInput)
+                        editingMemory = null
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { editingMemory = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -939,6 +1113,7 @@ fun SettingsScreen(
     onToggleNotifyShowPreview: (Boolean) -> Unit = {},
     onToggleNotifyMentionsOnly: (Boolean) -> Unit = {},
     onToggleQuietHours: (Boolean) -> Unit = {},
+    onToggleDailyDigest: (Boolean) -> Unit = {},
     onToggleBackgroundLiveSync: (Boolean) -> Unit = {},
     onToggleInAppSound: (Boolean) -> Unit = {},
     onSelectInAppTone: (LumaInAppTone) -> Unit = {},
@@ -1244,6 +1419,17 @@ fun SettingsScreen(
                                 subtitle = "Keep persistent background notification sync running",
                                 checked = customization.backgroundLiveSyncEnabled,
                                 onCheckedChange = onToggleBackgroundLiveSync
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Daily Unread Digest (20:00)",
+                                subtitle = "Evening summary notification for unread chats",
+                                checked = customization.dailyDigestEnabled,
+                                onCheckedChange = onToggleDailyDigest
                             )
                         }
                     }

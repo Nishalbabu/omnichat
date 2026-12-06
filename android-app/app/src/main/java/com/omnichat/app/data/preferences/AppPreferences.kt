@@ -67,6 +67,27 @@ enum class LumaInAppTone(val label: String) {
     OFF("Silent")
 }
 
+enum class LumaFocusSpace(val label: String, val tagline: String) {
+    ALL("All Chats", "Standard unified workspace"),
+    WORK("Work", "Prioritize Personal, Groups & @mentions"),
+    STUDY("Study", "Quiet distractions & focus channels"),
+    PERSONAL("Personal", "Direct messages & VIP contacts"),
+    GAMING("Gaming", "Groups & communities")
+}
+
+enum class InboxSwipeAction(val label: String) {
+    TOGGLE_READ("Read / Unread"),
+    ARCHIVE("Archive"),
+    PIN("Pin / Unpin"),
+    MUTE("Mute / Unmute")
+}
+
+@Immutable
+data class ChatMacro(
+    val trigger: String,
+    val expansion: String
+)
+
 @Immutable
 data class LumaCustomization(
     val isDarkTheme: Boolean = true,
@@ -107,7 +128,12 @@ data class LumaCustomization(
     val quietHoursEnabled: Boolean = false,
     val quietHoursStartHour: Int = 23,
     val quietHoursEndHour: Int = 7,
-    val backgroundLiveSyncEnabled: Boolean = false
+    val backgroundLiveSyncEnabled: Boolean = false,
+    val activeSpace: LumaFocusSpace = LumaFocusSpace.ALL,
+    val leftSwipeAction: InboxSwipeAction = InboxSwipeAction.ARCHIVE,
+    val rightSwipeAction: InboxSwipeAction = InboxSwipeAction.TOGGLE_READ,
+    val dailyDigestEnabled: Boolean = false,
+    val dailyDigestHour: Int = 20
 )
 
 enum class PasscodeVerifyOutcome {
@@ -140,6 +166,15 @@ class AppPreferences(context: Context) {
 
     private val _recentSearchQueries = MutableStateFlow(loadRecentSearchQueries())
     val recentSearchQueries: StateFlow<List<String>> = _recentSearchQueries.asStateFlow()
+
+    private val _vipConversationIds = MutableStateFlow(loadVipConversationIds())
+    val vipConversationIds: StateFlow<Set<String>> = _vipConversationIds.asStateFlow()
+
+    private val _perChatWallpapers = MutableStateFlow(loadPerChatWallpapers())
+    val perChatWallpapers: StateFlow<Map<String, LumaChatWallpaper>> = _perChatWallpapers.asStateFlow()
+
+    private val _macros = MutableStateFlow(loadMacros())
+    val macros: StateFlow<List<ChatMacro>> = _macros.asStateFlow()
 
     private fun loadCustomization(): LumaCustomization {
         val accentName = prefs.getString(KEY_ACCENT, LumaAccent.BLUE.name)
@@ -198,7 +233,18 @@ class AppPreferences(context: Context) {
             quietHoursEnabled = prefs.getBoolean(KEY_QUIET_HOURS_ENABLED, false),
             quietHoursStartHour = prefs.getInt(KEY_QUIET_HOURS_START, 23).coerceIn(0, 23),
             quietHoursEndHour = prefs.getInt(KEY_QUIET_HOURS_END, 7).coerceIn(0, 23),
-            backgroundLiveSyncEnabled = prefs.getBoolean(KEY_BACKGROUND_LIVE_SYNC, false)
+            backgroundLiveSyncEnabled = prefs.getBoolean(KEY_BACKGROUND_LIVE_SYNC, false),
+            activeSpace = LumaFocusSpace.entries.firstOrNull {
+                it.name == prefs.getString(KEY_ACTIVE_SPACE, LumaFocusSpace.ALL.name)
+            } ?: LumaFocusSpace.ALL,
+            leftSwipeAction = InboxSwipeAction.entries.firstOrNull {
+                it.name == prefs.getString(KEY_LEFT_SWIPE_ACTION, InboxSwipeAction.ARCHIVE.name)
+            } ?: InboxSwipeAction.ARCHIVE,
+            rightSwipeAction = InboxSwipeAction.entries.firstOrNull {
+                it.name == prefs.getString(KEY_RIGHT_SWIPE_ACTION, InboxSwipeAction.TOGGLE_READ.name)
+            } ?: InboxSwipeAction.TOGGLE_READ,
+            dailyDigestEnabled = prefs.getBoolean(KEY_DAILY_DIGEST_ENABLED, false),
+            dailyDigestHour = prefs.getInt(KEY_DAILY_DIGEST_HOUR, 20).coerceIn(0, 23)
         )
     }
 
@@ -244,6 +290,11 @@ class AppPreferences(context: Context) {
             .putInt(KEY_QUIET_HOURS_START, next.quietHoursStartHour)
             .putInt(KEY_QUIET_HOURS_END, next.quietHoursEndHour)
             .putBoolean(KEY_BACKGROUND_LIVE_SYNC, next.backgroundLiveSyncEnabled)
+            .putString(KEY_ACTIVE_SPACE, next.activeSpace.name)
+            .putString(KEY_LEFT_SWIPE_ACTION, next.leftSwipeAction.name)
+            .putString(KEY_RIGHT_SWIPE_ACTION, next.rightSwipeAction.name)
+            .putBoolean(KEY_DAILY_DIGEST_ENABLED, next.dailyDigestEnabled)
+            .putInt(KEY_DAILY_DIGEST_HOUR, next.dailyDigestHour)
             .apply()
         _customization.value = next
         _isDarkTheme.value = next.isDarkTheme
@@ -324,6 +375,82 @@ class AppPreferences(context: Context) {
         }
     fun setBackgroundLiveSyncEnabled(enabled: Boolean) =
         updateCustomization { it.copy(backgroundLiveSyncEnabled = enabled) }
+    fun setActiveSpace(space: LumaFocusSpace) =
+        updateCustomization { it.copy(activeSpace = space) }
+    fun setSwipeActions(left: InboxSwipeAction, right: InboxSwipeAction) =
+        updateCustomization { it.copy(leftSwipeAction = left, rightSwipeAction = right) }
+    fun setDailyDigest(enabled: Boolean, hour24: Int = 20) =
+        updateCustomization { it.copy(dailyDigestEnabled = enabled, dailyDigestHour = hour24.coerceIn(0, 23)) }
+
+    fun toggleVipConversation(conversationId: String): Boolean {
+        val current = _vipConversationIds.value
+        val next = if (current.contains(conversationId)) current - conversationId else current + conversationId
+        _vipConversationIds.value = next
+        prefs.edit().putStringSet(KEY_VIP_CONVERSATIONS, next).apply()
+        return next.contains(conversationId)
+    }
+
+    fun isVipConversation(conversationId: String): Boolean =
+        _vipConversationIds.value.contains(conversationId)
+
+    fun setPerChatWallpaper(conversationId: String, wallpaper: LumaChatWallpaper?) {
+        val current = _perChatWallpapers.value.toMutableMap()
+        if (wallpaper == null) current.remove(conversationId) else current[conversationId] = wallpaper
+        _perChatWallpapers.value = current
+        val serialized = current.entries.joinToString("\n") { "${it.key}=${it.value.name}" }
+        prefs.edit().putString(KEY_PER_CHAT_WALLPAPERS, serialized).apply()
+    }
+
+    fun upsertMacro(triggerRaw: String, expansionRaw: String) {
+        val cleanTrigger = normalizeMacroTrigger(triggerRaw) ?: return
+        val cleanExpansion = expansionRaw.trim()
+        if (cleanExpansion.isEmpty()) return
+        val next = (_macros.value.filterNot { it.trigger.equals(cleanTrigger, ignoreCase = true) } +
+            ChatMacro(cleanTrigger, cleanExpansion))
+            .sortedBy { it.trigger }
+        _macros.value = next
+        saveMacros(next)
+    }
+
+    fun deleteMacro(trigger: String) {
+        val next = _macros.value.filterNot { it.trigger.equals(trigger, ignoreCase = true) }
+        _macros.value = next
+        saveMacros(next)
+    }
+
+    private fun saveMacros(list: List<ChatMacro>) {
+        val serialized = list.joinToString("\n") { "${it.trigger}\t${it.expansion.replace("\n", " ")}" }
+        prefs.edit().putString(KEY_CHAT_MACROS, serialized).apply()
+    }
+
+    private fun loadVipConversationIds(): Set<String> =
+        prefs.getStringSet(KEY_VIP_CONVERSATIONS, emptySet()).orEmpty().toSet()
+
+    private fun loadPerChatWallpapers(): Map<String, LumaChatWallpaper> =
+        prefs.getString(KEY_PER_CHAT_WALLPAPERS, "")
+            .orEmpty()
+            .lineSequence()
+            .mapNotNull { line ->
+                val parts = line.split('=', limit = 2)
+                if (parts.size != 2) return@mapNotNull null
+                val wp = LumaChatWallpaper.entries.firstOrNull { it.name == parts[1] } ?: return@mapNotNull null
+                parts[0] to wp
+            }
+            .toMap()
+
+    private fun loadMacros(): List<ChatMacro> {
+        val raw = prefs.getString(KEY_CHAT_MACROS, null)
+        if (raw == null) {
+            return DEFAULT_MACROS
+        }
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val parts = line.split('\t', limit = 2)
+                if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) null
+                else ChatMacro(parts[0], parts[1])
+            }
+            .toList()
+    }
     fun setInAppNotificationSound(enabled: Boolean) =
         updateCustomization { it.copy(inAppNotificationSound = enabled) }
     fun setInAppTone(tone: LumaInAppTone) =
@@ -478,9 +605,36 @@ class AppPreferences(context: Context) {
         private const val KEY_QUIET_HOURS_START = "luma_quiet_hours_start_v1"
         private const val KEY_QUIET_HOURS_END = "luma_quiet_hours_end_v1"
         private const val KEY_BACKGROUND_LIVE_SYNC = "luma_background_live_sync_v1"
+        private const val KEY_ACTIVE_SPACE = "luma_active_space_v1"
+        private const val KEY_LEFT_SWIPE_ACTION = "luma_left_swipe_action_v1"
+        private const val KEY_RIGHT_SWIPE_ACTION = "luma_right_swipe_action_v1"
+        private const val KEY_DAILY_DIGEST_ENABLED = "luma_daily_digest_enabled_v1"
+        private const val KEY_DAILY_DIGEST_HOUR = "luma_daily_digest_hour_v1"
+        private const val KEY_VIP_CONVERSATIONS = "luma_vip_conversations_v1"
+        private const val KEY_PER_CHAT_WALLPAPERS = "luma_per_chat_wallpapers_v1"
+        private const val KEY_CHAT_MACROS = "luma_chat_macros_v1"
         private const val KEY_RECENT_SEARCH_QUERIES = "luma_recent_search_queries_v1"
         private const val KEY_CLEANED_LEGACY_MULTI_PLATFORM = "cleaned_legacy_multi_platform_v1"
         private const val MAX_RECENT_SEARCHES = 6
+
+        val DEFAULT_MACROS = listOf(
+            ChatMacro("/omw", "On my way!"),
+            ChatMacro("/meeting", "In a meeting right now — I'll reply shortly."),
+            ChatMacro("/thanks", "Thanks so much, appreciate it!")
+        )
+
+        fun normalizeMacroTrigger(raw: String): String? {
+            val cleaned = raw.trim().lowercase().replace(Regex("\\s+"), "")
+            if (cleaned.length < 2) return null
+            return if (cleaned.startsWith("/")) cleaned else "/$cleaned"
+        }
+
+        fun matchingMacros(draftText: String, macros: List<ChatMacro>): List<ChatMacro> {
+            val trimmed = draftText.trim()
+            if (!trimmed.startsWith("/")) return emptyList()
+            val token = trimmed.substringBefore(' ').lowercase()
+            return macros.filter { it.trigger.startsWith(token) }.take(5)
+        }
 
         internal fun mergeRecentSearchQueries(
             existing: List<String>,

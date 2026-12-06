@@ -31,7 +31,7 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
         SavedMessageEntity::class,
         FollowUpReminderEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class OmniChatDatabase : RoomDatabase() {
@@ -186,6 +186,19 @@ abstract class OmniChatDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Upgrades SavedMessageEntity into Message Memory 2.0 with collections, tags, notes, and pinning.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE saved_messages ADD COLUMN collectionName TEXT NOT NULL DEFAULT 'General'")
+                db.execSQL("ALTER TABLE saved_messages ADD COLUMN tagsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE saved_messages ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE saved_messages ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN botButtonsJson TEXT")
+            }
+        }
+
         @Volatile
         private var instance: OmniChatDatabase? = null
 
@@ -205,7 +218,8 @@ abstract class OmniChatDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                     .also { instance = it }

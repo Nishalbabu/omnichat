@@ -27,11 +27,15 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -45,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -89,10 +95,13 @@ import com.omnichat.app.ui.inbox.InboxScreen
 import com.omnichat.app.ui.inbox.NewChatSearchDialog
 import com.omnichat.app.ui.inbox.StealthVaultDialog
 import com.omnichat.app.ui.screens.ArchivedChatsScreen
+import com.omnichat.app.ui.screens.CallsScreen
+import com.omnichat.app.ui.screens.ContactsScreen
 import com.omnichat.app.ui.screens.CustomizeScreen
 import com.omnichat.app.ui.screens.DownloadsScreen
 import com.omnichat.app.ui.screens.GroupsChannelsScreen
 import com.omnichat.app.ui.screens.LumaAppLockOverlay
+import com.omnichat.app.ui.screens.StoryViewerDialog
 import com.omnichat.app.ui.screens.PasscodeSetupDialog
 import com.omnichat.app.ui.screens.ProfileScreen
 import com.omnichat.app.ui.screens.RemindersScreen
@@ -156,6 +165,8 @@ private object Routes {
     const val ARCHIVED = "archived"
     const val TELEGRAM_CONNECT = "telegram_connect"
     const val CUSTOMIZE = "customize"
+    const val CONTACTS = "contacts"
+    const val CALLS = "calls"
 
     fun chat(conversationId: String) = "chat/$conversationId"
 }
@@ -169,7 +180,9 @@ private val PUSH_ROUTES = setOf(
     Routes.SAVED,
     Routes.REMINDERS,
     Routes.DOWNLOADS,
-    Routes.PROFILE
+    Routes.PROFILE,
+    Routes.CONTACTS,
+    Routes.CALLS
 )
 
 @Composable
@@ -183,7 +196,16 @@ fun OmniChatApp(
     val telegramState by viewModel.telegramState.collectAsState()
     val unifiedResults by viewModel.unifiedSearchResults.collectAsState()
     val recentSearchQueries by viewModel.recentSearchQueries.collectAsState()
+    val vipConversationIds by viewModel.vipConversationIds.collectAsState()
+    val perChatWallpapers by viewModel.perChatWallpapers.collectAsState()
+    val macros by viewModel.macros.collectAsState()
+    val activeStoryChats by viewModel.activeStoryChats.collectAsState()
+    val contactsList by viewModel.contactsList.collectAsState()
+    val callHistory by viewModel.callHistory.collectAsState()
+    val activeStorySlide by viewModel.activeStorySlide.collectAsState()
     val mutedByChatIdInbox by viewModel.mutedByChatId.collectAsState()
+    var splitSelectedConversationId by rememberSaveable { mutableStateOf<String?>(null) }
+    val isTabletSplit = LocalConfiguration.current.screenWidthDp >= 600
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     val context = LocalContext.current
@@ -537,78 +559,151 @@ fun OmniChatApp(
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
                             when (tabs.getOrNull(page)?.route) {
-                                Routes.INBOX -> InboxScreen(
-                                    conversations = uiState.conversations,
-                                    visibleConversations = uiState.visibleConversations,
-                                    filterCounts = uiState.filterCounts,
-                                    totalUnread = uiState.totalUnread,
-                                    searchQuery = uiState.searchQuery,
-                                    selectedFilter = uiState.selectedFilter,
-                                    connectionLabel = telegramState.connectionLabel,
-                                    isSyncing = telegramState.isBusy,
-                                    hasLoadedInitialData = uiState.hasLoadedInitialData,
-                                    showCategoryFilters = !customization.separateGroupsChannelsTab,
-                                    chatActionLabels = chatActionLabels,
-                                    chatFolders = chatFolders,
-                                    activeFolderId = uiState.activeFolderId,
-                                    onFolderSelected = viewModel::onFolderSelected,
-                                    isGhostMode = customization.ghostReadMode,
-                                    onToggleGhostMode = { viewModel.setGhostReadMode(!customization.ghostReadMode) },
-                                    onChatsTitleLongPress = if (!isDecoySession) {
-                                        {
-                                            if (appLockEnabled) {
-                                                showVaultPinOverlay = true
-                                            } else {
-                                                viewModel.unlockVault()
+                                Routes.INBOX -> {
+                                    val inboxPane: @Composable ((ConversationItem) -> Unit) -> Unit = { onOpen ->
+                                        InboxScreen(
+                                            conversations = uiState.conversations,
+                                            visibleConversations = uiState.visibleConversations,
+                                            filterCounts = uiState.filterCounts,
+                                            totalUnread = uiState.totalUnread,
+                                            searchQuery = uiState.searchQuery,
+                                            selectedFilter = uiState.selectedFilter,
+                                            connectionLabel = telegramState.connectionLabel,
+                                            isSyncing = telegramState.isBusy,
+                                            hasLoadedInitialData = uiState.hasLoadedInitialData,
+                                            showCategoryFilters = !customization.separateGroupsChannelsTab,
+                                            chatActionLabels = chatActionLabels,
+                                            chatFolders = chatFolders,
+                                            activeFolderId = uiState.activeFolderId,
+                                            onFolderSelected = viewModel::onFolderSelected,
+                                            isGhostMode = customization.ghostReadMode,
+                                            onToggleGhostMode = { viewModel.setGhostReadMode(!customization.ghostReadMode) },
+                                            onChatsTitleLongPress = if (!isDecoySession) {
+                                                {
+                                                    if (appLockEnabled) {
+                                                        showVaultPinOverlay = true
+                                                    } else {
+                                                        viewModel.unlockVault()
+                                                    }
+                                                }
+                                            } else null,
+                                            onOpenCatchUpClick = viewModel::openCatchUpBriefing,
+                                            onHideToVault = if (!isDecoySession) {
+                                                { conv -> viewModel.setHiddenVault(conv.id, true) }
+                                            } else null,
+                                            onSearchQueryChange = viewModel::onSearchQueryChange,
+                                            onFilterSelected = viewModel::onFilterSelected,
+                                            onConversationClick = onOpen,
+                                            onAvatarClick = if (customization.highQualityProfilePreview) {
+                                                { conv -> viewModel.openProfilePreview(conv) }
+                                            } else null,
+                                            onTogglePin = viewModel::togglePin,
+                                            onMarkRead = viewModel::markConversationRead,
+                                            onMarkUnread = viewModel::markConversationUnread,
+                                            mutedByChatId = mutedByChatIdInbox,
+                                            vipConversationIds = vipConversationIds,
+                                            activeSpace = customization.activeSpace,
+                                            activeStoryChats = activeStoryChats,
+                                            onStoryClick = { story -> viewModel.openStory(story) },
+                                            onOpenContactsClick = {
+                                                suppressNextPopTransition = false
+                                                navController.navigate(Routes.CONTACTS)
+                                            },
+                                            onOpenCallsClick = {
+                                                suppressNextPopTransition = false
+                                                navController.navigate(Routes.CALLS)
+                                            },
+                                            leftSwipeAction = customization.leftSwipeAction,
+                                            rightSwipeAction = customization.rightSwipeAction,
+                                            onSelectSpace = viewModel::setActiveSpace,
+                                            onToggleVip = viewModel::toggleVipConversation,
+                                            onToggleChatMuted = viewModel::toggleChatMuted,
+                                            onBatchPin = viewModel::batchSetPinned,
+                                            onBatchArchive = viewModel::batchSetArchived,
+                                            onBatchMarkRead = viewModel::batchSetReadState,
+                                            onBatchHideToVault = if (!isDecoySession) {
+                                                { ids -> viewModel.batchHideToVault(ids, true) }
+                                            } else null,
+                                            onSneakPeekClick = viewModel::openSneakPeek,
+                                            onArchiveConversation = viewModel::setArchived,
+                                            onNewChatClick = if (telegramState.authStep is TelegramAuthStep.Ready) {
+                                                { showNewChatDialog = true }
+                                            } else null,
+                                            onUnifiedSearchClick = {
+                                                suppressNextPopTransition = false
+                                                navController.navigate(Routes.UNIFIED_SEARCH)
+                                            },
+                                            onSyncClick = viewModel::syncTelegramChats,
+                                            onSettingsClick = {
+                                                coroutineScope.launch {
+                                                    pagerState.animateScrollToPage(
+                                                        page = tabs.lastIndex,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.88f,
+                                                            stiffness = Spring.StiffnessMediumLow
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                    if (isTabletSplit) {
+                                        Row(modifier = Modifier.fillMaxSize()) {
+                                            Box(modifier = Modifier.weight(0.42f)) {
+                                                inboxPane { conv -> splitSelectedConversationId = conv.id }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(0.6.dp)
+                                                    .fillMaxHeight()
+                                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                            )
+                                            Box(
+                                                modifier = Modifier.weight(0.58f),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                val splitCid = splitSelectedConversationId
+                                                val splitConv = remember(
+                                                    splitCid,
+                                                    uiState.conversations,
+                                                    uiState.groupsAndChannelsConversations
+                                                ) {
+                                                    if (splitCid == null) null
+                                                    else uiState.conversations.firstOrNull { it.id == splitCid }
+                                                        ?: uiState.groupsAndChannelsConversations.firstOrNull { it.id == splitCid }
+                                                }
+                                                if (splitCid != null && splitConv != null) {
+                                                    ChatRouteContent(
+                                                        conversationId = splitCid,
+                                                        conversation = splitConv,
+                                                        allForwardTargets = remember(uiState.conversations, uiState.groupsAndChannelsConversations) {
+                                                            (uiState.conversations + uiState.groupsAndChannelsConversations)
+                                                                .distinctBy { it.id }
+                                                                .filter { it.id != splitCid }
+                                                        },
+                                                        savedMessageIds = uiState.savedMessageIds,
+                                                        isDarkTheme = uiState.isDarkTheme,
+                                                        highQualityProfilePreview = customization.highQualityProfilePreview,
+                                                        viewModel = viewModel,
+                                                        onBackClick = { splitSelectedConversationId = null },
+                                                        onInteractiveBackClick = { splitSelectedConversationId = null }
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = "Select a chat to start messaging",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
-                                    } else null,
-                                    onOpenCatchUpClick = viewModel::openCatchUpBriefing,
-                                    onHideToVault = if (!isDecoySession) {
-                                        { conv -> viewModel.setHiddenVault(conv.id, true) }
-                                    } else null,
-                                    onSearchQueryChange = viewModel::onSearchQueryChange,
-                                    onFilterSelected = viewModel::onFilterSelected,
-                                    onConversationClick = { conv ->
-                                        suppressNextPopTransition = false
-                                        navController.navigate(Routes.chat(conv.id))
-                                    },
-                                    onAvatarClick = if (customization.highQualityProfilePreview) {
-                                        { conv -> viewModel.openProfilePreview(conv) }
-                                    } else null,
-                                    onTogglePin = viewModel::togglePin,
-                                    onMarkRead = viewModel::markConversationRead,
-                                    onMarkUnread = viewModel::markConversationUnread,
-                                    mutedByChatId = mutedByChatIdInbox,
-                                    onToggleChatMuted = viewModel::toggleChatMuted,
-                                    onBatchPin = viewModel::batchSetPinned,
-                                    onBatchArchive = viewModel::batchSetArchived,
-                                    onBatchMarkRead = viewModel::batchSetReadState,
-                                    onBatchHideToVault = if (!isDecoySession) {
-                                        { ids -> viewModel.batchHideToVault(ids, true) }
-                                    } else null,
-                                    onSneakPeekClick = viewModel::openSneakPeek,
-                                    onArchiveConversation = viewModel::setArchived,
-                                    onNewChatClick = if (telegramState.authStep is TelegramAuthStep.Ready) {
-                                        { showNewChatDialog = true }
-                                    } else null,
-                                    onUnifiedSearchClick = {
-                                        suppressNextPopTransition = false
-                                        navController.navigate(Routes.UNIFIED_SEARCH)
-                                    },
-                                    onSyncClick = viewModel::syncTelegramChats,
-                                    onSettingsClick = {
-                                        coroutineScope.launch {
-                                            pagerState.animateScrollToPage(
-                                                page = tabs.lastIndex,
-                                                animationSpec = spring(
-                                                    dampingRatio = 0.88f,
-                                                    stiffness = Spring.StiffnessMediumLow
-                                                )
-                                            )
+                                    } else {
+                                        inboxPane { conv ->
+                                            suppressNextPopTransition = false
+                                            navController.navigate(Routes.chat(conv.id))
                                         }
                                     }
-                                )
+                                }
                                 Routes.GROUPS_CHANNELS -> GroupsChannelsScreen(
                                     conversations = uiState.groupsAndChannelsConversations,
                                     onConversationClick = { conv ->
@@ -670,7 +765,9 @@ fun OmniChatApp(
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.chat(convId))
                                     },
-                                    onUnsave = viewModel::unsaveMessage
+                                    onUnsave = viewModel::unsaveMessage,
+                                    onUpdateMetadata = viewModel::updateSavedMemoryMetadata,
+                                    onTogglePin = viewModel::toggleSavedPin
                                 )
                                 Routes.REMINDERS -> RemindersScreen(
                                     reminders = uiState.reminders,
@@ -716,6 +813,7 @@ fun OmniChatApp(
                                     onToggleNotifyShowPreview = viewModel::setNotifyShowPreview,
                                     onToggleNotifyMentionsOnly = viewModel::setNotifyMentionsOnlyForGroups,
                                     onToggleQuietHours = viewModel::setQuietHoursEnabled,
+                                    onToggleDailyDigest = viewModel::setDailyDigestEnabled,
                                     onToggleBackgroundLiveSync = viewModel::setBackgroundLiveSyncEnabled,
                                     onToggleInAppSound = viewModel::setInAppNotificationSound,
                                     onSelectInAppTone = viewModel::setInAppTone,
@@ -772,6 +870,8 @@ fun OmniChatApp(
                                 navController.navigate(Routes.chat(convId))
                             },
                             onUnsave = viewModel::unsaveMessage,
+                            onUpdateMetadata = viewModel::updateSavedMemoryMetadata,
+                            onTogglePin = viewModel::toggleSavedPin,
                             onBackClick = { navController.popBackStack() }
                         )
                     }
@@ -861,6 +961,10 @@ fun OmniChatApp(
                             onToggleShowChatBackLabel = viewModel::setShowChatBackLabel,
                             onToggleHighQualityProfilePreview = viewModel::setHighQualityProfilePreview,
                             onToggleQuickReplyBar = viewModel::setQuickReplyBarEnabled,
+                            macros = macros,
+                            onSelectSwipeActions = viewModel::setSwipeActions,
+                            onUpsertMacro = viewModel::upsertMacro,
+                            onDeleteMacro = viewModel::deleteMacro,
                             onResetDefaults = viewModel::resetCustomization,
                             onBackClick = { navController.popBackStack() }
                         )
@@ -899,6 +1003,32 @@ fun OmniChatApp(
                             archivedConversations = uiState.archivedConversations,
                             onRestore = { convId -> viewModel.setArchived(convId, archived = false) },
                             onOpenConversation = { convId ->
+                                navController.navigate(Routes.chat(convId))
+                            },
+                            onBackClick = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(Routes.CONTACTS) {
+                        ContactsScreen(
+                            contacts = contactsList,
+                            onRefresh = viewModel::refreshContactsAndCalls,
+                            onContactClick = { contact ->
+                                viewModel.openContactChat(contact) { convId ->
+                                    suppressNextPopTransition = false
+                                    navController.navigate(Routes.chat(convId))
+                                }
+                            },
+                            onBackClick = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(Routes.CALLS) {
+                        CallsScreen(
+                            calls = callHistory,
+                            onRefresh = viewModel::refreshContactsAndCalls,
+                            onOpenConversation = { convId ->
+                                suppressNextPopTransition = false
                                 navController.navigate(Routes.chat(convId))
                             },
                             onBackClick = { navController.popBackStack() }
@@ -1047,6 +1177,19 @@ fun OmniChatApp(
                         navController.navigate(Routes.chat(conv.id))
                     },
                     onMarkAllCaughtUp = viewModel::markCatchUpAllRead
+                )
+            }
+
+            activeStorySlide?.let { slide ->
+                StoryViewerDialog(
+                    slide = slide,
+                    fileStates = profileFileStates,
+                    onOpenChat = { chatId ->
+                        viewModel.closeStoryViewer()
+                        suppressNextPopTransition = false
+                        navController.navigate(Routes.chat(TelegramMapper.conversationIdFor(chatId)))
+                    },
+                    onDismiss = viewModel::closeStoryViewer
                 )
             }
 
@@ -1319,6 +1462,26 @@ private fun ChatRouteContent(
         onMarkReadNow = { viewModel.markConversationRead(conversationId) },
         onPrefetchThumbnails = viewModel::prefetchThumbnails,
         isChatMuted = isChatMuted,
-        onToggleChatMute = { viewModel.toggleChatMuted(conversationId) }
+        onToggleChatMute = { viewModel.toggleChatMuted(conversationId) },
+        wallpaperOverride = viewModel.perChatWallpapers.collectAsState().value[conversationId],
+        isVipConversation = viewModel.vipConversationIds.collectAsState().value.contains(conversationId),
+        macros = viewModel.macros.collectAsState().value,
+        onToggleVip = { viewModel.toggleVipConversation(conversationId) },
+        onSelectWallpaperOverride = { wp -> viewModel.setPerChatWallpaper(conversationId, wp) },
+        onJumpToDate = { secs, cb -> viewModel.jumpToChatDate(conversationId, secs, cb) },
+        stickerPacks = viewModel.stickerPacks.collectAsState().value,
+        savedGifs = viewModel.savedGifs.collectAsState().value,
+        onLoadStickersAndGifs = viewModel::loadStickersAndGifs,
+        onSendSticker = { fid, emoji -> conversation?.let { viewModel.sendSticker(it, fid, emoji) } },
+        onSendGif = { fid -> conversation?.let { viewModel.sendGif(it, fid) } },
+        onSendLocation = { lat, lon -> conversation?.let { viewModel.sendLocation(it, lat, lon) } },
+        onSendContact = { name, phone -> conversation?.let { viewModel.sendContact(it, name, phone) } },
+        onSendEditedPhoto = { path, cap, secs -> conversation?.let { viewModel.sendEditedPhoto(it, path, cap, secs) } },
+        onBotButtonClick = { msg, btn ->
+            if (!btn.callbackData.isNullOrBlank()) {
+                conversation?.let { viewModel.triggerBotCallback(it, msg, btn.callbackData) }
+            }
+        },
+        onTranscribeVoice = { msg -> viewModel.transcribeVoiceMessage(conversationId, msg) }
     )
 }

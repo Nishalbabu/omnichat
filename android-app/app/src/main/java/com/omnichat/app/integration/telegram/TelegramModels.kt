@@ -3,7 +3,9 @@ package com.omnichat.app.integration.telegram
 import androidx.compose.runtime.Immutable
 import com.omnichat.app.data.local.entity.ConversationEntity
 import com.omnichat.app.data.local.entity.MessageEntity
+import com.omnichat.app.ui.chat.BotInlineButton
 import com.omnichat.app.ui.chat.ChatMediaInfo
+import com.omnichat.app.ui.chat.encodeBotButtonRows
 import com.omnichat.app.ui.chat.LumaTextEntity
 import com.omnichat.app.ui.chat.LumaTextEntityKind
 import com.omnichat.app.ui.chat.LumaTimeFormatter
@@ -96,6 +98,61 @@ data class MessageViewerItem(
     val viewedAtLabel: String,
     val avatarInitials: String,
     val avatarLocalPath: String? = null
+)
+
+@Immutable
+data class StickerPackItem(
+    val setId: Long,
+    val title: String,
+    val stickers: List<StickerChoiceItem>
+)
+
+@Immutable
+data class StickerChoiceItem(
+    val fileId: Int,
+    val emoji: String,
+    val localPath: String?
+)
+
+@Immutable
+data class GifChoiceItem(
+    val fileId: Int,
+    val localPath: String?,
+    val previewPath: String?
+)
+
+@Immutable
+data class CallLogItem(
+    val messageId: String,
+    val conversationId: String,
+    val contactName: String,
+    val timestampLabel: String,
+    val isOutgoing: Boolean,
+    val isVideo: Boolean,
+    val isMissed: Boolean,
+    val durationSecs: Int
+)
+
+@Immutable
+data class ActiveStoryChatItem(
+    val chatId: Long,
+    val chatTitle: String,
+    val avatarInitials: String,
+    val avatarLocalPath: String?,
+    val unreadCount: Int,
+    val storyIds: List<Int>
+)
+
+@Immutable
+data class StorySlideData(
+    val chatId: Long,
+    val storyId: Int,
+    val posterTitle: String,
+    val caption: String,
+    val timestampLabel: String,
+    val isVideo: Boolean,
+    val mediaFileId: Int,
+    val mediaLocalPath: String?
 )
 
 @Immutable
@@ -363,6 +420,56 @@ object TelegramMapper {
                     mimeType = if (isWebp) "image/webp" else null
                 )
             }
+            is TdApi.MessageVideoNote -> {
+                val vn = content.videoNote ?: return null
+                val file = vn.video
+                val thumb = vn.thumbnail?.file
+                ChatMediaInfo(
+                    type = MessageMediaType.VIDEO_NOTE,
+                    fileId = file?.id ?: 0,
+                    localPath = completedPathOf(file),
+                    previewFileId = thumb?.id ?: 0,
+                    previewLocalPath = completedPathOf(thumb),
+                    fileName = "Video message",
+                    mimeType = "video/mp4",
+                    sizeBytes = (file?.expectedSize ?: 0L).coerceAtLeast(file?.size ?: 0L),
+                    durationSecs = vn.duration.coerceAtLeast(0)
+                )
+            }
+            is TdApi.MessageLocation -> {
+                val loc = content.location ?: return null
+                ChatMediaInfo(
+                    type = MessageMediaType.LOCATION,
+                    fileName = String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude),
+                    mimeType = "geo:${loc.latitude},${loc.longitude}"
+                )
+            }
+            is TdApi.MessageContact -> {
+                val c = content.contact ?: return null
+                val fullName = listOfNotNull(c.firstName?.takeIf { it.isNotBlank() }, c.lastName?.takeIf { it.isNotBlank() })
+                    .joinToString(" ")
+                    .ifBlank { c.phoneNumber.ifBlank { "Contact" } }
+                ChatMediaInfo(
+                    type = MessageMediaType.CONTACT,
+                    fileName = fullName,
+                    mimeType = c.phoneNumber
+                )
+            }
+            is TdApi.MessageCall -> {
+                val missed = content.discardReason is TdApi.CallDiscardReasonMissed ||
+                    content.discardReason is TdApi.CallDiscardReasonDeclined
+                ChatMediaInfo(
+                    type = MessageMediaType.CALL,
+                    fileName = when {
+                        missed && content.isVideo -> "Missed Video Call"
+                        missed -> "Missed Voice Call"
+                        content.isVideo -> "Video Call"
+                        else -> "Voice Call"
+                    },
+                    mimeType = if (content.isVideo) "video" else "voice",
+                    durationSecs = content.duration.coerceAtLeast(0)
+                )
+            }
             else -> null
         }
     }
@@ -408,6 +515,7 @@ object TelegramMapper {
             }
             is TdApi.MessageLocation -> "[Location]"
             is TdApi.MessageContact -> "[Contact]"
+            is TdApi.MessageVideoNote -> "[Video message]"
             is TdApi.MessageContactRegistered -> "[Contact joined Telegram]"
             is TdApi.MessageCall -> "[Call]"
             null -> "[Message unavailable]"
@@ -500,9 +608,24 @@ object TelegramMapper {
         val rawBody = formattedSource?.text
         val bodyText = if (message.content is TdApi.MessageText) {
             rawBody?.takeIf { it.isNotBlank() }?.trimEnd() ?: extractMessagePreview(message.content)
+        } else if (message.content is TdApi.MessageVoiceNote) {
+            val speech = (message.content as TdApi.MessageVoiceNote).voiceNote?.speechRecognitionResult
+            val transcript = (speech as? TdApi.SpeechRecognitionResultText)?.text?.takeIf { it.isNotBlank() }
+            val cap = rawBody?.trim().orEmpty()
+            when {
+                cap.isNotBlank() && transcript != null -> "$cap\nTranscript: $transcript"
+                transcript != null -> "Transcript: $transcript"
+                else -> cap
+            }
         } else if (formattedSource != null) {
             rawBody?.trim().orEmpty()
-        } else if (message.content is TdApi.MessagePoll) {
+        } else if (
+            message.content is TdApi.MessagePoll ||
+            message.content is TdApi.MessageLocation ||
+            message.content is TdApi.MessageContact ||
+            message.content is TdApi.MessageCall ||
+            message.content is TdApi.MessageVideoNote
+        ) {
             ""
         } else {
             extractMessagePreview(message.content)
@@ -514,6 +637,7 @@ object TelegramMapper {
         val mappedEntities = extractTextEntities(formattedSource, bodyText.length, leadingShift)
         val pollData = extractPollData(message.content)
         val replyThreadCount = message.interactionInfo?.replyInfo?.replyCount?.coerceAtLeast(0) ?: 0
+        val botButtonsJson = extractBotButtonsJson(message.replyMarkup)
 
         return MessageEntity(
             id = "$TG_MSG_PREFIX${message.chatId}_${message.id}",
@@ -546,8 +670,30 @@ object TelegramMapper {
             mediaAlbumId = message.mediaAlbumId,
             textEntitiesJson = encodeTextEntities(mappedEntities),
             pollJson = encodePollData(pollData),
-            replyThreadCount = replyThreadCount
+            replyThreadCount = replyThreadCount,
+            botButtonsJson = botButtonsJson
         )
+    }
+
+    fun extractBotButtonsJson(replyMarkup: TdApi.ReplyMarkup?): String? {
+        val inline = replyMarkup as? TdApi.ReplyMarkupInlineKeyboard ?: return null
+        val rows = inline.rows?.mapNotNull { row ->
+            val btns = row?.mapNotNull { btn ->
+                val label = btn.text?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                when (val t = btn.type) {
+                    is TdApi.InlineKeyboardButtonTypeCallback ->
+                        BotInlineButton(
+                            text = label,
+                            callbackData = t.data?.let { String(it, Charsets.UTF_8) }
+                        )
+                    is TdApi.InlineKeyboardButtonTypeUrl ->
+                        BotInlineButton(text = label, url = t.url)
+                    else -> null
+                }
+            }.orEmpty()
+            btns.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+        return encodeBotButtonRows(rows)
     }
 
     fun extractTextEntities(

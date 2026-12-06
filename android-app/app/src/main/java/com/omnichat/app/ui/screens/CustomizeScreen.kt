@@ -38,6 +38,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +55,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnichat.app.data.preferences.ChatMacro
+import com.omnichat.app.data.preferences.InboxSwipeAction
 import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
@@ -96,12 +101,17 @@ fun CustomizeScreen(
     onToggleShowChatBackLabel: (Boolean) -> Unit = {},
     onToggleHighQualityProfilePreview: (Boolean) -> Unit = {},
     onToggleQuickReplyBar: (Boolean) -> Unit = {},
+    macros: List<ChatMacro> = emptyList(),
+    onSelectSwipeActions: ((InboxSwipeAction, InboxSwipeAction) -> Unit)? = null,
+    onUpsertMacro: ((String, String) -> Unit)? = null,
+    onDeleteMacro: ((String) -> Unit)? = null,
     onResetDefaults: () -> Unit,
     onBackClick: () -> Unit
 ) {
     val tokens = LumaTheme.tokens
     val isDark = tokens.isDark
     val headerBg = tokens.glassHeaderBg
+    var showMacroEditor by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -515,6 +525,104 @@ fun CustomizeScreen(
                 }
             }
 
+            // Swipe Gestures & Quick Macros
+            if (onSelectSwipeActions != null || onUpsertMacro != null) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CustomizeSectionHeader("Power Gestures & Macros")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (onSelectSwipeActions != null) {
+                                    Text(
+                                        text = "Inbox Swipe Left",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Ios18SegmentedControl(
+                                        items = InboxSwipeAction.entries,
+                                        selectedItem = customization.leftSwipeAction,
+                                        labelOf = { it.label.substringBefore(" /") },
+                                        onItemSelected = { left -> onSelectSwipeActions(left, customization.rightSwipeAction) }
+                                    )
+                                    Text(
+                                        text = "Inbox Swipe Right",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Ios18SegmentedControl(
+                                        items = InboxSwipeAction.entries,
+                                        selectedItem = customization.rightSwipeAction,
+                                        labelOf = { it.label.substringBefore(" /") },
+                                        onItemSelected = { right -> onSelectSwipeActions(customization.leftSwipeAction, right) }
+                                    )
+                                }
+                                if (onUpsertMacro != null) {
+                                    CustomizeDivider()
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Text Macros (${macros.size})",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "+ Add Macro",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.springClickable { showMacroEditor = true }
+                                        )
+                                    }
+                                    macros.forEach { macro ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = macro.trigger,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = macro.expansion,
+                                                    fontSize = 12.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            if (onDeleteMacro != null) {
+                                                Text(
+                                                    text = "Remove",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier
+                                                        .padding(start = 8.dp)
+                                                        .springClickable { onDeleteMacro(macro.trigger) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Reset option
             item {
                 Surface(
@@ -541,6 +649,46 @@ fun CustomizeScreen(
                 }
             }
         }
+    }
+
+    if (showMacroEditor && onUpsertMacro != null) {
+        var triggerInput by remember { mutableStateOf("/") }
+        var expansionInput by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showMacroEditor = false },
+            title = { Text("Add Text Macro") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = triggerInput,
+                        onValueChange = { triggerInput = it },
+                        label = { Text("Trigger (e.g. /omw)") },
+                        singleLine = true
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = expansionInput,
+                        onValueChange = { expansionInput = it },
+                        label = { Text("Expanded message") },
+                        maxLines = 3
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        onUpsertMacro(triggerInput, expansionInput)
+                        showMacroEditor = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showMacroEditor = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

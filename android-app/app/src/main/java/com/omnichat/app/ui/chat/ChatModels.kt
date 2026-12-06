@@ -65,8 +65,19 @@ enum class MessageMediaType {
     AUDIO,
     VIDEO,
     STICKER,
-    ANIMATION
+    ANIMATION,
+    LOCATION,
+    CONTACT,
+    VIDEO_NOTE,
+    CALL
 }
+
+@Immutable
+data class BotInlineButton(
+    val text: String,
+    val callbackData: String? = null,
+    val url: String? = null
+)
 
 /**
  * Immutable lightweight media descriptor carried on [ChatMessage] for fast UI rendering
@@ -307,7 +318,8 @@ data class ChatMessage(
     val mediaAlbumId: Long = 0L,
     val textEntities: List<LumaTextEntity> = emptyList(),
     val pollData: MessagePollData? = null,
-    val replyThreadCount: Int = 0
+    val replyThreadCount: Int = 0,
+    val botButtonRows: List<List<BotInlineButton>> = emptyList()
 )
 
 /**
@@ -417,9 +429,12 @@ fun buildChatDisplayRows(
  * Supported Telegram TDLib attachment actions triggered from the chat composer.
  */
 enum class AttachmentPlaceholderOption(val title: String, val subtitle: String) {
-    IMAGE("Send Photo", "Select an image to upload via Telegram TDLib"),
+    IMAGE("Send Photo (with Editor)", "Crop, rotate, add caption or View-Once timer"),
     ALBUM("Send Photo/Video Album", "Group up to 10 photos & videos in one bubble"),
     DOCUMENT("Send File / Document", "Select any document or file to send via Telegram TDLib"),
+    STICKER_GIF("Emoji, Stickers & GIFs", "Send Telegram stickers, GIFs, or emojis"),
+    LOCATION("Share Current Location", "Send GPS coordinates card to this chat"),
+    CONTACT("Share Contact", "Pick a device contact to share"),
     POLL("Create Poll", "Launch an interactive Telegram poll or quiz")
 }
 
@@ -576,7 +591,8 @@ fun filterChatDisplayRows(
             ChatFilterKind.MEDIA -> msg.media?.type in setOf(
                 MessageMediaType.PHOTO,
                 MessageMediaType.VIDEO,
-                MessageMediaType.ANIMATION
+                MessageMediaType.ANIMATION,
+                MessageMediaType.VIDEO_NOTE
             ) || row.albumMessages.isNotEmpty()
             ChatFilterKind.FILES -> msg.media?.type in setOf(
                 MessageMediaType.DOCUMENT,
@@ -589,5 +605,36 @@ fun filterChatDisplayRows(
                 msg.textEntities.any { it.kind == LumaTextEntityKind.URL }
             ChatFilterKind.POLLS -> msg.pollData != null
         }
+    }
+}
+
+private const val BOT_ROW_SEP = "\u001E"
+private const val BOT_BTN_SEP = "\u001F"
+private const val BOT_FIELD_SEP = "\u001D"
+
+fun encodeBotButtonRows(rows: List<List<BotInlineButton>>): String? {
+    if (rows.isEmpty()) return null
+    return rows.joinToString(BOT_ROW_SEP) { row ->
+        row.joinToString(BOT_BTN_SEP) { btn ->
+            listOf(
+                btn.text.replace(BOT_ROW_SEP, " ").replace(BOT_BTN_SEP, " ").replace(BOT_FIELD_SEP, " "),
+                btn.callbackData.orEmpty().replace(BOT_ROW_SEP, "").replace(BOT_BTN_SEP, "").replace(BOT_FIELD_SEP, ""),
+                btn.url.orEmpty().replace(BOT_ROW_SEP, "").replace(BOT_BTN_SEP, "").replace(BOT_FIELD_SEP, "")
+            ).joinToString(BOT_FIELD_SEP)
+        }
+    }
+}
+
+fun decodeBotButtonRows(encoded: String?): List<List<BotInlineButton>> {
+    if (encoded.isNullOrBlank()) return emptyList()
+    return encoded.split(BOT_ROW_SEP).mapNotNull { rowRaw ->
+        val btns = rowRaw.split(BOT_BTN_SEP).mapNotNull { btnRaw ->
+            val parts = btnRaw.split(BOT_FIELD_SEP)
+            val label = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val cb = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+            val u = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
+            BotInlineButton(text = label, callbackData = cb, url = u)
+        }
+        btns.takeIf { it.isNotEmpty() }
     }
 }

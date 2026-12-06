@@ -13,10 +13,12 @@ import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.preferences.AppPreferences
+import com.omnichat.app.data.preferences.InboxSwipeAction
 import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
 import com.omnichat.app.data.preferences.LumaCornerStyle
+import com.omnichat.app.data.preferences.LumaFocusSpace
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.data.preferences.LumaThemeMode
@@ -95,6 +97,18 @@ class OmniChatRepository(
     fun setQuietHoursEnabled(enabled: Boolean) = prefs.setQuietHoursEnabled(enabled)
     fun setQuietHoursRange(startHour: Int, endHour: Int) = prefs.setQuietHoursRange(startHour, endHour)
     fun setBackgroundLiveSyncEnabled(enabled: Boolean) = prefs.setBackgroundLiveSyncEnabled(enabled)
+    fun setActiveSpace(space: LumaFocusSpace) = prefs.setActiveSpace(space)
+    fun setSwipeActions(left: InboxSwipeAction, right: InboxSwipeAction) = prefs.setSwipeActions(left, right)
+    fun setDailyDigest(enabled: Boolean, hour24: Int = 20) = prefs.setDailyDigest(enabled, hour24)
+    val vipConversationIds = prefs.vipConversationIds
+    fun toggleVipConversation(conversationId: String): Boolean = prefs.toggleVipConversation(conversationId)
+    fun isVipConversation(conversationId: String): Boolean = prefs.isVipConversation(conversationId)
+    val perChatWallpapers = prefs.perChatWallpapers
+    fun setPerChatWallpaper(conversationId: String, wallpaper: LumaChatWallpaper?) =
+        prefs.setPerChatWallpaper(conversationId, wallpaper)
+    val macros = prefs.macros
+    fun upsertMacro(trigger: String, expansion: String) = prefs.upsertMacro(trigger, expansion)
+    fun deleteMacro(trigger: String) = prefs.deleteMacro(trigger)
     val recentSearchQueries = prefs.recentSearchQueries
     fun recordSearchQuery(query: String) = prefs.addRecentSearchQuery(query)
     fun clearRecentSearchQueries() = prefs.clearRecentSearchQueries()
@@ -156,6 +170,12 @@ class OmniChatRepository(
         messageDao.countForConversation(conversationId)
 
     fun observeContacts(): Flow<List<ContactEntity>> = contactDao.observeAll()
+
+    suspend fun upsertContacts(contacts: List<ContactEntity>) {
+        if (contacts.isNotEmpty()) {
+            contactDao.upsertAll(contacts)
+        }
+    }
 
     fun observePlatformAccounts(): Flow<List<PlatformAccountEntity>> = platformAccountDao.observeAll()
 
@@ -615,6 +635,24 @@ class OmniChatRepository(
                 )
             )
         }
+    }
+
+    suspend fun updateSavedMemoryMetadata(
+        messageId: String,
+        collectionName: String,
+        tagsCsv: String,
+        note: String
+    ) {
+        savedMessageDao.updateMemoryMetadata(
+            messageId = messageId,
+            collectionName = collectionName.trim().ifBlank { "General" },
+            tagsCsv = tagsCsv.trim(),
+            note = note.trim()
+        )
+    }
+
+    suspend fun toggleSavedPin(messageId: String, currentlyPinned: Boolean) {
+        savedMessageDao.updatePinned(messageId, !currentlyPinned)
     }
 
     suspend fun addReminder(

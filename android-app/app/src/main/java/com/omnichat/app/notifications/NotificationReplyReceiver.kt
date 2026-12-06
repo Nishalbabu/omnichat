@@ -36,6 +36,19 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO + handler).launch {
             try {
                 val repository = OmniChatRepository.getInstance(appContext)
+                if (action == LumaNotificationCenter.ACTION_SNOOZE_1H) {
+                    val title = intent.getStringExtra(LumaNotificationCenter.EXTRA_TITLE) ?: "Chat"
+                    val dueAt = System.currentTimeMillis() + 60L * 60L * 1000L
+                    val reminder = repository.addReminder(
+                        conversationId = conversationId,
+                        contactName = title,
+                        note = "Snoozed reply to $title",
+                        dueAtMillis = dueAt
+                    )
+                    ReminderScheduler.scheduleReminder(appContext, reminder)
+                    LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
+                    return@launch
+                }
                 val telegram = TelegramIntegrationManager.getInstance(appContext, repository)
                 if (!telegram.awaitReady(timeoutMs = 8_500L)) {
                     Log.w("NotificationReplyReceiver", "TDLib did not reach Ready state before action=$action")

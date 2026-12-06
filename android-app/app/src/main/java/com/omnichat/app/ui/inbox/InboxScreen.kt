@@ -61,7 +61,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnichat.app.data.preferences.InboxSwipeAction
+import com.omnichat.app.data.preferences.LumaFocusSpace
+import com.omnichat.app.integration.telegram.ActiveStoryChatItem
 import com.omnichat.app.integration.telegram.TelegramChatFolder
+import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18SearchField
@@ -104,6 +108,16 @@ fun InboxScreen(
     onMarkRead: (String) -> Unit = {},
     onMarkUnread: (String) -> Unit = {},
     mutedByChatId: Map<Long, Boolean> = emptyMap(),
+    vipConversationIds: Set<String> = emptySet(),
+    activeSpace: LumaFocusSpace = LumaFocusSpace.ALL,
+    activeStoryChats: List<ActiveStoryChatItem> = emptyList(),
+    onStoryClick: ((ActiveStoryChatItem) -> Unit)? = null,
+    onOpenContactsClick: (() -> Unit)? = null,
+    onOpenCallsClick: (() -> Unit)? = null,
+    leftSwipeAction: InboxSwipeAction = InboxSwipeAction.ARCHIVE,
+    rightSwipeAction: InboxSwipeAction = InboxSwipeAction.TOGGLE_READ,
+    onSelectSpace: ((LumaFocusSpace) -> Unit)? = null,
+    onToggleVip: ((String) -> Unit)? = null,
     onToggleChatMuted: ((String) -> Unit)? = null,
     onBatchPin: ((Set<String>, Boolean) -> Unit)? = null,
     onBatchArchive: ((Set<String>, Boolean) -> Unit)? = null,
@@ -290,6 +304,98 @@ fun InboxScreen(
                             }
                         )
 
+                        if (onSelectSpace != null || onOpenContactsClick != null || onOpenCallsClick != null) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, bottom = 2.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (onOpenContactsClick != null) {
+                                    item(key = "quick_contacts") {
+                                        FolderFilterChip(
+                                            title = "Contacts",
+                                            selected = false,
+                                            onClick = onOpenContactsClick
+                                        )
+                                    }
+                                }
+                                if (onOpenCallsClick != null) {
+                                    item(key = "quick_calls") {
+                                        FolderFilterChip(
+                                            title = "Calls",
+                                            selected = false,
+                                            onClick = onOpenCallsClick
+                                        )
+                                    }
+                                }
+                                if (onSelectSpace != null) {
+                                    items(LumaFocusSpace.entries, key = { it.name }) { space ->
+                                        FolderFilterChip(
+                                            title = space.label,
+                                            selected = activeSpace == space,
+                                            onClick = { onSelectSpace(space) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (activeStoryChats.isNotEmpty() && onStoryClick != null) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(activeStoryChats, key = { it.chatId }) { story ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.springClickable { onStoryClick(story) }
+                                    ) {
+                                        val bmp = rememberTelegramBitmap(story.avatarLocalPath, maxDimPx = 128)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (story.unreadCount > 0) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.outlineVariant
+                                                )
+                                                .padding(2.5.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (bmp != null) {
+                                                androidx.compose.foundation.Image(
+                                                    bitmap = bmp,
+                                                    contentDescription = story.chatTitle,
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = story.avatarInitials,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = story.chatTitle.take(10),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (chatFolders.isNotEmpty()) {
                             LazyRow(
                                 modifier = Modifier
@@ -427,6 +533,19 @@ fun InboxScreen(
                             val tdId = TelegramMapper.extractChatId(conversation.id)
                             val liveTyping = tdId?.let { chatActionLabels[it] }
                             val isMuted = tdId != null && mutedByChatId[tdId] == true
+                            val isVip = vipConversationIds.contains(conversation.id)
+                            val runSwipeAction: (InboxSwipeAction) -> Unit = { action ->
+                                when (action) {
+                                    InboxSwipeAction.ARCHIVE -> onArchiveConversation(conversation.id, !conversation.isArchived)
+                                    InboxSwipeAction.TOGGLE_READ -> if (conversation.unreadCount > 0) {
+                                        onMarkRead(conversation.id)
+                                    } else {
+                                        onMarkUnread(conversation.id)
+                                    }
+                                    InboxSwipeAction.PIN -> onTogglePin(conversation.id)
+                                    InboxSwipeAction.MUTE -> onToggleChatMuted?.invoke(conversation.id)
+                                }
+                            }
                             ConversationCard(
                                 conversation = conversation,
                                 onClick = {
@@ -457,16 +576,11 @@ fun InboxScreen(
                                 isSelectionMode = isSelectionMode,
                                 isSelected = selectedIds.contains(conversation.id),
                                 isMuted = isMuted,
-                                onSwipeLeftArchive = {
-                                    onArchiveConversation(conversation.id, !conversation.isArchived)
-                                },
-                                onSwipeRightToggleRead = {
-                                    if (conversation.unreadCount > 0) {
-                                        onMarkRead(conversation.id)
-                                    } else {
-                                        onMarkUnread(conversation.id)
-                                    }
-                                }
+                                isVip = isVip,
+                                leftSwipeAction = leftSwipeAction,
+                                rightSwipeAction = rightSwipeAction,
+                                onSwipeLeftArchive = { runSwipeAction(leftSwipeAction) },
+                                onSwipeRightToggleRead = { runSwipeAction(rightSwipeAction) }
                             )
                             if (index < visibleConversations.lastIndex) {
                                 HorizontalDivider(
@@ -604,6 +718,16 @@ fun InboxScreen(
                         Ios18SheetAction(
                             label = if (isMutedNow) "Unmute Notifications" else "Mute Notifications",
                             onClick = { onToggleChatMuted(target.id) }
+                        )
+                    )
+                }
+                if (onToggleVip != null) {
+                    val isVipNow = vipConversationIds.contains(target.id)
+                    add(
+                        Ios18SheetAction(
+                            label = if (isVipNow) "Remove VIP Priority" else "Mark VIP Priority",
+                            subtitle = "Always alert even during Quiet Hours",
+                            onClick = { onToggleVip(target.id) }
                         )
                     )
                 }

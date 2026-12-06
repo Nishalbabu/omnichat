@@ -116,7 +116,11 @@ fun filterSearchHits(
     SearchResultFilter.ALL -> hits
     SearchResultFilter.TEXT -> hits.filter { it.mediaTypeName == "NONE" && it.text.isNotBlank() }
     SearchResultFilter.MEDIA -> hits.filter {
-        it.mediaTypeName == "PHOTO" || it.mediaTypeName == "VIDEO" || it.mediaTypeName == "STICKER"
+        it.mediaTypeName == "PHOTO" ||
+            it.mediaTypeName == "VIDEO" ||
+            it.mediaTypeName == "STICKER" ||
+            it.mediaTypeName == "ANIMATION" ||
+            it.mediaTypeName == "VIDEO_NOTE"
     }
     SearchResultFilter.FILES -> hits.filter {
         it.mediaTypeName == "DOCUMENT" || it.mediaTypeName == "VOICE_NOTE" || it.mediaTypeName == "AUDIO"
@@ -328,11 +332,24 @@ interface PlatformAccountDao {
 
 @Dao
 interface SavedMessageDao {
-    @Query("SELECT * FROM saved_messages ORDER BY savedAtMillis DESC")
+    @Query("SELECT * FROM saved_messages ORDER BY isPinned DESC, savedAtMillis DESC")
     fun observeAll(): Flow<List<SavedMessageEntity>>
 
     @Query("SELECT messageId FROM saved_messages")
     fun observeSavedIds(): Flow<List<String>>
+
+    @Query(
+        "UPDATE saved_messages SET collectionName = :collectionName, tagsCsv = :tagsCsv, note = :note WHERE messageId = :messageId"
+    )
+    suspend fun updateMemoryMetadata(
+        messageId: String,
+        collectionName: String,
+        tagsCsv: String,
+        note: String
+    )
+
+    @Query("UPDATE saved_messages SET isPinned = :pinned WHERE messageId = :messageId")
+    suspend fun updatePinned(messageId: String, pinned: Boolean)
 
     @Upsert
     suspend fun save(savedMessage: SavedMessageEntity)

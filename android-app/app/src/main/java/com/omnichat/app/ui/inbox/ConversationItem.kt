@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.omnichat.app.data.preferences.InboxSwipeAction
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.LumaTheme
@@ -94,6 +95,9 @@ fun ConversationCard(
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     isMuted: Boolean = false,
+    isVip: Boolean = false,
+    leftSwipeAction: InboxSwipeAction = InboxSwipeAction.ARCHIVE,
+    rightSwipeAction: InboxSwipeAction = InboxSwipeAction.TOGGLE_READ,
     onSwipeLeftArchive: (() -> Unit)? = null,
     onSwipeRightToggleRead: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -164,22 +168,24 @@ fun ConversationCard(
     Box(modifier = modifier.fillMaxWidth().then(swipeModifier)) {
         if (abs(animatedSwipePx) > 4f) {
             val swipingRight = animatedSwipePx > 0f
-            val bgColor = if (swipingRight) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                Color(0xFFFF9500)
+            val chosenAction = if (swipingRight) rightSwipeAction else leftSwipeAction
+            val bgColor = when (chosenAction) {
+                InboxSwipeAction.TOGGLE_READ -> MaterialTheme.colorScheme.primary
+                InboxSwipeAction.ARCHIVE -> Color(0xFFFF9500)
+                InboxSwipeAction.PIN -> Color(0xFF5856D6)
+                InboxSwipeAction.MUTE -> Color(0xFF8E8E93)
             }
-            val actionIcon = when {
-                swipingRight && hasUnread -> Icons.Rounded.Check
-                swipingRight -> Icons.Rounded.Notifications
-                conversation.isArchived -> Icons.Rounded.Refresh
-                else -> Icons.Rounded.Info
+            val actionIcon = when (chosenAction) {
+                InboxSwipeAction.TOGGLE_READ -> if (hasUnread) Icons.Rounded.Check else Icons.Rounded.Notifications
+                InboxSwipeAction.ARCHIVE -> if (conversation.isArchived) Icons.Rounded.Refresh else Icons.Rounded.Info
+                InboxSwipeAction.PIN -> Icons.Rounded.Star
+                InboxSwipeAction.MUTE -> Icons.Rounded.Notifications
             }
-            val actionLabel = when {
-                swipingRight && hasUnread -> "Read"
-                swipingRight -> "Unread"
-                conversation.isArchived -> "Unarchive"
-                else -> "Archive"
+            val actionLabel = when (chosenAction) {
+                InboxSwipeAction.TOGGLE_READ -> if (hasUnread) "Read" else "Unread"
+                InboxSwipeAction.ARCHIVE -> if (conversation.isArchived) "Unarchive" else "Archive"
+                InboxSwipeAction.PIN -> if (conversation.isPinned) "Unpin" else "Pin"
+                InboxSwipeAction.MUTE -> if (isMuted) "Unmute" else "Mute"
             }
             Row(
                 modifier = Modifier
@@ -306,6 +312,20 @@ fun ConversationCard(
                         hasUnread = hasUnread,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isVip) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFFF9F0A).copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = "VIP",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFF9F0A),
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     if (conversation.category != ConversationCategory.PERSONAL) {
                         val badge = if (conversation.category == ConversationCategory.GROUPS) "Group" else "Channel"
                         Surface(

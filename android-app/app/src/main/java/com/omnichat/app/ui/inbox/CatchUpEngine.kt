@@ -28,6 +28,14 @@ data class BriefingDealOrLinkHit(
 )
 
 @Immutable
+data class ExtractedTaskHit(
+    val title: String,
+    val timeHint: String?,
+    val suggestedDelayMinutes: Int,
+    val sourceMessageId: String
+)
+
+@Immutable
 data class CatchUpBriefing(
     val totalUnreadChats: Int,
     val totalUnreadMessages: Int,
@@ -127,5 +135,66 @@ object CatchUpEngine {
             channelDigestCount = channelDigest.size,
             channelDigestUnread = channelDigest.sumOf { it.unreadCount }
         )
+    }
+
+    private val TASK_HINT_REGEX = Regex(
+        "(?i)\\b(tomorrow|tonight|today|deadline|due|submit|pay|call|meeting|remind|schedule|by\\s+(?:mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in\\s+\\d+\\s*(?:m|min|mins|minute|minutes|h|hr|hrs|hour|hours))\\b"
+    )
+    private val IN_MINUTES_REGEX = Regex("(?i)\\bin\\s+(\\d+)\\s*(m|min|mins|minute|minutes)\\b")
+    private val IN_HOURS_REGEX = Regex("(?i)\\bin\\s+(\\d+)\\s*(h|hr|hrs|hour|hours)\\b")
+
+    fun extractTasks(messages: List<ChatMessage>): List<ExtractedTaskHit> {
+        val results = ArrayList<ExtractedTaskHit>()
+        for (msg in messages) {
+            val text = msg.text.trim()
+            if (text.length < 6) continue
+            val match = TASK_HINT_REGEX.find(text) ?: continue
+            val hint = match.value
+            val delayMins = when {
+                IN_MINUTES_REGEX.find(text) != null ->
+                    (IN_MINUTES_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 30).coerceIn(5, 10080)
+                IN_HOURS_REGEX.find(text) != null ->
+                    ((IN_HOURS_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1) * 60).coerceIn(15, 10080)
+                text.contains("tomorrow", ignoreCase = true) -> 24 * 60
+                text.contains("tonight", ignoreCase = true) -> 4 * 60
+                else -> 60
+            }
+            results.add(
+                ExtractedTaskHit(
+                    title = text.replace('\n', ' ').take(96),
+                    timeHint = hint,
+                    suggestedDelayMinutes = delayMins,
+                    sourceMessageId = msg.id
+                )
+            )
+            if (results.size >= 8) break
+        }
+        return results
+    }
+
+    fun summarizeThread(chatTitle: String, messages: List<ChatMessage>): String {
+        if (messages.isEmpty()) return "No messages synced yet in $chatTitle."
+        val recent = messages.takeLast(30)
+        val outgoingCount = recent.count { it.isOutgoing }
+        val incomingCount = recent.size - outgoingCount
+        val linksCount = recent.count { extractFirstCleanUrl(it.text, it.textEntities) != null }
+        val tasks = extractTasks(recent)
+        val highlights = recent
+            .filter { it.text.trim().length > 18 }
+            .takeLast(3)
+            .map { "- ${if (it.isOutgoing) "You" else (it.senderName ?: chatTitle)}: ${it.text.replace('\n', ' ').take(90)}" }
+        return buildString {
+            append("$chatTitle · Last ${recent.size} messages ($incomingCount received, $outgoingCount sent")
+            if (linksCount > 0) append(", $linksCount links")
+            append(")")
+            if (highlights.isNotEmpty()) {
+                append("\n\nKey highlights:\n")
+                append(highlights.joinToString("\n"))
+            }
+            if (tasks.isNotEmpty()) {
+                append("\n\nDetected action items:\n")
+                tasks.take(3).forEach { t -> append("• ${t.title}\n") }
+            }
+        }.trim()
     }
 }

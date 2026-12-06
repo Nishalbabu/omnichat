@@ -31,6 +31,10 @@ class BootCompletedReminderReceiver : BroadcastReceiver() {
                 pending.forEach { reminder ->
                     ReminderScheduler.scheduleReminder(appContext, reminder)
                 }
+                val prefs = repo.customization.value
+                if (prefs.dailyDigestEnabled) {
+                    ReminderScheduler.syncDailyDigestAlarm(appContext, enabled = true, hour24 = prefs.dailyDigestHour)
+                }
             } finally {
                 pendingResult.finish()
             }

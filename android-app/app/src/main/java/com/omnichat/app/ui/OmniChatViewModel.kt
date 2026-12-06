@@ -16,24 +16,31 @@ import com.omnichat.app.data.local.entity.FollowUpReminderEntity
 import com.omnichat.app.data.local.entity.PlatformAccountEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
+import com.omnichat.app.data.preferences.InboxSwipeAction
 import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
 import com.omnichat.app.data.preferences.LumaCornerStyle
 import com.omnichat.app.data.preferences.LumaCustomization
+import com.omnichat.app.data.preferences.LumaFocusSpace
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
 import com.omnichat.app.data.preferences.LumaThemeMode
 import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.data.preferences.PasscodeVerifyOutcome
 import com.omnichat.app.data.repository.OmniChatRepository
+import com.omnichat.app.integration.telegram.ActiveStoryChatItem
+import com.omnichat.app.integration.telegram.CallLogItem
 import com.omnichat.app.integration.telegram.ChatMemberItem
 import com.omnichat.app.integration.telegram.ChatProfileDetails
 import com.omnichat.app.integration.telegram.DownloadedDeviceFile
 import com.omnichat.app.integration.telegram.ForumTopicItem
+import com.omnichat.app.integration.telegram.GifChoiceItem
 import com.omnichat.app.integration.telegram.MessageViewerItem
 import com.omnichat.app.integration.telegram.MyTelegramProfile
 import com.omnichat.app.integration.telegram.NewChatSearchResult
+import com.omnichat.app.integration.telegram.StickerPackItem
+import com.omnichat.app.integration.telegram.StorySlideData
 import com.omnichat.app.integration.telegram.TelegramChatFolder
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
@@ -275,6 +282,25 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val recentSearchQueries: StateFlow<List<String>> = repository.recentSearchQueries
+    val vipConversationIds: StateFlow<Set<String>> = repository.vipConversationIds
+    val perChatWallpapers: StateFlow<Map<String, LumaChatWallpaper>> = repository.perChatWallpapers
+    val macros = repository.macros
+    val activeStoryChats: StateFlow<List<ActiveStoryChatItem>> = telegramManager.activeStoryChats
+    val contactsList: StateFlow<List<ContactEntity>> = repository
+        .observeContacts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _stickerPacks = MutableStateFlow<List<StickerPackItem>>(emptyList())
+    val stickerPacks: StateFlow<List<StickerPackItem>> = _stickerPacks
+
+    private val _savedGifs = MutableStateFlow<List<GifChoiceItem>>(emptyList())
+    val savedGifs: StateFlow<List<GifChoiceItem>> = _savedGifs
+
+    private val _callHistory = MutableStateFlow<List<CallLogItem>>(emptyList())
+    val callHistory: StateFlow<List<CallLogItem>> = _callHistory
+
+    private val _activeStorySlide = MutableStateFlow<StorySlideData?>(null)
+    val activeStorySlide: StateFlow<StorySlideData?> = _activeStorySlide
 
     private val dataBundle = combine(
         repository.observeActiveConversations(),
@@ -341,7 +367,31 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             selectedFilter = effectiveFilter,
             searchQuery = meta.controls.searchQuery,
             activeFolderId = meta.controls.activeFolderId
-        )
+        ).let { list ->
+            val vips = vipConversationIds.value
+            when (meta.customization.activeSpace) {
+                LumaFocusSpace.ALL -> list
+                LumaFocusSpace.WORK -> list.filter {
+                    it.category == ConversationCategory.PERSONAL ||
+                        it.category == ConversationCategory.GROUPS ||
+                        it.unreadMentionCount > 0 ||
+                        vips.contains(it.id)
+                }
+                LumaFocusSpace.STUDY -> list.filter {
+                    it.category == ConversationCategory.WORK ||
+                        it.category == ConversationCategory.GROUPS ||
+                        vips.contains(it.id)
+                }
+                LumaFocusSpace.PERSONAL -> list.filter {
+                    it.category == ConversationCategory.PERSONAL || vips.contains(it.id)
+                }
+                LumaFocusSpace.GAMING -> list.filter {
+                    it.category == ConversationCategory.GROUPS ||
+                        it.category == ConversationCategory.WORK ||
+                        vips.contains(it.id)
+                }
+            }
+        }
         val counts = computeFilterCounts(mainPool)
         val unread = mainPool.sumOf { it.unreadCount }
         val groupsUnread = groupsChannelsPool.sumOf { it.unreadCount }
@@ -732,6 +782,13 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                     notifyUser = true
                 )
             } else if (fileId > 0) {
+                LumaNotificationCenter.updateTransferProgressNotification(
+                    context = appContext,
+                    fileId = fileId,
+                    fileName = resolvedName,
+                    progressPercent = 0,
+                    completed = false
+                )
                 pendingFileActions[fileId] = PendingFileAction.SaveToTelegramFolder(
                     fileName = resolvedName,
                     mimeType = media.mimeType,
@@ -956,6 +1013,15 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                     if (repository.customization.value.saveDownloadsDirectToStorage) {
                         telegramManager.purgeCachedFile(fileId)
                     }
+                    if (notifyUser) {
+                        LumaNotificationCenter.updateTransferProgressNotification(
+                            context = appContext,
+                            fileId = fileId,
+                            fileName = fileName ?: "Telegram Media",
+                            progressPercent = 100,
+                            completed = true
+                        )
+                    }
                 }
                 _deviceDownloads.value = loadDeviceTelegramDownloads(appContext)
                 if (notifyUser) {
@@ -980,7 +1046,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         MessageMediaType.VOICE_NOTE -> "VOICE_${media.fileId}.ogg"
         MessageMediaType.AUDIO -> "AUDIO_${media.fileId}.mp3"
         MessageMediaType.STICKER -> "STICKER_${media.fileId}.webp"
-        MessageMediaType.DOCUMENT, MessageMediaType.NONE -> "FILE_${media.fileId}"
+        MessageMediaType.VIDEO_NOTE -> "VIDNOTE_${media.fileId}.mp4"
+        else -> "FILE_${media.fileId}"
     }
 
     fun toggleVoiceOrAudio(message: ChatMessage) {
@@ -1063,7 +1130,30 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun runUnifiedSearch(query: String) {
         viewModelScope.launch {
-            _unifiedSearchResults.value = repository.searchMessages(query)
+            val local = repository.searchMessages(query)
+            _unifiedSearchResults.value = local
+            val trimmed = query.trim()
+            if (trimmed.length >= 3) {
+                val remote = telegramManager.searchRemoteGlobalMessages(trimmed)
+                if (remote.isNotEmpty()) {
+                    _unifiedSearchResults.value = (local + remote).distinctBy { it.messageId }
+                }
+            }
+        }
+    }
+
+    fun jumpToChatDate(
+        conversationId: String,
+        unixSeconds: Int,
+        onFoundTdMessageId: (Long) -> Unit
+    ) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        viewModelScope.launch {
+            telegramManager.jumpToChatDate(tdChatId, unixSeconds)
+                .onSuccess { msgId -> onFoundTdMessageId(msgId) }
+                .onFailure { err ->
+                    _statusBanner.value = err.message ?: "No messages near selected date"
+                }
         }
     }
 
@@ -1117,6 +1207,163 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     }
     fun recordSearchQuery(query: String) = repository.recordSearchQuery(query)
     fun clearRecentSearchQueries() = repository.clearRecentSearchQueries()
+    fun setActiveSpace(space: LumaFocusSpace) {
+        repository.setActiveSpace(space)
+        _statusBanner.value = "Space switched to ${space.label}"
+    }
+    fun setSwipeActions(left: InboxSwipeAction, right: InboxSwipeAction) =
+        repository.setSwipeActions(left, right)
+    fun setDailyDigestEnabled(enabled: Boolean) {
+        val hour = uiState.value.customization.dailyDigestHour
+        repository.setDailyDigest(enabled, hour)
+        com.omnichat.app.notifications.ReminderScheduler.syncDailyDigestAlarm(appContext, enabled, hour)
+        _statusBanner.value = if (enabled) {
+            "Daily Digest scheduled at ${hour.toString().padStart(2, '0')}:00"
+        } else {
+            "Daily Digest disabled"
+        }
+    }
+    fun toggleVipConversation(conversationId: String) {
+        val added = repository.toggleVipConversation(conversationId)
+        _statusBanner.value = if (added) {
+            "Marked as VIP Priority (bypasses Quiet Hours)"
+        } else {
+            "Removed from VIP Priority"
+        }
+    }
+    fun setPerChatWallpaper(conversationId: String, wallpaper: LumaChatWallpaper?) {
+        repository.setPerChatWallpaper(conversationId, wallpaper)
+        _statusBanner.value = if (wallpaper != null) {
+            "Chat wallpaper set to ${wallpaper.label}"
+        } else {
+            "Using global chat wallpaper"
+        }
+    }
+    fun upsertMacro(trigger: String, expansion: String) {
+        repository.upsertMacro(trigger, expansion)
+        _statusBanner.value = "Text macro saved"
+    }
+    fun deleteMacro(trigger: String) = repository.deleteMacro(trigger)
+    fun updateSavedMemoryMetadata(
+        messageId: String,
+        collectionName: String,
+        tagsCsv: String,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.updateSavedMemoryMetadata(messageId, collectionName, tagsCsv, note)
+            _statusBanner.value = "Saved memory updated"
+        }
+    }
+    fun toggleSavedPin(messageId: String, currentlyPinned: Boolean) {
+        viewModelScope.launch {
+            repository.toggleSavedPin(messageId, currentlyPinned)
+        }
+    }
+
+    fun loadStickersAndGifs() {
+        viewModelScope.launch {
+            val (packs, gifs) = telegramManager.fetchStickersAndGifs()
+            _stickerPacks.value = packs
+            _savedGifs.value = gifs
+        }
+    }
+
+    fun sendSticker(conversation: ConversationItem, fileId: Int, emoji: String) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendSticker(tdChatId, fileId, emoji)
+                .onFailure { _statusBanner.value = it.message ?: "Unable to send sticker" }
+        }
+    }
+
+    fun sendGif(conversation: ConversationItem, fileId: Int) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendGifAnimation(tdChatId, fileId)
+                .onFailure { _statusBanner.value = it.message ?: "Unable to send GIF" }
+        }
+    }
+
+    fun sendLocation(conversation: ConversationItem, latitude: Double, longitude: Double) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendLocation(tdChatId, latitude, longitude)
+                .onSuccess { _statusBanner.value = "Location shared" }
+                .onFailure { _statusBanner.value = it.message ?: "Unable to share location" }
+        }
+    }
+
+    fun sendContact(conversation: ConversationItem, fullName: String, phone: String) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendContact(tdChatId, fullName, phone)
+                .onSuccess { _statusBanner.value = "Contact shared" }
+                .onFailure { _statusBanner.value = it.message ?: "Unable to share contact" }
+        }
+    }
+
+    fun sendEditedPhoto(conversation: ConversationItem, localFilePath: String, caption: String, selfDestructSecs: Int) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            telegramManager.sendTelegramAttachment(
+                tdChatId = tdChatId,
+                localFilePath = localFilePath,
+                isPhoto = true,
+                caption = caption,
+                selfDestructSecs = selfDestructSecs
+            ).onFailure { _statusBanner.value = it.message ?: "Photo upload failed" }
+        }
+    }
+
+    fun triggerBotCallback(conversation: ConversationItem, message: ChatMessage, callbackData: String) {
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        val tdMsgId = TelegramMapper.extractMessageId(message.id) ?: return
+        viewModelScope.launch {
+            telegramManager.triggerBotCallback(tdChatId, tdMsgId, callbackData)
+                .onSuccess { feedback ->
+                    if (!feedback.isNullOrBlank()) _statusBanner.value = feedback
+                }
+                .onFailure { _statusBanner.value = it.message ?: "Bot action failed" }
+        }
+    }
+
+    fun transcribeVoiceMessage(conversationId: String, message: ChatMessage) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        val tdMsgId = TelegramMapper.extractMessageId(message.id) ?: return
+        viewModelScope.launch {
+            telegramManager.recognizeVoiceSpeech(tdChatId, tdMsgId)
+                .onSuccess { _statusBanner.value = "Voice transcription requested" }
+                .onFailure { _statusBanner.value = it.message ?: "Voice transcription unavailable for this message" }
+        }
+    }
+
+    fun refreshContactsAndCalls() {
+        viewModelScope.launch {
+            telegramManager.syncTelegramContacts()
+            _callHistory.value = telegramManager.fetchCallHistory()
+        }
+    }
+
+    fun openContactChat(contact: ContactEntity, onOpened: (String) -> Unit) {
+        val tdUserId = contact.id.removePrefix("tg_user_").toLongOrNull() ?: return
+        viewModelScope.launch {
+            telegramManager.openOrCreatePrivateChat(tdUserId)
+                .onSuccess { onOpened(it) }
+                .onFailure { _statusBanner.value = it.message ?: "Unable to open contact chat" }
+        }
+    }
+
+    fun openStory(storyChat: ActiveStoryChatItem, index: Int = 0) {
+        val sid = storyChat.storyIds.getOrNull(index) ?: return
+        viewModelScope.launch {
+            _activeStorySlide.value = telegramManager.loadStorySlide(storyChat.chatId, sid, storyChat.chatTitle)
+        }
+    }
+
+    fun closeStoryViewer() {
+        _activeStorySlide.value = null
+    }
     fun setInAppNotificationSound(enabled: Boolean) = repository.setInAppNotificationSound(enabled)
     fun setInAppTone(tone: LumaInAppTone) {
         repository.setInAppTone(tone)

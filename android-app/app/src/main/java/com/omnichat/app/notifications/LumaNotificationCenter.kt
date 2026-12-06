@@ -54,10 +54,12 @@ object LumaNotificationCenter {
     const val ACTION_INLINE_REPLY = "com.omnichat.app.ACTION_INLINE_REPLY"
     const val ACTION_MARK_READ = "com.omnichat.app.ACTION_MARK_READ"
     const val ACTION_MUTE_CHAT = "com.omnichat.app.ACTION_MUTE_CHAT"
+    const val ACTION_SNOOZE_1H = "com.omnichat.app.ACTION_SNOOZE_1H"
 
     private const val CHANNEL_PERSONAL = "luma_personal_chats"
     private const val CHANNEL_GROUPS = "luma_group_chats"
     private const val CHANNEL_CHANNELS = "luma_channels"
+    private const val CHANNEL_TRANSFERS = "luma_file_transfers"
     private const val GROUP_KEY_MESSAGES = "luma_messages_group"
     private const val SUMMARY_NOTIFICATION_ID = 94001
     private const val MAX_STACKED_MESSAGES = 6
@@ -94,6 +96,14 @@ object LumaNotificationCenter {
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
                     description = "Channel broadcasts"
+                },
+                NotificationChannel(
+                    CHANNEL_TRANSFERS,
+                    "Downloads & Exports",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "File download & export progress"
+                    setShowBadge(false)
                 }
             )
             channels.forEach { manager.createNotificationChannel(it) }
@@ -357,25 +367,47 @@ object LumaNotificationCenter {
                 ).build()
             )
 
-            val muteIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
-                action = ACTION_MUTE_CHAT
+            val snoozeIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
+                action = ACTION_SNOOZE_1H
                 putExtra(EXTRA_OPEN_CONVERSATION_ID, conversationId)
                 putExtra(EXTRA_TD_CHAT_ID, tdChatId)
                 putExtra(EXTRA_TITLE, title)
             }
-            val mutePendingIntent = PendingIntent.getBroadcast(
+            val snoozePendingIntent = PendingIntent.getBroadcast(
                 context,
-                requestCodeBase + 3,
-                muteIntent,
+                requestCodeBase + 4,
+                snoozeIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(
                 NotificationCompat.Action.Builder(
-                    android.R.drawable.ic_lock_silent_mode,
-                    "Mute",
-                    mutePendingIntent
+                    android.R.drawable.ic_menu_recent_history,
+                    "Snooze 1h",
+                    snoozePendingIntent
                 ).build()
             )
+
+            if (category == ConversationCategory.WORK) {
+                val muteIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
+                    action = ACTION_MUTE_CHAT
+                    putExtra(EXTRA_OPEN_CONVERSATION_ID, conversationId)
+                    putExtra(EXTRA_TD_CHAT_ID, tdChatId)
+                    putExtra(EXTRA_TITLE, title)
+                }
+                val mutePendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    requestCodeBase + 3,
+                    muteIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_lock_silent_mode,
+                        "Mute",
+                        mutePendingIntent
+                    ).build()
+                )
+            }
         }
 
         val notifId = conversationId.hashCode()
@@ -473,6 +505,36 @@ object LumaNotificationCenter {
             if (activeSummaryEntries.size < 2) {
                 manager.cancel(SUMMARY_NOTIFICATION_ID)
             }
+        }
+    }
+
+    fun updateTransferProgressNotification(
+        context: Context,
+        fileId: Int,
+        fileName: String,
+        progressPercent: Int,
+        completed: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        ensureChannels(context)
+        val notifId = 950000 + (fileId and 0x0FFFF)
+        val label = fileName.ifBlank { "Telegram Media" }
+        val builder = NotificationCompat.Builder(context, CHANNEL_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_omnichat_notification)
+            .setContentTitle(if (completed) "Saved: $label" else "Downloading $label")
+            .setContentText(if (completed) "Saved to Downloads/Telegram" else "$progressPercent%")
+            .setSilent(true)
+            .setAutoCancel(completed)
+            .setOngoing(!completed)
+        if (!completed) {
+            builder.setProgress(100, progressPercent.coerceIn(0, 100), progressPercent <= 0)
+        }
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
         }
     }
 

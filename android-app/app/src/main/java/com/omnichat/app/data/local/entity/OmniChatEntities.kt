@@ -91,7 +91,8 @@ data class MessageEntity(
     val mediaAlbumId: Long = 0L,
     val textEntitiesJson: String? = null,
     val pollJson: String? = null,
-    val replyThreadCount: Int = 0
+    val replyThreadCount: Int = 0,
+    val botButtonsJson: String? = null
 )
 
 /**
@@ -140,7 +141,11 @@ data class SavedMessageEntity(
     val contactName: String,
     val platformName: String,
     val messageText: String,
-    val savedAtMillis: Long
+    val savedAtMillis: Long,
+    val collectionName: String = "General",
+    val tagsCsv: String = "",
+    val note: String = "",
+    val isPinned: Boolean = false
 )
 
 /**

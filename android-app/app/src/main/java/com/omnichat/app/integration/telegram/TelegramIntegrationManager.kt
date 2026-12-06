@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.omnichat.app.LumaApplication
+import com.omnichat.app.data.local.entity.ContactEntity
 import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.data.repository.TelegramChatUpsertEntry
@@ -114,6 +115,9 @@ class TelegramIntegrationManager(
 
     private val _chatFolders = MutableStateFlow<List<TelegramChatFolder>>(emptyList())
     val chatFolders: StateFlow<List<TelegramChatFolder>> = _chatFolders.asStateFlow()
+
+    private val _activeStoryChats = MutableStateFlow<List<ActiveStoryChatItem>>(emptyList())
+    val activeStoryChats: StateFlow<List<ActiveStoryChatItem>> = _activeStoryChats.asStateFlow()
 
     private val userIdToChatIds = ConcurrentHashMap<Long, MutableSet<Long>>()
     private val chatActionExpiryJobs = ConcurrentHashMap<Long, Job>()
@@ -318,6 +322,37 @@ class TelegramIntegrationManager(
                 _chatFolders.value = folders
                 if (folders.isNotEmpty()) {
                     scope.launch { preloadFolderChats(tdClient, folders) }
+                }
+            }
+            is TdApi.UpdateChatActiveStories -> {
+                val active = update.activeStories
+                val storyIds = active.stories?.map { it.storyId }.orEmpty()
+                scope.launch {
+                    if (storyIds.isEmpty()) {
+                        _activeStoryChats.update { list -> list.filterNot { it.chatId == active.chatId } }
+                    } else {
+                        val chat = runCatching { tdClient.send(TdApi.GetChat(active.chatId)) }.getOrNull()
+                        val title = chat?.title?.takeIf { it.isNotBlank() } ?: "Story"
+                        val smallPhoto = chat?.photo?.small
+                        val avatarPath = TelegramMapper.completedPathOf(smallPhoto)
+                        if (smallPhoto != null && avatarPath == null && smallPhoto.id > 0) {
+                            requestFileDownload(smallPhoto.id, priority = 14)
+                        }
+                        val unreadStories = active.stories?.count { it.storyId > active.maxReadStoryId } ?: storyIds.size
+                        val item = ActiveStoryChatItem(
+                            chatId = active.chatId,
+                            chatTitle = title,
+                            avatarInitials = buildAvatarInitials(title),
+                            avatarLocalPath = avatarPath,
+                            unreadCount = unreadStories,
+                            storyIds = storyIds
+                        )
+                        _activeStoryChats.update { list ->
+                            (list.filterNot { it.chatId == active.chatId } + item)
+                                .sortedByDescending { it.unreadCount }
+                                .take(20)
+                        }
+                    }
                 }
             }
             is TdApi.UpdateMessageIsPinned -> {
@@ -776,6 +811,10 @@ class TelegramIntegrationManager(
                     }
                 }
                 fetchedChats.take(60).forEach { enqueueChatAvatarPrefetch(it) }
+                scope.launch {
+                    runCatching { activeClient.send(TdApi.LoadActiveStories(TdApi.StoryListMain())) }
+                    syncTelegramContacts()
+                }
                 _state.update { it.copy(isBusy = false) }
             } catch (e: Exception) {
                 Log.w(TAG, "syncMainChats failed", e)
@@ -1255,7 +1294,8 @@ class TelegramIntegrationManager(
         tdChatId: Long,
         localFilePath: String,
         isPhoto: Boolean,
-        caption: String = ""
+        caption: String = "",
+        selfDestructSecs: Int = 0
     ): Result<Unit> {
         val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
         if (_state.value.authStep !is TelegramAuthStep.Ready) {
@@ -1269,12 +1309,17 @@ class TelegramIntegrationManager(
         return try {
             val formattedCaption = TdApi.FormattedText(caption.trim(), emptyArray())
             val inputFile = TdApi.InputFileLocal(file.absolutePath)
+            val destruct = if (isPhoto && selfDestructSecs > 0) {
+                TdApi.MessageSelfDestructTypeTimer(selfDestructSecs)
+            } else {
+                null
+            }
             val content: TdApi.InputMessageContent = if (isPhoto) {
                 TdApi.InputMessagePhoto(
                     TdApi.InputPhoto(inputFile, null, null, null, 0, 0),
                     formattedCaption,
                     false,
-                    null,
+                    destruct,
                     false
                 )
             } else {
@@ -1860,6 +1905,47 @@ class TelegramIntegrationManager(
         }.getOrDefault(emptyList())
     }
 
+    suspend fun jumpToChatDate(tdChatId: Long, unixSeconds: Int): Result<Long> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val anchor = activeClient.send(TdApi.GetChatMessageByDate(tdChatId, unixSeconds))
+            val nearby = activeClient.send(TdApi.GetChatHistory(tdChatId, anchor.id, -12, 30, false))
+            val msgs = (nearby.messages?.toList().orEmpty() + anchor).distinctBy { it.id }
+            val lastRead = lastReadOutboxByChat[tdChatId] ?: 0L
+            val profiles = resolveGroupSenderProfiles(activeClient, tdChatId, msgs)
+            repository.upsertTelegramMessages(msgs, lastRead, profiles)
+            anchor.id
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun searchRemoteGlobalMessages(query: String, limit: Int = 25): List<com.omnichat.app.data.local.dao.MessageSearchHit> {
+        val activeClient = client ?: return emptyList()
+        val trimmed = query.trim()
+        if (trimmed.length < 3) return emptyList()
+        return runCatching {
+            val found = activeClient.send(
+                TdApi.SearchMessages(null, trimmed, "", limit, null, null, 0, 0)
+            )
+            val msgs = found.messages?.toList().orEmpty()
+            msgs.mapNotNull { msg ->
+                val convId = TelegramMapper.conversationIdFor(msg.chatId)
+                if (repository.isConversationHidden(convId)) return@mapNotNull null
+                val chatTitle = runCatching { activeClient.send(TdApi.GetChat(msg.chatId)).title }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: "Telegram"
+                com.omnichat.app.data.local.dao.MessageSearchHit(
+                    messageId = TelegramMapper.messageIdFor(msg.chatId, msg.id),
+                    conversationId = convId,
+                    contactName = chatTitle,
+                    platformName = "TELEGRAM",
+                    text = TelegramMapper.extractMessagePreview(msg.content),
+                    timestampLabel = LumaTimeFormatter.formatTimestamp(msg.date.toLong() * 1000L),
+                    originName = "REMOTE_CLOUD",
+                    mediaTypeName = TelegramMapper.extractMediaInfo(msg.content)?.type?.name ?: "NONE"
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun searchContactsAndPublicChats(query: String): List<NewChatSearchResult> {
         val activeClient = client ?: return emptyList()
         val trimmed = query.trim().removePrefix("@")
@@ -1965,7 +2051,8 @@ class TelegramIntegrationManager(
             isAppInForeground = LumaApplication.isAppInForeground,
             isActiveOpenChat = activeOpenChatId == msg.chatId,
             containsMention = msg.containsUnreadMention,
-            currentHour24 = currentHour
+            currentHour24 = currentHour,
+            isVipConversation = repository.isVipConversation(convId)
         )
 
         if (!decision.shouldNotify) {
@@ -2400,6 +2487,222 @@ class TelegramIntegrationManager(
         errorsJob = null
         client?.close()
         client = null
+    }
+
+    suspend fun fetchStickersAndGifs(): Pair<List<StickerPackItem>, List<GifChoiceItem>> {
+        val activeClient = client ?: return emptyList<StickerPackItem>() to emptyList()
+        val packs = runCatching {
+            val sets = activeClient.send(TdApi.GetInstalledStickerSets(TdApi.StickerTypeRegular()))
+            sets.sets?.take(4)?.mapNotNull { info ->
+                val full = runCatching { activeClient.send(TdApi.GetStickerSet(info.id)) }.getOrNull()
+                    ?: return@mapNotNull null
+                val choices = full.stickers.orEmpty().take(24).mapNotNull { st ->
+                    val targetFile = st.thumbnail?.file ?: st.sticker ?: return@mapNotNull null
+                    val sendFile = st.sticker ?: targetFile
+                    val localPath = TelegramMapper.completedPathOf(targetFile)
+                    if (localPath == null && targetFile.id > 0) {
+                        requestFileDownload(targetFile.id, priority = 16)
+                    }
+                    StickerChoiceItem(
+                        fileId = sendFile.id,
+                        emoji = st.emoji.orEmpty(),
+                        localPath = localPath
+                    )
+                }
+                if (choices.isEmpty()) null
+                else StickerPackItem(setId = full.id, title = full.title ?: info.title ?: "Stickers", stickers = choices)
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+
+        val gifs = runCatching {
+            val anims = activeClient.send(TdApi.GetSavedAnimations())
+            anims.animations?.take(24)?.mapNotNull { anim ->
+                val file = anim.animation ?: return@mapNotNull null
+                val thumb = anim.thumbnail?.file
+                val prevPath = TelegramMapper.completedPathOf(thumb) ?: TelegramMapper.completedPathOf(file)
+                if (prevPath == null && (thumb?.id ?: 0) > 0) {
+                    requestFileDownload(thumb!!.id, priority = 14)
+                }
+                GifChoiceItem(
+                    fileId = file.id,
+                    localPath = TelegramMapper.completedPathOf(file),
+                    previewPath = prevPath
+                )
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+
+        return packs to gifs
+    }
+
+    suspend fun sendSticker(tdChatId: Long, fileId: Int, emoji: String): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val content = TdApi.InputMessageSticker(
+                TdApi.InputSticker(TdApi.InputFileId(fileId), null, 512, 512),
+                emoji
+            )
+            val sent = activeClient.send(TdApi.SendMessage(tdChatId, null, null, null, null, content))
+            repository.upsertTelegramMessages(listOf(sent), lastReadOutboxByChat[tdChatId] ?: 0L)
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun sendGifAnimation(tdChatId: Long, fileId: Int): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val content = TdApi.InputMessageAnimation(
+                TdApi.InputAnimation(TdApi.InputFileId(fileId), null, null, 0, 0, 0),
+                null,
+                false,
+                false
+            )
+            val sent = activeClient.send(TdApi.SendMessage(tdChatId, null, null, null, null, content))
+            repository.upsertTelegramMessages(listOf(sent), lastReadOutboxByChat[tdChatId] ?: 0L)
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun sendLocation(tdChatId: Long, latitude: Double, longitude: Double): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val content = TdApi.InputMessageLocation(TdApi.Location(latitude, longitude, 25.0))
+            val sent = activeClient.send(TdApi.SendMessage(tdChatId, null, null, null, null, content))
+            repository.upsertTelegramMessages(listOf(sent), lastReadOutboxByChat[tdChatId] ?: 0L)
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun sendContact(tdChatId: Long, fullName: String, phoneNumber: String): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val clean = fullName.trim().ifBlank { phoneNumber }
+            val content = TdApi.InputMessageContact(TdApi.Contact(phoneNumber.trim(), clean, "", "", 0L))
+            val sent = activeClient.send(TdApi.SendMessage(tdChatId, null, null, null, null, content))
+            repository.upsertTelegramMessages(listOf(sent), lastReadOutboxByChat[tdChatId] ?: 0L)
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun triggerBotCallback(tdChatId: Long, tdMessageId: Long, callbackData: String): Result<String?> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            val ans = activeClient.send(
+                TdApi.GetCallbackQueryAnswer(
+                    tdChatId,
+                    tdMessageId,
+                    TdApi.CallbackQueryPayloadData(callbackData.toByteArray(Charsets.UTF_8))
+                )
+            )
+            ans.text?.takeIf { it.isNotBlank() } ?: ans.url?.takeIf { it.isNotBlank() }
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun recognizeVoiceSpeech(tdChatId: Long, tdMessageId: Long): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.RecognizeSpeech(tdChatId, tdMessageId))
+            Unit
+        }.recoverCatching { throw Exception(TelegramMapper.formatTelegramError(it), it) }
+    }
+
+    suspend fun syncTelegramContacts() {
+        val activeClient = client ?: return
+        if (_state.value.authStep !is TelegramAuthStep.Ready) return
+        runCatching {
+            val usersRes = activeClient.send(TdApi.GetContacts())
+            val ids = usersRes.userIds?.toList().orEmpty().take(120)
+            if (ids.isEmpty()) return@runCatching
+            val contacts = ArrayList<ContactEntity>(ids.size)
+            ids.chunked(15).forEach { chunk ->
+                val fetched = coroutineScope {
+                    chunk.map { uid -> async { runCatching { activeClient.send(TdApi.GetUser(uid)) }.getOrNull() } }
+                        .awaitAll()
+                        .filterNotNull()
+                }
+                fetched.forEach { u ->
+                    val name = listOfNotNull(u.firstName?.takeIf { it.isNotBlank() }, u.lastName?.takeIf { it.isNotBlank() })
+                        .joinToString(" ")
+                        .ifBlank { u.usernames?.activeUsernames?.firstOrNull()?.let { "@$it" } ?: "User ${u.id}" }
+                    val handle = u.usernames?.activeUsernames?.firstOrNull()?.let { "@$it" }
+                        ?: u.phoneNumber?.takeIf { it.isNotBlank() }
+                        ?: u.id.toString()
+                    val notes = TelegramMapper.formatUserStatusLabel(u.status) ?: ""
+                    contacts.add(
+                        ContactEntity(
+                            id = "tg_user_${u.id}",
+                            displayName = name,
+                            platformName = "TELEGRAM",
+                            handleOrIdentifier = handle,
+                            notes = notes
+                        )
+                    )
+                }
+            }
+            if (contacts.isNotEmpty()) {
+                repository.upsertContacts(contacts)
+            }
+        }
+    }
+
+    suspend fun fetchCallHistory(): List<CallLogItem> {
+        val activeClient = client ?: return emptyList()
+        return runCatching {
+            val found = activeClient.send(TdApi.SearchCallMessages("", 40, false))
+            found.messages?.toList().orEmpty().mapNotNull { msg ->
+                val call = msg.content as? TdApi.MessageCall ?: return@mapNotNull null
+                val title = runCatching { activeClient.send(TdApi.GetChat(msg.chatId)).title }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: "Telegram Call"
+                val missed = call.discardReason is TdApi.CallDiscardReasonMissed ||
+                    call.discardReason is TdApi.CallDiscardReasonDeclined
+                CallLogItem(
+                    messageId = TelegramMapper.messageIdFor(msg.chatId, msg.id),
+                    conversationId = TelegramMapper.conversationIdFor(msg.chatId),
+                    contactName = title,
+                    timestampLabel = LumaTimeFormatter.formatTimestamp(msg.date.toLong() * 1000L),
+                    isOutgoing = msg.isOutgoing,
+                    isVideo = call.isVideo,
+                    isMissed = missed,
+                    durationSecs = call.duration.coerceAtLeast(0)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun loadStorySlide(chatId: Long, storyId: Int, posterTitle: String): StorySlideData? {
+        val activeClient = client ?: return null
+        return runCatching {
+            val story = activeClient.send(TdApi.GetStory(chatId, storyId, false))
+            runCatching { activeClient.send(TdApi.OpenStory(chatId, storyId)) }
+            var isVideo = false
+            var fileId = 0
+            var path: String? = null
+            when (val c = story.content) {
+                is TdApi.StoryContentPhoto -> {
+                    val best = c.photo?.sizes?.lastOrNull()?.photo
+                    fileId = best?.id ?: 0
+                    path = TelegramMapper.completedPathOf(best)
+                }
+                is TdApi.StoryContentVideo -> {
+                    isVideo = true
+                    val vid = c.video?.video
+                    fileId = vid?.id ?: 0
+                    path = TelegramMapper.completedPathOf(vid)
+                }
+            }
+            if (path == null && fileId > 0) {
+                requestFileDownload(fileId, priority = 28, forceEvenIfCached = true)
+            }
+            StorySlideData(
+                chatId = chatId,
+                storyId = storyId,
+                posterTitle = posterTitle,
+                caption = story.caption?.text.orEmpty(),
+                timestampLabel = LumaTimeFormatter.formatTimestamp(story.date.toLong() * 1000L),
+                isVideo = isVideo,
+                mediaFileId = fileId,
+                mediaLocalPath = path
+            )
+        }.getOrNull()
     }
 
     companion object {

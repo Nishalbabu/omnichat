@@ -10,6 +10,7 @@ import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageDeliveryStatus
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.chat.decodeBotButtonRows
 import com.omnichat.app.ui.chat.decodePollData
 import com.omnichat.app.ui.chat.decodeReactions
 import com.omnichat.app.ui.chat.decodeTextEntities
@@ -140,7 +141,8 @@ fun MessageEntity.toUiModel(): ChatMessage {
         mediaAlbumId = mediaAlbumId,
         textEntities = decodeTextEntities(textEntitiesJson),
         pollData = decodePollData(pollJson),
-        replyThreadCount = replyThreadCount
+        replyThreadCount = replyThreadCount,
+        botButtonRows = decodeBotButtonRows(botButtonsJson)
     )
 }
 
@@ -175,7 +177,8 @@ fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     mediaAlbumId = mediaAlbumId,
     textEntitiesJson = encodeTextEntities(textEntities),
     pollJson = encodePollData(pollData),
-    replyThreadCount = replyThreadCount
+    replyThreadCount = replyThreadCount,
+    botButtonsJson = com.omnichat.app.ui.chat.encodeBotButtonRows(botButtonRows)
 )
 
 /**

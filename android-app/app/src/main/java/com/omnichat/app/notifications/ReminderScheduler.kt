@@ -60,6 +60,35 @@ object ReminderScheduler {
         alarmManager.cancel(pendingIntent)
     }
 
+    fun syncDailyDigestAlarm(context: Context, enabled: Boolean, hour24: Int = 20) {
+        val appCtx = context.applicationContext
+        val alarmManager = appCtx.getSystemService(AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(
+            appCtx,
+            94097,
+            Intent(appCtx, DailyDigestReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(pi)
+        if (!enabled) return
+
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, hour24.coerceIn(0, 23))
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) {
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        alarmManager.setInexactRepeating(
+            AlarmManager.RTC_WAKEUP,
+            cal.timeInMillis,
+            AlarmManager.INTERVAL_DAY,
+            pi
+        )
+    }
+
     private fun buildPendingIntent(
         context: Context,
         reminderId: String,

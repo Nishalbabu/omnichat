@@ -64,9 +64,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -181,11 +183,16 @@ fun ChatTopBar(
     presenceOrTypingLabel: String? = null,
     isGhostMode: Boolean = false,
     isChatMuted: Boolean = false,
+    isVip: Boolean = false,
     onBackClick: () -> Unit,
     onAvatarClick: (() -> Unit)? = null,
     onSearchInChatClick: (() -> Unit)? = null,
     onToggleFiltersClick: (() -> Unit)? = null,
     onToggleMuteClick: (() -> Unit)? = null,
+    onToggleVipClick: (() -> Unit)? = null,
+    onSummarizeChatClick: (() -> Unit)? = null,
+    onExportChatClick: (() -> Unit)? = null,
+    onWallpaperMenuClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onScheduleReminderClick: () -> Unit,
     onAutoDeleteMenuClick: (() -> Unit)? = null,
@@ -373,6 +380,41 @@ fun ChatTopBar(
                             label = "Filter by Type",
                             subtitle = "View Media, Files, Links, or Polls",
                             onClick = onToggleFiltersClick
+                        )
+                    )
+                }
+                if (onSummarizeChatClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Summarize & Extract Tasks",
+                            subtitle = "On-device thread highlights & deadlines",
+                            onClick = onSummarizeChatClick
+                        )
+                    )
+                }
+                if (onExportChatClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Export Chat (Markdown)",
+                            onClick = onExportChatClick
+                        )
+                    )
+                }
+                if (onWallpaperMenuClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Chat Wallpaper",
+                            subtitle = "Set custom wallpaper for this thread",
+                            onClick = onWallpaperMenuClick
+                        )
+                    )
+                }
+                if (onToggleVipClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = if (isVip) "Remove VIP Priority" else "Mark VIP Priority",
+                            subtitle = "Bypass Quiet Hours & mutes",
+                            onClick = onToggleVipClick
                         )
                     )
                 }
@@ -583,6 +625,8 @@ fun MessageBubble(
     onVotePollClick: ((IntArray) -> Unit)? = null,
     onCommentsClick: (() -> Unit)? = null,
     translatedText: String? = null,
+    onBotButtonClick: ((BotInlineButton) -> Unit)? = null,
+    onTranscribeVoice: (() -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
@@ -924,6 +968,7 @@ fun MessageBubble(
                                 onVoiceToggle = { onVoiceToggle?.invoke(message) },
                                 onSeekVoice = onSeekVoice,
                                 onCycleVoiceSpeed = onCycleVoiceSpeed,
+                                onTranscribeVoice = onTranscribeVoice,
                                 onRequestDownload = { fileId -> onRequestDownload?.invoke(fileId) }
                             )
                             if (message.text.isNotBlank() || message.pollData != null) {
@@ -1004,6 +1049,41 @@ fun MessageBubble(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = textColor
                                     )
+                                }
+                            }
+                        }
+                    }
+                    if (message.botButtonRows.isNotEmpty() && onBotButtonClick != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            message.botButtonRows.forEach { btnRow ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    btnRow.forEach { btn ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (message.isOutgoing) {
+                                                Color.White.copy(alpha = 0.2f)
+                                            } else {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .springClickable { onBotButtonClick(btn) }
+                                        ) {
+                                            Text(
+                                                text = btn.text,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1324,6 +1404,7 @@ private fun MessageMediaContent(
     onVoiceToggle: () -> Unit,
     onSeekVoice: ((Float) -> Unit)? = null,
     onCycleVoiceSpeed: (() -> Unit)? = null,
+    onTranscribeVoice: (() -> Unit)? = null,
     onRequestDownload: (Int) -> Unit
 ) {
     val fullPath = fullLive?.takeIf { it.isCompleted }?.localPath
@@ -1652,6 +1733,24 @@ private fun MessageMediaContent(
                                 )
                             }
                         }
+                        if (media.type == MessageMediaType.VOICE_NOTE &&
+                            onTranscribeVoice != null &&
+                            !message.text.contains("Transcript:")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (message.isOutgoing) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                                modifier = Modifier.springClickable(pressedScale = 0.90f, onClick = onTranscribeVoice)
+                            ) {
+                                Text(
+                                    text = "Aa",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1930,6 +2029,149 @@ private fun MessageMediaContent(
                                     .clip(RoundedCornerShape(2.dp)),
                                 color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary,
                                 trackColor = if (message.isOutgoing) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        MessageMediaType.VIDEO_NOTE -> {
+            val thumbBitmap = rememberTelegramBitmap(previewPath, maxDimPx = 360)
+            Surface(
+                modifier = Modifier
+                    .size(148.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (fullPath != null) onDocumentClick() else onRequestDownload(media.fileId)
+                    },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (thumbBitmap != null) {
+                        Image(
+                            bitmap = thumbBitmap,
+                            contentDescription = "Circular video message",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play video message",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        MessageMediaType.LOCATION -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (message.isOutgoing) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .springClickable {
+                        val geoUri = media.mimeType?.takeIf { it.startsWith("geo:") }
+                            ?: "geo:0,0?q=${media.fileName.orEmpty()}"
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(geoUri))
+                            )
+                        }
+                    }
+            ) {
+                Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Shared Location",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textColor
+                    )
+                    Text(
+                        text = "${media.fileName.orEmpty()} · Tap to open in Maps",
+                        fontSize = 12.sp,
+                        color = metaColor
+                    )
+                }
+            }
+        }
+
+        MessageMediaType.CONTACT -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (message.isOutgoing) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .springClickable {
+                        val phone = media.mimeType?.takeIf { it.isNotBlank() } ?: return@springClickable
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+                            )
+                        }
+                    }
+            ) {
+                Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = media.fileName ?: "Shared Contact",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textColor
+                    )
+                    if (!media.mimeType.isNullOrBlank()) {
+                        Text(
+                            text = "${media.mimeType} · Tap to call",
+                            fontSize = 12.sp,
+                            color = metaColor
+                        )
+                    }
+                }
+            }
+        }
+
+        MessageMediaType.CALL -> {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (message.isOutgoing) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Phone,
+                        contentDescription = null,
+                        tint = textColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column {
+                        Text(
+                            text = media.fileName ?: "Call",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textColor
+                        )
+                        if (media.durationSecs > 0) {
+                            Text(
+                                text = formatMediaDuration(media.durationSecs),
+                                fontSize = 11.5.sp,
+                                color = metaColor
                             )
                         }
                     }
@@ -2600,6 +2842,7 @@ fun InChatSearchBar(
     onQueryChange: (String) -> Unit,
     onPrevMatch: () -> Unit,
     onNextMatch: () -> Unit,
+    onDateJumpClick: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -2652,6 +2895,11 @@ fun InChatSearchBar(
                     }
                     IconButton(onClick = onNextMatch, enabled = matchCount > 0, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                if (onDateJumpClick != null) {
+                    IconButton(onClick = onDateJumpClick, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.DateRange, contentDescription = "Jump to date", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     }
                 }
                 IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {

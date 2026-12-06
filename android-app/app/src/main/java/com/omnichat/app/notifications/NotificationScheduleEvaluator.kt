@@ -40,13 +40,15 @@ object NotificationScheduleEvaluator {
         isAppInForeground: Boolean,
         isActiveOpenChat: Boolean,
         containsMention: Boolean,
-        currentHour24: Int
+        currentHour24: Int,
+        isVipConversation: Boolean = false
     ): NotificationAlertDecision {
-        val inQuietHours = customization.quietHoursEnabled &&
+        val inQuietHours = !isVipConversation &&
+            customization.quietHoursEnabled &&
             isWithinQuietHours(currentHour24, customization.quietHoursStartHour, customization.quietHoursEndHour)
         val hidePreview = !customization.notifyShowPreview
 
-        if (!isCategoryEnabled(category, customization)) {
+        if (!isVipConversation && !isCategoryEnabled(category, customization)) {
             return NotificationAlertDecision(
                 shouldNotify = false,
                 shouldPlayInAppTone = false,
@@ -60,8 +62,8 @@ object NotificationScheduleEvaluator {
             val playTone = !isActiveOpenChat &&
                 customization.inAppNotificationSound &&
                 !inQuietHours &&
-                (!isChatMuted || containsMention) &&
-                (category != ConversationCategory.GROUPS || !customization.notifyMentionsOnlyForGroups || containsMention)
+                (isVipConversation || !isChatMuted || containsMention) &&
+                (isVipConversation || category != ConversationCategory.GROUPS || !customization.notifyMentionsOnlyForGroups || containsMention)
             return NotificationAlertDecision(
                 shouldNotify = false,
                 shouldPlayInAppTone = playTone,
@@ -71,7 +73,7 @@ object NotificationScheduleEvaluator {
             )
         }
 
-        if (isChatMuted && !containsMention) {
+        if (!isVipConversation && isChatMuted && !containsMention) {
             return NotificationAlertDecision(
                 shouldNotify = false,
                 shouldPlayInAppTone = false,
@@ -81,7 +83,8 @@ object NotificationScheduleEvaluator {
             )
         }
 
-        if (category == ConversationCategory.GROUPS &&
+        if (!isVipConversation &&
+            category == ConversationCategory.GROUPS &&
             customization.notifyMentionsOnlyForGroups &&
             !containsMention
         ) {
@@ -99,7 +102,11 @@ object NotificationScheduleEvaluator {
             shouldPlayInAppTone = false,
             silent = inQuietHours,
             hidePreviewOnLockscreen = hidePreview,
-            reason = if (containsMention) "mention_alert" else "standard_alert"
+            reason = when {
+                isVipConversation -> "vip_priority"
+                containsMention -> "mention_alert"
+                else -> "standard_alert"
+            }
         )
     }
 

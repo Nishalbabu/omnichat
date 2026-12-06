@@ -40,9 +40,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import com.omnichat.app.data.preferences.AppPreferences
+import com.omnichat.app.data.preferences.ChatMacro
+import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.integration.telegram.GifChoiceItem
+import com.omnichat.app.integration.telegram.StickerPackItem
+import com.omnichat.app.ui.inbox.CatchUpEngine
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
@@ -171,6 +179,22 @@ fun ChatScreen(
     onPrefetchThumbnails: (List<String>) -> Unit = {},
     isChatMuted: Boolean = false,
     onToggleChatMute: (() -> Unit)? = null,
+    wallpaperOverride: LumaChatWallpaper? = null,
+    isVipConversation: Boolean = false,
+    macros: List<ChatMacro> = emptyList(),
+    onToggleVip: (() -> Unit)? = null,
+    onSelectWallpaperOverride: ((LumaChatWallpaper?) -> Unit)? = null,
+    onJumpToDate: ((Int, (Long) -> Unit) -> Unit)? = null,
+    stickerPacks: List<StickerPackItem> = emptyList(),
+    savedGifs: List<GifChoiceItem> = emptyList(),
+    onLoadStickersAndGifs: () -> Unit = {},
+    onSendSticker: (Int, String) -> Unit = { _, _ -> },
+    onSendGif: (Int) -> Unit = {},
+    onSendLocation: (Double, Double) -> Unit = { _, _ -> },
+    onSendContact: (String, String) -> Unit = { _, _ -> },
+    onSendEditedPhoto: (String, String, Int) -> Unit = { _, _, _ -> },
+    onBotButtonClick: (ChatMessage, BotInlineButton) -> Unit = { _, _ -> },
+    onTranscribeVoice: (ChatMessage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (conversation == null) {
@@ -200,6 +224,11 @@ fun ChatScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var showPollCreatorDialog by remember { mutableStateOf(false) }
     var showAutoDeleteDialog by remember { mutableStateOf(false) }
+    var showThreadSummaryDialog by remember { mutableStateOf(false) }
+    var showWallpaperPickerDialog by remember { mutableStateOf(false) }
+    var showDateJumpSheet by remember { mutableStateOf(false) }
+    var showStickerGifDialog by remember { mutableStateOf(false) }
+    var editingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var activeCommentsMsgId by remember(conversation.id) { mutableStateOf<Long?>(null) }
     var activeViewersMsgId by remember(conversation.id) { mutableStateOf<Long?>(null) }
     var pendingUnreadMentions by remember(conversation.id) { mutableStateOf<List<Long>>(emptyList()) }
@@ -289,7 +318,55 @@ fun ChatScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            onSendAttachment(uri, true)
+            editingPhotoUri = uri
+        }
+    }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val dataUri = result.data?.data ?: return@rememberLauncherForActivityResult
+        runCatching {
+            val cols = arrayOf(
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            context.contentResolver.query(dataUri, cols, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val name = c.getString(0).orEmpty()
+                    val num = c.getString(1).orEmpty()
+                    if (num.isNotBlank()) onSendContact(name, num)
+                }
+            }
+        }
+    }
+
+    val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    val shareDeviceLocation: () -> Unit = {
+        runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val loc = lm?.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+                ?: lm?.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+            if (loc != null) {
+                onSendLocation(loc.latitude, loc.longitude)
+            } else {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Location unavailable — open Maps or GPS first")
+                }
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            shareDeviceLocation()
+        } else {
+            coroutineScope.launch { snackbarHostState.showSnackbar("Location permission required") }
         }
     }
 
@@ -310,10 +387,6 @@ fun ChatScreen(
         }
     }
 
-    val listState = rememberLazyListState()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-
     val customization = LocalLumaCustomization.current
     val isGroupChat = conversation.category == ConversationCategory.GROUPS
     val resolvedRows = displayRows ?: remember(messages, isGroupChat, conversation.lastReadInboxMessageId) {
@@ -322,6 +395,23 @@ fun ChatScreen(
             isGroupChat = isGroupChat,
             lastReadInboxMessageId = conversation.lastReadInboxMessageId
         )
+    }
+    val jumpToStoredId: (String) -> Unit = { targetId ->
+        val rowIdx = resolvedRows.indexOfFirst { it.message.id == targetId }
+        if (rowIdx >= 0) {
+            val lazyIdx = rowIdx + if (isLoadingOlderHistory) 1 else 0
+            highlightedMessageId = targetId
+            coroutineScope.launch {
+                listState.animateScrollToItem(lazyIdx)
+            }
+        }
+    }
+    val jumpToTdMessageId: (Long) -> Unit = { tdId ->
+        val targetId = TelegramMapper.messageIdFor(
+            TelegramMapper.extractChatId(conversation.id) ?: 0L,
+            tdId
+        )
+        jumpToStoredId(targetId)
     }
     val visibleRows = remember(resolvedRows, activeTypeFilter) {
         filterChatDisplayRows(resolvedRows, activeTypeFilter)
@@ -580,24 +670,6 @@ fun ChatScreen(
             )
         }
 
-        val jumpToStoredId: (String) -> Unit = { targetId ->
-            val rowIdx = resolvedRows.indexOfFirst { it.message.id == targetId }
-            if (rowIdx >= 0) {
-                val lazyIdx = rowIdx + if (isLoadingOlderHistory) 1 else 0
-                highlightedMessageId = targetId
-                coroutineScope.launch {
-                    listState.animateScrollToItem(lazyIdx)
-                }
-            }
-        }
-        val jumpToTdMessageId: (Long) -> Unit = { tdId ->
-            val targetId = TelegramMapper.messageIdFor(
-                TelegramMapper.extractChatId(conversation.id) ?: 0L,
-                tdId
-            )
-            jumpToStoredId(targetId)
-        }
-
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -649,7 +721,29 @@ fun ChatScreen(
                             }
                         },
                         isChatMuted = isChatMuted,
+                        isVip = isVipConversation,
                         onToggleMuteClick = onToggleChatMute,
+                        onToggleVipClick = onToggleVip,
+                        onSummarizeChatClick = { showThreadSummaryDialog = true },
+                        onExportChatClick = {
+                            val shareIntent = ChatExportHelper.exportTranscriptShareIntent(
+                                context = context,
+                                conversation = conversation,
+                                messages = resolvedRows.map { it.message }
+                            )
+                            if (shareIntent != null) {
+                                context.startActivity(
+                                    android.content.Intent.createChooser(shareIntent, "Export chat transcript")
+                                )
+                            } else {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Unable to export transcript")
+                                }
+                            }
+                        },
+                        onWallpaperMenuClick = if (onSelectWallpaperOverride != null) {
+                            { showWallpaperPickerDialog = true }
+                        } else null,
                         onTogglePin = onTogglePin,
                         onScheduleReminderClick = { showReminderDialog = true },
                         onAutoDeleteMenuClick = { showAutoDeleteDialog = true },
@@ -680,6 +774,9 @@ fun ChatScreen(
                                 jumpToStoredId(combinedMatches[next])
                             }
                         },
+                        onDateJumpClick = if (onJumpToDate != null) {
+                            { showDateJumpSheet = true }
+                        } else null,
                         onClose = {
                             isSearchInChatOpen = false
                             inChatSearchQuery = ""
@@ -779,6 +876,34 @@ fun ChatScreen(
                                 replyMessage = target,
                                 onDismiss = { replyingToMessage = null }
                             )
+                        }
+                    }
+                    val matchingMacros = remember(draftText, macros) {
+                        AppPreferences.matchingMacros(draftText, macros)
+                    }
+                    if (matchingMacros.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(matchingMacros, key = { it.trigger }) { macro ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    modifier = Modifier.springClickable {
+                                        draftText = macro.expansion
+                                        onDraftActivity(true)
+                                    }
+                                ) {
+                                    Text(
+                                        text = "${macro.trigger} · ${macro.expansion.take(26)}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                     MessageComposer(
@@ -888,7 +1013,7 @@ fun ChatScreen(
                 .consumeWindowInsets(innerPadding)
         ) {
             LumaChatWallpaperLayer(
-                wallpaper = customization.wallpaper,
+                wallpaper = wallpaperOverride ?: customization.wallpaper,
                 accentColor = MaterialTheme.colorScheme.primary,
                 isDark = isDarkTheme
             )
@@ -1021,6 +1146,18 @@ fun ChatScreen(
                             },
                             onVotePollClick = { optionIds -> onVotePoll(message, optionIds) },
                             translatedText = translatedMessages[message.id],
+                            onBotButtonClick = { btn ->
+                                if (!btn.url.isNullOrBlank()) {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(btn.url))
+                                        )
+                                    }
+                                } else {
+                                    onBotButtonClick(message, btn)
+                                }
+                            },
+                            onTranscribeVoice = { onTranscribeVoice(message) },
                             onCommentsClick = if (message.replyThreadCount > 0) {
                                 {
                                     TelegramMapper.extractMessageId(message.id)?.let { tdId ->
@@ -1062,7 +1199,7 @@ fun ChatScreen(
                                 val clickedMedia = clicked.media
                                 val livePath = clickedMedia?.fileId?.let { fileStates[it]?.takeIf { st -> st.isCompleted }?.localPath }
                                 val diskPath = (livePath ?: clickedMedia?.localPath)?.takeIf { File(it).exists() }
-                                if (clickedMedia?.type == MessageMediaType.VIDEO && diskPath != null) {
+                                if ((clickedMedia?.type == MessageMediaType.VIDEO || clickedMedia?.type == MessageMediaType.VIDEO_NOTE) && diskPath != null) {
                                     playingVideoTarget = clicked to diskPath
                                 } else {
                                     onOpenDocumentOrVideo(clicked)
@@ -1288,6 +1425,22 @@ fun ChatScreen(
                         onClick = { readingTargetMessage = target }
                     )
                 )
+                add(
+                    Ios18SheetAction(
+                        label = "Create Follow-Up Task",
+                        subtitle = "Convert message into timed reminder",
+                        onClick = {
+                            val extracted = CatchUpEngine.extractTasks(listOf(target)).firstOrNull()
+                            onScheduleReminder(
+                                extracted?.title ?: target.text.take(96),
+                                extracted?.suggestedDelayMinutes ?: 60
+                            )
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Follow-up task scheduled")
+                            }
+                        }
+                    )
+                )
             }
             if (isGroupChat && canReply) {
                 add(
@@ -1419,6 +1572,25 @@ fun ChatScreen(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                     )
                     AttachmentPlaceholderOption.DOCUMENT -> documentPickerLauncher.launch(arrayOf("*/*"))
+                    AttachmentPlaceholderOption.STICKER_GIF -> showStickerGifDialog = true
+                    AttachmentPlaceholderOption.LOCATION -> {
+                        val hasLoc = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasLoc) {
+                            shareDeviceLocation()
+                        } else {
+                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        }
+                    }
+                    AttachmentPlaceholderOption.CONTACT -> {
+                        val pickIntent = android.content.Intent(
+                            android.content.Intent.ACTION_PICK,
+                            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                        )
+                        contactPickerLauncher.launch(pickIntent)
+                    }
                     AttachmentPlaceholderOption.POLL -> showPollCreatorDialog = true
                 }
             }
@@ -1489,6 +1661,179 @@ fun ChatScreen(
             timestampLabel = readerMsg.timestamp,
             text = readerMsg.text,
             onDismiss = { readingTargetMessage = null }
+        )
+    }
+
+    if (showThreadSummaryDialog) {
+        val threadMessages = remember(resolvedRows) { resolvedRows.map { it.message } }
+        val summaryText = remember(conversation.contactName, threadMessages) {
+            CatchUpEngine.summarizeThread(conversation.contactName, threadMessages)
+        }
+        val tasks = remember(threadMessages) { CatchUpEngine.extractTasks(threadMessages) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showThreadSummaryDialog = false },
+            title = { Text("On-Device Summary & Tasks") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (tasks.isNotEmpty()) {
+                        tasks.take(3).forEach { task ->
+                            Surface(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .springClickable {
+                                        onScheduleReminder(task.title, task.suggestedDelayMinutes)
+                                        showThreadSummaryDialog = false
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("Reminder created: ${task.title.take(32)}")
+                                        }
+                                    }
+                            ) {
+                                Text(
+                                    text = "+ Remind: ${task.title}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showThreadSummaryDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showWallpaperPickerDialog && onSelectWallpaperOverride != null) {
+        com.omnichat.app.ui.theme.Ios18ActionSheet(
+            title = "Chat Wallpaper",
+            subtitle = "Applies only to ${conversation.contactName}",
+            actions = buildList {
+                add(
+                    com.omnichat.app.ui.theme.Ios18SheetAction(
+                        label = "Use Global Wallpaper (${customization.wallpaper.label})",
+                        isPrimary = wallpaperOverride == null,
+                        onClick = { onSelectWallpaperOverride(null) }
+                    )
+                )
+                LumaChatWallpaper.entries.forEach { wp ->
+                    add(
+                        com.omnichat.app.ui.theme.Ios18SheetAction(
+                            label = wp.label,
+                            isPrimary = wallpaperOverride == wp,
+                            onClick = { onSelectWallpaperOverride(wp) }
+                        )
+                    )
+                }
+            },
+            onDismiss = { showWallpaperPickerDialog = false }
+        )
+    }
+
+    if (showDateJumpSheet && onJumpToDate != null) {
+        val nowSecs = (System.currentTimeMillis() / 1000L).toInt()
+        com.omnichat.app.ui.theme.Ios18ActionSheet(
+            title = "Jump to Date",
+            subtitle = "Load history near a date in ${conversation.contactName}",
+            actions = listOf(
+                com.omnichat.app.ui.theme.Ios18SheetAction(
+                    label = "Yesterday",
+                    onClick = {
+                        onJumpToDate(nowSecs - 86400) { tdMsgId ->
+                            isSearchInChatOpen = false
+                            jumpToTdMessageId(tdMsgId)
+                        }
+                    }
+                ),
+                com.omnichat.app.ui.theme.Ios18SheetAction(
+                    label = "7 Days Ago",
+                    onClick = {
+                        onJumpToDate(nowSecs - 7 * 86400) { tdMsgId ->
+                            isSearchInChatOpen = false
+                            jumpToTdMessageId(tdMsgId)
+                        }
+                    }
+                ),
+                com.omnichat.app.ui.theme.Ios18SheetAction(
+                    label = "30 Days Ago",
+                    onClick = {
+                        onJumpToDate(nowSecs - 30 * 86400) { tdMsgId ->
+                            isSearchInChatOpen = false
+                            jumpToTdMessageId(tdMsgId)
+                        }
+                    }
+                ),
+                com.omnichat.app.ui.theme.Ios18SheetAction(
+                    label = "90 Days Ago",
+                    onClick = {
+                        onJumpToDate(nowSecs - 90 * 86400) { tdMsgId ->
+                            isSearchInChatOpen = false
+                            jumpToTdMessageId(tdMsgId)
+                        }
+                    }
+                ),
+                com.omnichat.app.ui.theme.Ios18SheetAction(
+                    label = "Pick Exact Date...",
+                    isPrimary = true,
+                    onClick = {
+                        val cal = java.util.Calendar.getInstance()
+                        android.app.DatePickerDialog(
+                            context,
+                            { _, y, m, d ->
+                                val picked = java.util.Calendar.getInstance().apply {
+                                    set(y, m, d, 12, 0, 0)
+                                }
+                                val targetSecs = (picked.timeInMillis / 1000L).toInt()
+                                onJumpToDate(targetSecs) { tdMsgId ->
+                                    isSearchInChatOpen = false
+                                    jumpToTdMessageId(tdMsgId)
+                                }
+                            },
+                            cal.get(java.util.Calendar.YEAR),
+                            cal.get(java.util.Calendar.MONTH),
+                            cal.get(java.util.Calendar.DAY_OF_MONTH)
+                        ).show()
+                    }
+                )
+            ),
+            onDismiss = { showDateJumpSheet = false }
+        )
+    }
+
+    editingPhotoUri?.let { uri ->
+        PhotoEditorDialog(
+            imageUri = uri,
+            onDismiss = { editingPhotoUri = null },
+            onSendEdited = { path, caption, destructSecs ->
+                editingPhotoUri = null
+                onSendEditedPhoto(path, caption, destructSecs)
+            }
+        )
+    }
+
+    if (showStickerGifDialog) {
+        EmojiStickerGifDialog(
+            stickerPacks = stickerPacks,
+            savedGifs = savedGifs,
+            onLoadMedia = onLoadStickersAndGifs,
+            onInsertEmoji = { emoji ->
+                draftText = if (draftText.isEmpty()) emoji else "$draftText$emoji"
+                onDraftActivity(true)
+            },
+            onSendSticker = onSendSticker,
+            onSendGif = onSendGif,
+            onDismiss = { showStickerGifDialog = false }
         )
     }
 }
