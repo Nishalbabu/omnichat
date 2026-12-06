@@ -27,6 +27,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -71,6 +72,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.omnichat.app.data.preferences.LumaThemeMode
 import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.notifications.LumaNotificationCenter
@@ -100,6 +102,7 @@ import com.omnichat.app.ui.screens.TelegramConnectScreen
 import com.omnichat.app.ui.screens.UnifiedSearchScreen
 import com.omnichat.app.ui.theme.Ios18FloatingTabBar
 import com.omnichat.app.ui.theme.IosTabDestination
+import com.omnichat.app.ui.theme.LocalReducedMotion
 import com.omnichat.app.ui.theme.LumaTabVectorGlyph
 import com.omnichat.app.ui.theme.OmniChatTheme
 
@@ -254,9 +257,16 @@ fun OmniChatApp(
         }
     }
 
-    LaunchedEffect(uiState.isDarkTheme) {
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDarkTheme = when (uiState.customization.themeMode) {
+        LumaThemeMode.SYSTEM -> systemDark
+        LumaThemeMode.DARK -> true
+        LumaThemeMode.LIGHT -> false
+    }
+
+    LaunchedEffect(effectiveDarkTheme) {
         val activity = context as? ComponentActivity ?: return@LaunchedEffect
-        val style = if (uiState.isDarkTheme) {
+        val style = if (effectiveDarkTheme) {
             SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         } else {
             SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -437,7 +447,7 @@ fun OmniChatApp(
     }
 
     OmniChatTheme(
-        darkTheme = uiState.customization.isDarkTheme,
+        darkTheme = effectiveDarkTheme,
         customization = uiState.customization
     ) {
         Scaffold(
@@ -458,6 +468,7 @@ fun OmniChatApp(
             }
         ) { _ ->
             Box(modifier = Modifier.fillMaxSize()) {
+                val reducedMotion = LocalReducedMotion.current
                 val pushSlideSpec = spring<IntOffset>(
                     dampingRatio = 0.92f,
                     stiffness = Spring.StiffnessMediumLow
@@ -467,25 +478,28 @@ fun OmniChatApp(
                     navController = navController,
                     startDestination = startDestination,
                     enterTransition = {
-                        if (targetState.destination.route in PUSH_ROUTES) {
-                            slideInHorizontally(animationSpec = pushSlideSpec) { it } +
-                                fadeIn(animationSpec = tween(160))
-                        } else {
-                            fadeIn(animationSpec = tween(180)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(180))
+                        when {
+                            reducedMotion -> EnterTransition.None
+                            targetState.destination.route in PUSH_ROUTES ->
+                                slideInHorizontally(animationSpec = pushSlideSpec) { it } +
+                                    fadeIn(animationSpec = tween(160))
+                            else ->
+                                fadeIn(animationSpec = tween(180)) +
+                                    scaleIn(initialScale = 0.985f, animationSpec = tween(180))
                         }
                     },
                     exitTransition = {
-                        if (targetState.destination.route in PUSH_ROUTES) {
-                            slideOutHorizontally(animationSpec = pushSlideSpec) { -(it * 0.28f).toInt() } +
-                                fadeOut(animationSpec = tween(210))
-                        } else {
-                            fadeOut(animationSpec = tween(140))
+                        when {
+                            reducedMotion -> ExitTransition.None
+                            targetState.destination.route in PUSH_ROUTES ->
+                                slideOutHorizontally(animationSpec = pushSlideSpec) { -(it * 0.28f).toInt() } +
+                                    fadeOut(animationSpec = tween(210))
+                            else -> fadeOut(animationSpec = tween(140))
                         }
                     },
                     popEnterTransition = {
                         when {
-                            suppressNextPopTransition -> EnterTransition.None
+                            reducedMotion || suppressNextPopTransition -> EnterTransition.None
                             initialState.destination.route in PUSH_ROUTES ->
                                 slideInHorizontally(animationSpec = pushSlideSpec) { -(it * 0.28f).toInt() } +
                                     fadeIn(animationSpec = tween(190))
@@ -494,7 +508,7 @@ fun OmniChatApp(
                     },
                     popExitTransition = {
                         when {
-                            suppressNextPopTransition -> ExitTransition.None
+                            reducedMotion || suppressNextPopTransition -> ExitTransition.None
                             initialState.destination.route in PUSH_ROUTES ->
                                 slideOutHorizontally(animationSpec = pushSlideSpec) { it } +
                                     fadeOut(animationSpec = tween(190))
@@ -810,10 +824,14 @@ fun OmniChatApp(
                         CustomizeScreen(
                             customization = uiState.customization,
                             onToggleDarkTheme = viewModel::setDarkTheme,
+                            onSelectThemeMode = viewModel::setThemeMode,
                             onSelectAccent = viewModel::setAccent,
                             onSelectWallpaper = viewModel::setWallpaper,
                             onSelectBubbleStyle = viewModel::setBubbleStyle,
                             onSelectTextSize = viewModel::setTextSize,
+                            onSelectUiDensity = viewModel::setUiDensity,
+                            onSelectCornerStyle = viewModel::setCornerStyle,
+                            onToggleReducedMotion = viewModel::setReducedMotion,
                             onToggleCompactRows = viewModel::setCompactRows,
                             onToggleSwipeToReply = viewModel::setSwipeToReply,
                             onToggleGroupAvatars = viewModel::setShowGroupAvatars,

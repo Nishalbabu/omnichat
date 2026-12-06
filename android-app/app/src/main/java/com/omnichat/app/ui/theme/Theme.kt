@@ -1,22 +1,57 @@
 package com.omnichat.app.ui.theme
 
+import android.provider.Settings
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.omnichat.app.data.preferences.LumaCustomization
 
 val LocalLumaCustomization = staticCompositionLocalOf { LumaCustomization() }
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/**
+ * Semantic design tokens bridging iOS 18 glass/surface chrome, status semantics,
+ * bubble fills, and dynamic density/corner/motion preferences.
+ */
+@Immutable
+data class LumaTokens(
+    val isDark: Boolean = true,
+    val statusSuccess: Color = OmniChatColors.PositiveGreen,
+    val statusWarning: Color = OmniChatColors.SystemOrange,
+    val statusDestructive: Color = OmniChatColors.MutedError,
+    val statusInfo: Color = OmniChatColors.SystemCyan,
+    val stealthAccent: Color = OmniChatColors.StealthAccentDark,
+    val glassHeaderBg: Color = OmniChatColors.GlassHeaderDark,
+    val glassBarBg: Color = OmniChatColors.GlassBarDark,
+    val glassThumbBg: Color = OmniChatColors.GlassThumbDark,
+    val glassRim: Color = OmniChatColors.GlassRimDark,
+    val sheetBg: Color = OmniChatColors.SheetDark,
+    val dialogBg: Color = OmniChatColors.DialogDark,
+    val scrimBg: Color = OmniChatColors.ScrimDark,
+    val incomingBubble: Color = OmniChatColors.IncomingBubbleDark,
+    val outgoingBubbleStart: Color = OmniChatColors.OutgoingBubbleDark,
+    val outgoingBubbleEnd: Color = OmniChatColors.OutgoingBubbleDarkEnd,
+    val spacingScale: Float = 1.0f,
+    val cornerScale: Float = 1.0f,
+    val reducedMotion: Boolean = false
+)
+
+val LocalLumaTokens = staticCompositionLocalOf { LumaTokens() }
+
+object LumaTheme {
+    val tokens: LumaTokens
+        @Composable get() = LocalLumaTokens.current
+}
 
 private fun buildDarkColorScheme(customization: LumaCustomization) = darkColorScheme(
     primary = Color(customization.accent.darkColor),
@@ -68,7 +103,7 @@ private fun buildLightColorScheme(customization: LumaCustomization) = lightColor
     secondaryContainer = Color(0xFFE7E6FA),
     onSecondaryContainer = Color(0xFF1E1C66),
 
-    tertiary = Color(0xFF34C759),
+    tertiary = OmniChatColors.LightGreen,
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFDDF9E2),
     onTertiaryContainer = Color(0xFF083913),
@@ -90,86 +125,54 @@ private fun buildLightColorScheme(customization: LumaCustomization) = lightColor
     outline = Color(0xFFB8B8BE),
     outlineVariant = OmniChatColors.LightBorderSubtle,
 
-    error = Color(0xFFFF3B30),
+    error = OmniChatColors.LightRed,
     onError = Color.White,
     errorContainer = Color(0xFFFFE5E4),
     onErrorContainer = Color(0xFF5C0C08)
 )
 
 /**
- * Continuous rounded squircle geometry matching iOS 18 grouped cards, controls, and dialogs.
+ * Continuous rounded squircle geometry matching iOS 18 grouped cards, controls, and dialogs,
+ * scaled dynamically by [cornerScale].
  */
-val OmniChatShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(28.dp)
-)
+fun buildLumaShapes(cornerScale: Float = 1.0f): Shapes {
+    val s = cornerScale.coerceIn(0.65f, 1.35f)
+    return Shapes(
+        extraSmall = RoundedCornerShape((8f * s).dp),
+        small = RoundedCornerShape((10f * s).dp),
+        medium = RoundedCornerShape((14f * s).dp),
+        large = RoundedCornerShape((18f * s).dp),
+        extraLarge = RoundedCornerShape((28f * s).dp)
+    )
+}
 
-private fun buildTypography(customization: LumaCustomization): Typography {
-    val msgSp = customization.textSize.spValue
-    return Typography(
-        headlineLarge = TextStyle(
-            fontSize = 34.sp,
-            lineHeight = 40.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.7).sp
-        ),
-        titleLarge = TextStyle(
-            fontSize = 20.sp,
-            lineHeight = 25.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.35).sp
-        ),
-        titleMedium = TextStyle(
-            fontSize = 16.5.sp,
-            lineHeight = 21.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.2).sp
-        ),
-        titleSmall = TextStyle(
-            fontSize = 14.5.sp,
-            lineHeight = 19.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.1).sp
-        ),
-        bodyLarge = TextStyle(
-            fontSize = msgSp.sp,
-            lineHeight = (msgSp + 6f).sp,
-            fontWeight = FontWeight.Normal,
-            letterSpacing = (-0.15).sp
-        ),
-        bodyMedium = TextStyle(
-            fontSize = 14.5.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.Normal,
-            letterSpacing = (-0.1).sp
-        ),
-        bodySmall = TextStyle(
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
-            fontWeight = FontWeight.Normal,
-            letterSpacing = 0.sp
-        ),
-        labelLarge = TextStyle(
-            fontSize = 13.5.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.05).sp
-        ),
-        labelMedium = TextStyle(
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.sp
-        ),
-        labelSmall = TextStyle(
-            fontSize = 11.sp,
-            lineHeight = 13.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.05.sp
-        )
+val OmniChatShapes = buildLumaShapes(1.0f)
+
+private fun buildLumaTokens(
+    customization: LumaCustomization,
+    effectiveReducedMotion: Boolean
+): LumaTokens {
+    val isDark = customization.isDarkTheme
+    return LumaTokens(
+        isDark = isDark,
+        statusSuccess = if (isDark) OmniChatColors.PositiveGreen else OmniChatColors.LightGreen,
+        statusWarning = if (isDark) OmniChatColors.SystemOrange else OmniChatColors.LightOrange,
+        statusDestructive = if (isDark) OmniChatColors.MutedError else OmniChatColors.LightRed,
+        statusInfo = if (isDark) OmniChatColors.SystemCyan else OmniChatColors.LightBluePrimary,
+        stealthAccent = if (isDark) OmniChatColors.StealthAccentDark else OmniChatColors.StealthAccentLight,
+        glassHeaderBg = if (isDark) OmniChatColors.GlassHeaderDark else OmniChatColors.GlassHeaderLight,
+        glassBarBg = if (isDark) OmniChatColors.GlassBarDark else OmniChatColors.GlassBarLight,
+        glassThumbBg = if (isDark) OmniChatColors.GlassThumbDark else OmniChatColors.GlassThumbLight,
+        glassRim = if (isDark) OmniChatColors.GlassRimDark else OmniChatColors.GlassRimLight,
+        sheetBg = if (isDark) OmniChatColors.SheetDark else OmniChatColors.SheetLight,
+        dialogBg = if (isDark) OmniChatColors.DialogDark else OmniChatColors.DialogLight,
+        scrimBg = OmniChatColors.ScrimDark,
+        incomingBubble = if (isDark) OmniChatColors.IncomingBubbleDark else OmniChatColors.IncomingBubbleLight,
+        outgoingBubbleStart = Color(if (isDark) customization.accent.darkColor else customization.accent.lightColor),
+        outgoingBubbleEnd = Color(if (isDark) customization.accent.bubbleEndDark else customization.accent.bubbleEndLight),
+        spacingScale = customization.uiDensity.spacingScale,
+        cornerScale = customization.cornerStyle.cornerScale,
+        reducedMotion = effectiveReducedMotion
     )
 }
 
@@ -179,18 +182,36 @@ fun OmniChatTheme(
     customization: LumaCustomization = LumaCustomization(isDarkTheme = darkTheme),
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+    val systemAnimDisabled = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1.0f
+            ) == 0f
+        }.getOrDefault(false)
+    }
     val effective = if (customization.isDarkTheme == darkTheme) customization else customization.copy(isDarkTheme = darkTheme)
+    val effectiveReducedMotion = effective.reducedMotion || systemAnimDisabled
     val colorScheme = if (effective.isDarkTheme) {
         buildDarkColorScheme(effective)
     } else {
         buildLightColorScheme(effective)
     }
+    val tokens = remember(effective, effectiveReducedMotion) {
+        buildLumaTokens(effective, effectiveReducedMotion)
+    }
 
-    CompositionLocalProvider(LocalLumaCustomization provides effective) {
+    CompositionLocalProvider(
+        LocalLumaCustomization provides effective,
+        LocalLumaTokens provides tokens,
+        LocalReducedMotion provides effectiveReducedMotion
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildTypography(effective),
-            shapes = OmniChatShapes,
+            typography = buildLumaTypography(effective.textSize),
+            shapes = buildLumaShapes(tokens.cornerScale),
             content = content
         )
     }

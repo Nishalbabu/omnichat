@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -66,9 +69,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -109,10 +116,10 @@ fun Ios18FloatingTabBar(
     selectedFraction: Float? = null
 ) {
     if (tabs.isEmpty()) return
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val glassBg = if (isDark) Color(0xEB1A1A1D) else Color(0xF0FFFFFF)
-    val activeThumbBg = if (isDark) Color(0xFF2E2E33) else Color(0xFFF0F0F5)
-    val rimColor = if (isDark) Color(0x30FFFFFF) else Color(0x22000000)
+    val tokens = LumaTheme.tokens
+    val glassBg = tokens.glassBarBg
+    val activeThumbBg = tokens.glassThumbBg
+    val rimColor = tokens.glassRim
 
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     val clampedFraction = selectedFraction?.coerceIn(0f, (tabs.size - 1).toFloat())
@@ -135,13 +142,14 @@ fun Ios18FloatingTabBar(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
+                    .height(IntrinsicSize.Min)
+                    .heightIn(min = 62.dp)
                     .padding(4.dp)
             ) {
                 val segmentWidth = maxWidth / tabs.size
                 val thumbOffset by animateDpAsState(
                     targetValue = segmentWidth * selectedIndex,
-                    animationSpec = spring(
+                    animationSpec = if (tokens.reducedMotion) snap() else spring(
                         dampingRatio = 0.82f,
                         stiffness = Spring.StiffnessMedium
                     ),
@@ -170,17 +178,17 @@ fun Ios18FloatingTabBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     tabs.forEachIndexed { index, tab ->
-                        val selected = index == activeIndex
+                        val isSelected = index == activeIndex
                         val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.12f else 1f,
-                            animationSpec = spring(
+                            targetValue = if (isSelected && !tokens.reducedMotion) 1.12f else 1f,
+                            animationSpec = if (tokens.reducedMotion) snap() else spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessMedium
                             ),
                             label = "tabIconScale"
                         )
                         val tint by animateColorAsState(
-                            targetValue = if (selected) {
+                            targetValue = if (isSelected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -192,7 +200,17 @@ fun Ios18FloatingTabBar(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .springClickable(pressedScale = 0.92f) { onSelectTab(tab.route) },
+                                .semantics(mergeDescendants = true) {
+                                    this.role = Role.Tab
+                                    this.selected = isSelected
+                                    this.contentDescription = if (tab.badgeCount > 0) {
+                                        "${tab.label}, ${tab.badgeCount} unread"
+                                    } else {
+                                        tab.label
+                                    }
+                                }
+                                .springClickable(pressedScale = 0.92f) { onSelectTab(tab.route) }
+                                .padding(vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
@@ -220,7 +238,7 @@ fun Ios18FloatingTabBar(
                                     )
                                     LumaTabVectorGlyph.NONE -> Icon(
                                         imageVector = tab.icon,
-                                        contentDescription = tab.label,
+                                        contentDescription = null,
                                         tint = tint,
                                         modifier = Modifier
                                             .size(22.dp)
@@ -233,7 +251,7 @@ fun Ios18FloatingTabBar(
                                             .offset(x = 10.dp, y = (-4).dp)
                                             .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFFF3B30))
+                                            .background(tokens.statusDestructive)
                                             .padding(horizontal = 4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -251,7 +269,7 @@ fun Ios18FloatingTabBar(
                             Text(
                                 text = tab.label,
                                 fontSize = 10.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = tint,
                                 maxLines = 1
                             )
@@ -277,10 +295,10 @@ fun Ios18CollapsingHeader(
     trailingContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tokens = LumaTheme.tokens
     val headerBg by animateColorAsState(
         targetValue = if (isCollapsed) {
-            if (isDark) Color(0xEB121214) else Color(0xF2F9F9FB)
+            tokens.glassHeaderBg
         } else {
             MaterialTheme.colorScheme.background
         },
@@ -487,24 +505,25 @@ fun <T> Ios18SegmentedControl(
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val trackBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFE5E5EA)
-    val thumbBg = if (isDark) Color(0xFF3A3A3C) else Color.White
+    val tokens = LumaTheme.tokens
+    val trackBg = MaterialTheme.colorScheme.surfaceVariant
+    val thumbBg = if (tokens.isDark) tokens.glassThumbBg else MaterialTheme.colorScheme.surface
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(trackBg)
-            .height(34.dp)
+            .height(IntrinsicSize.Min)
+            .heightIn(min = 34.dp)
             .padding(2.dp)
     ) {
         val segmentWidth = maxWidth / items.size
         val thumbOffset by animateDpAsState(
             targetValue = segmentWidth * selectedIndex,
-            animationSpec = spring(
+            animationSpec = if (tokens.reducedMotion) snap() else spring(
                 dampingRatio = 0.84f,
                 stiffness = Spring.StiffnessMedium
             ),
@@ -516,9 +535,9 @@ fun <T> Ios18SegmentedControl(
                 .offset(x = thumbOffset)
                 .width(segmentWidth)
                 .fillMaxHeight(),
-            shape = RoundedCornerShape(8.dp),
+            shape = MaterialTheme.shapes.extraSmall,
             color = thumbBg,
-            shadowElevation = if (isDark) 0.dp else 2.dp
+            shadowElevation = if (tokens.isDark) 0.dp else 2.dp
         ) {}
 
         Row(
@@ -531,13 +550,19 @@ fun <T> Ios18SegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .springClickable(pressedScale = 0.96f) { onItemSelected(item) },
+                        .semantics {
+                            role = Role.Tab
+                            selected = active
+                        }
+                        .springClickable(pressedScale = 0.96f) { onItemSelected(item) }
+                        .padding(vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = labelOf(item),
-                        fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                        ),
                         color = if (active) {
                             MaterialTheme.colorScheme.onBackground
                         } else {
@@ -580,8 +605,8 @@ fun Ios18ActionSheet(
     headerContent: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val sheetBg = if (isDark) Color(0xF2232326) else Color(0xF7FFFFFF)
+    val tokens = LumaTheme.tokens
+    val sheetBg = tokens.sheetBg
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -700,9 +725,9 @@ fun Ios18ActionSheet(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .springClickable(pressedScale = 0.98f, onClick = onDismiss),
+                            .springClickable(pressedScale = 0.98f, role = Role.Button, onClick = onDismiss),
                         shape = RoundedCornerShape(15.dp),
-                        color = if (isDark) Color(0xFF2C2C2E) else Color.White
+                        color = MaterialTheme.colorScheme.surface
                     ) {
                         Box(
                             modifier = Modifier
@@ -738,8 +763,8 @@ fun Ios18AlertDialog(
     onConfirm: () -> Unit,
     bodyContent: (@Composable () -> Unit)? = null
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val dialogBg = if (isDark) Color(0xF5252528) else Color(0xF7FFFFFF)
+    val tokens = LumaTheme.tokens
+    val dialogBg = tokens.dialogBg
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -758,16 +783,14 @@ fun Ios18AlertDialog(
                 ) {
                     Text(
                         text = title,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     if (!message.isNullOrBlank()) {
                         Text(
                             text = message,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
@@ -785,20 +808,21 @@ fun Ios18AlertDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp),
+                        .height(IntrinsicSize.Min)
+                        .heightIn(min = 46.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .springClickable(pressedScale = 0.96f, onClick = onDismiss),
+                            .springClickable(pressedScale = 0.96f, role = Role.Button, onClick = onDismiss)
+                            .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = dismissLabel,
-                            fontSize = 16.5.sp,
-                            fontWeight = FontWeight.Normal,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -810,13 +834,13 @@ fun Ios18AlertDialog(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .springClickable(pressedScale = 0.96f, onClick = onConfirm),
+                            .springClickable(pressedScale = 0.96f, role = Role.Button, onClick = onConfirm)
+                            .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = confirmLabel,
-                            fontSize = 16.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
                             color = if (isDestructive) {
                                 MaterialTheme.colorScheme.error
                             } else {
@@ -838,9 +862,20 @@ fun IosDownloadIcon(
     tint: Color,
     size: Dp = 19.dp,
     withTray: Boolean = false,
+    contentDescription: String? = null,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(size)) {
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         val w = this.size.width
         val h = this.size.height
         val strokeWidth = w * 0.11f
@@ -877,9 +912,20 @@ fun IosDownloadIcon(
 fun IosGroupsIcon(
     tint: Color,
     size: Dp = 22.dp,
+    contentDescription: String? = null,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(size)) {
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         val w = this.size.width
         val h = this.size.height
         val strokeW = w * 0.085f
@@ -925,9 +971,20 @@ fun IosGroupsIcon(
 fun IosProfileIcon(
     tint: Color,
     size: Dp = 22.dp,
+    contentDescription: String? = null,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(size)) {
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         val w = this.size.width
         val h = this.size.height
         val strokeW = w * 0.088f

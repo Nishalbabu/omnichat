@@ -10,11 +10,17 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidatePlacement
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Job
@@ -22,13 +28,26 @@ import kotlinx.coroutines.launch
 
 /**
  * Tactile iOS-inspired spring press feedback (`scale` on press down, bouncy release)
- * implemented as a zero-allocation [Modifier.Node] with GPU layer placement and zero idle coroutines.
+ * implemented as a zero-allocation [Modifier.Node] with GPU layer placement, zero idle coroutines,
+ * automatic [LocalReducedMotion] compliance, and optional Accessibility semantics.
  */
 fun Modifier.springClickable(
     enabled: Boolean = true,
     pressedScale: Float = 0.97f,
+    role: Role? = null,
+    contentDescription: String? = null,
     onClick: () -> Unit
 ): Modifier = this
+    .then(
+        if (role != null || contentDescription != null) {
+            Modifier.semantics {
+                role?.let { this.role = it }
+                contentDescription?.let { this.contentDescription = it }
+            }
+        } else {
+            Modifier
+        }
+    )
     .then(
         if (enabled) SpringScaleElement(pressedScale) else Modifier
     )
@@ -56,7 +75,7 @@ private data class SpringScaleElement(
 
 private class SpringScaleNode(
     var pressedScale: Float
-) : Modifier.Node(), PointerInputModifierNode, LayoutModifierNode {
+) : Modifier.Node(), PointerInputModifierNode, LayoutModifierNode, CompositionLocalConsumerModifierNode {
 
     private var scaleAnim: Animatable<Float, *>? = null
     private var animJob: Job? = null
@@ -91,6 +110,7 @@ private class SpringScaleNode(
         bounds: IntSize
     ) {
         if (pass != PointerEventPass.Main) return
+        if (runCatching { currentValueOf(LocalReducedMotion) }.getOrDefault(false)) return
         val anyPressed = pointerEvent.changes.any { it.pressed }
         if (anyPressed && !isPressed) {
             isPressed = true

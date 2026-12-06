@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramUiState
 import com.omnichat.app.ui.theme.LumaBrandMark
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 
 /**
@@ -102,8 +103,7 @@ fun TelegramConnectScreen(
         is TelegramAuthStep.Ready -> 4
     }
 
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+    val headerBg = LumaTheme.tokens.glassHeaderBg
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -492,7 +492,7 @@ fun TelegramConnectScreen(
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = Color(0xFF30D158),
+                            tint = LumaTheme.tokens.statusSuccess,
                             modifier = Modifier.size(18.dp)
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

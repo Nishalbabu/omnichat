@@ -73,6 +73,7 @@ import com.omnichat.app.ui.chat.MessageMediaType
 import com.omnichat.app.ui.theme.Ios18SearchField
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
 import com.omnichat.app.ui.theme.IosDownloadIcon
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 import java.io.File
 
@@ -573,14 +574,14 @@ private fun ActiveTransferCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFFF3B30).copy(alpha = 0.14f),
-                    modifier = Modifier.springClickable { onCancel() }
+                    color = LumaTheme.tokens.statusDestructive.copy(alpha = 0.14f),
+                    modifier = Modifier.springClickable(onClick = onCancel)
                 ) {
                     Text(
                         text = "Stop",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFFF3B30),
+                        color = LumaTheme.tokens.statusDestructive,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -607,7 +608,7 @@ private fun ActiveTransferCard(
                             .clip(RoundedCornerShape(3.dp))
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(cs.primary, Color(0xFF30D158))
+                                    listOf(cs.primary, LumaTheme.tokens.statusSuccess)
                                 )
                             )
                     )
@@ -707,10 +708,11 @@ private fun AvailableMediaRowCard(
 
                 when {
                     isDownloading -> {
+                        val destructive = LumaTheme.tokens.statusDestructive
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFFF3B30).copy(alpha = 0.14f),
-                            modifier = Modifier.springClickable { onCancel() }
+                            color = destructive.copy(alpha = 0.14f),
+                            modifier = Modifier.springClickable(onClick = onCancel)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -719,7 +721,7 @@ private fun AvailableMediaRowCard(
                             ) {
                                 Canvas(modifier = Modifier.size(9.dp)) {
                                     drawRoundRect(
-                                        color = Color(0xFFFF3B30),
+                                        color = destructive,
                                         topLeft = Offset.Zero,
                                         size = Size(size.width, size.height),
                                         cornerRadius = CornerRadius(2.dp.toPx())
@@ -729,16 +731,17 @@ private fun AvailableMediaRowCard(
                                     text = "$pct%",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFF3B30)
+                                    color = destructive
                                 )
                             }
                         }
                     }
                     isSavedToDevice -> {
+                        val success = LumaTheme.tokens.statusSuccess
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF34C759).copy(alpha = 0.16f),
-                            modifier = Modifier.springClickable { onDownloadOrSave() }
+                            color = success.copy(alpha = 0.16f),
+                            modifier = Modifier.springClickable(onClick = onDownloadOrSave)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -748,14 +751,14 @@ private fun AvailableMediaRowCard(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Saved",
-                                    tint = Color(0xFF34C759),
+                                    tint = success,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "Saved",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF34C759)
+                                    color = success
                                 )
                             }
                         }

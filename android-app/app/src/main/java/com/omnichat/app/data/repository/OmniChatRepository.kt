@@ -16,8 +16,11 @@ import com.omnichat.app.data.preferences.AppPreferences
 import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.data.preferences.LumaCornerStyle
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
+import com.omnichat.app.data.preferences.LumaThemeMode
+import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramMediaDecoder
 import com.omnichat.app.integration.telegram.TelegramSenderProfile
@@ -63,10 +66,14 @@ class OmniChatRepository(
     val customization = prefs.customization
 
     fun setDarkTheme(enabled: Boolean) = prefs.setDarkTheme(enabled)
+    fun setThemeMode(mode: LumaThemeMode) = prefs.setThemeMode(mode)
     fun setAccent(accent: LumaAccent) = prefs.setAccent(accent)
     fun setWallpaper(wallpaper: LumaChatWallpaper) = prefs.setWallpaper(wallpaper)
     fun setBubbleStyle(style: LumaBubbleStyle) = prefs.setBubbleStyle(style)
     fun setTextSize(size: LumaMessageTextSize) = prefs.setTextSize(size)
+    fun setUiDensity(density: LumaUiDensity) = prefs.setUiDensity(density)
+    fun setCornerStyle(style: LumaCornerStyle) = prefs.setCornerStyle(style)
+    fun setReducedMotion(enabled: Boolean) = prefs.setReducedMotion(enabled)
     fun setCompactRows(enabled: Boolean) = prefs.setCompactRows(enabled)
     fun setSwipeToReply(enabled: Boolean) = prefs.setSwipeToReply(enabled)
     fun setShowGroupAvatars(enabled: Boolean) = prefs.setShowGroupAvatars(enabled)

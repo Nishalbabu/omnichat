@@ -76,6 +76,7 @@ import com.omnichat.app.integration.telegram.MyTelegramProfile
 import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramUiState
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 import java.text.DateFormatSymbols
 import java.util.Calendar
@@ -416,9 +417,10 @@ fun ProfileScreen(
         item {
             Spacer(modifier = Modifier.height(10.dp))
             ProfileGroupCard(header = "IDENTITY") {
+                val tokens = LumaTheme.tokens
                 ProfileDetailRow(
                     icon = Icons.Default.AccountCircle,
-                    iconBg = Color(0xFF007AFF),
+                    iconBg = cs.primary,
                     title = "Profile Photo",
                     subtitle = "Update high-res photo from gallery",
                     onClick = {
@@ -434,7 +436,7 @@ fun ProfileScreen(
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
                 ProfileDetailRow(
                     icon = Icons.Default.Person,
-                    iconBg = Color(0xFF5856D6),
+                    iconBg = cs.secondary,
                     title = "Display Name",
                     subtitle = displayName,
                     onClick = { if (isReady) editingName = true else onOpenTelegramAuth() }
@@ -442,7 +444,7 @@ fun ProfileScreen(
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
                 ProfileDetailRow(
                     icon = Icons.Default.Share,
-                    iconBg = Color(0xFFFF9500),
+                    iconBg = tokens.statusWarning,
                     title = "Username",
                     subtitle = usernameDisplay,
                     onClick = { if (isReady) editingUsername = true else onOpenTelegramAuth() }
@@ -450,7 +452,7 @@ fun ProfileScreen(
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
                 ProfileDetailRow(
                     icon = Icons.Default.Info,
-                    iconBg = Color(0xFF34C759),
+                    iconBg = tokens.statusSuccess,
                     title = "Bio",
                     subtitle = bioDisplay,
                     onClick = { if (isReady) editingBio = true else onOpenTelegramAuth() }
@@ -458,7 +460,7 @@ fun ProfileScreen(
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
                 ProfileDetailRow(
                     icon = Icons.Default.DateRange,
-                    iconBg = Color(0xFFFF2D55),
+                    iconBg = tokens.statusDestructive,
                     title = "Date of Birth",
                     subtitle = dobDisplay,
                     onClick = {
@@ -484,7 +486,7 @@ fun ProfileScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (myProfile?.birthDay != null && isReady) {
                                 TextButton(onClick = { onUpdateBirthdate(null, null, null) }) {
-                                    Text("Clear", fontSize = 12.sp, color = Color(0xFFFF3B30))
+                                    Text("Clear", fontSize = 12.sp, color = tokens.statusDestructive)
                                 }
                             }
                             Icon(
@@ -504,7 +506,7 @@ fun ProfileScreen(
             ProfileGroupCard(header = "ACCOUNT & SHARE") {
                 ProfileDetailRow(
                     icon = Icons.Default.Share,
-                    iconBg = Color(0xFF0A84FF),
+                    iconBg = cs.primary,
                     title = "Share Profile Link",
                     subtitle = myProfile?.username?.takeIf { it.isNotBlank() }?.let { "https://t.me/$it" }
                         ?: "Set a username to share your t.me link",

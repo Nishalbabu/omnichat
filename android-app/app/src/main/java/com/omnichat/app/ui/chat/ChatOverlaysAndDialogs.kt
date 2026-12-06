@@ -78,6 +78,7 @@ import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18SheetAction
 import com.omnichat.app.ui.theme.IosDownloadIcon
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 import kotlinx.coroutines.delay
 
@@ -236,7 +237,7 @@ fun FullScreenPhotoDialog(
                                         isSavedToDownloads -> Icon(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = "Saved to Downloads/Telegram",
-                                            tint = Color(0xFF34C759),
+                                            tint = LumaTheme.tokens.statusSuccess,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         else -> IosDownloadIcon(
@@ -656,7 +657,7 @@ fun InAppVideoPlayerDialog(
 
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFF0A84FF).copy(alpha = 0.24f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
                             modifier = Modifier.springClickable {
                                 playbackSpeed = when {
                                     playbackSpeed < 1.25f -> 1.5f
@@ -674,9 +675,8 @@ fun InAppVideoPlayerDialog(
                                     playbackSpeed >= 1.4f -> "1.5x"
                                     else -> "1.0x"
                                 },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF64D2FF),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = LumaTheme.tokens.statusInfo,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -1006,8 +1006,8 @@ fun SneakPeekDialog(
                         )
                         Text(
                             text = "Sneak Peek • Read receipt not sent",
-                            fontSize = 11.sp,
-                            color = Color(0xFF8E8CFF)
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LumaTheme.tokens.stealthAccent
                         )
                     }
                     Text(

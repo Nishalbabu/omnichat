@@ -55,10 +55,14 @@ import androidx.compose.ui.unit.sp
 import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.data.preferences.LumaCornerStyle
 import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
+import com.omnichat.app.data.preferences.LumaThemeMode
+import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.OmniChatColors
 import com.omnichat.app.ui.theme.springClickable
 
@@ -70,10 +74,14 @@ import com.omnichat.app.ui.theme.springClickable
 fun CustomizeScreen(
     customization: LumaCustomization,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onSelectThemeMode: (LumaThemeMode) -> Unit = {},
     onSelectAccent: (LumaAccent) -> Unit,
     onSelectWallpaper: (LumaChatWallpaper) -> Unit,
     onSelectBubbleStyle: (LumaBubbleStyle) -> Unit,
     onSelectTextSize: (LumaMessageTextSize) -> Unit,
+    onSelectUiDensity: (LumaUiDensity) -> Unit = {},
+    onSelectCornerStyle: (LumaCornerStyle) -> Unit = {},
+    onToggleReducedMotion: (Boolean) -> Unit = {},
     onToggleCompactRows: (Boolean) -> Unit,
     onToggleSwipeToReply: (Boolean) -> Unit,
     onToggleGroupAvatars: (Boolean) -> Unit,
@@ -91,8 +99,9 @@ fun CustomizeScreen(
     onResetDefaults: () -> Unit,
     onBackClick: () -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+    val tokens = LumaTheme.tokens
+    val isDark = tokens.isDark
+    val headerBg = tokens.glassHeaderBg
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -172,11 +181,18 @@ fun CustomizeScreen(
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Column {
-                            CustomizeSwitchRow(
-                                title = "Dark Mode",
-                                subtitle = "True OLED black canvas",
-                                checked = customization.isDarkTheme,
-                                onCheckedChange = onToggleDarkTheme
+                            Text(
+                                text = "Appearance Mode",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaThemeMode.entries,
+                                selectedItem = customization.themeMode,
+                                labelOf = { it.label },
+                                onItemSelected = onSelectThemeMode,
+                                modifier = Modifier.padding(bottom = 6.dp)
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 16.dp),
@@ -310,6 +326,40 @@ fun CustomizeScreen(
                                 labelOf = { it.label },
                                 onItemSelected = onSelectTextSize
                             )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 2.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            Text(
+                                text = "Interface Density",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaUiDensity.entries,
+                                selectedItem = customization.uiDensity,
+                                labelOf = { it.label },
+                                onItemSelected = onSelectUiDensity
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 2.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            Text(
+                                text = "Corner Radius",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaCornerStyle.entries,
+                                selectedItem = customization.cornerStyle,
+                                labelOf = { it.label },
+                                onItemSelected = onSelectCornerStyle
+                            )
                         }
                     }
                 }
@@ -359,6 +409,13 @@ fun CustomizeScreen(
                                 subtitle = "Tactile taps on gestures and menus",
                                 checked = customization.hapticsEnabled,
                                 onCheckedChange = onToggleHaptics
+                            )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Reduce Motion",
+                                subtitle = "Minimize spring & slide transitions",
+                                checked = customization.reducedMotion,
+                                onCheckedChange = onToggleReducedMotion
                             )
                         }
                     }

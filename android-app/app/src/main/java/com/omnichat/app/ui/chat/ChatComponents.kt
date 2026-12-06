@@ -126,6 +126,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -162,6 +164,7 @@ import com.omnichat.app.ui.theme.Ios18SheetAction
 import com.omnichat.app.ui.theme.IosDownloadIcon
 import com.omnichat.app.ui.theme.IosReplyIcon
 import com.omnichat.app.ui.theme.LocalLumaCustomization
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.OmniChatColors
 import com.omnichat.app.ui.theme.springClickable
 
@@ -447,7 +450,8 @@ fun ChatDateSeparator(
 private data class IosBubbleShape(
     private val isOutgoing: Boolean,
     private val isGroupedWithPrev: Boolean,
-    private val isGroupedWithNext: Boolean
+    private val isGroupedWithNext: Boolean,
+    private val cornerScale: Float = 1.0f
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -455,8 +459,8 @@ private data class IosBubbleShape(
         density: Density
     ): Outline {
         val tailPx = with(density) { if (!isGroupedWithNext) 6.dp.toPx() else 0f }
-        val rLarge = with(density) { 19.dp.toPx() }
-        val rTight = with(density) { 5.dp.toPx() }
+        val rLarge = with(density) { (19f * cornerScale).dp.toPx() }
+        val rTight = with(density) { (5f * cornerScale).dp.toPx() }
         val w = size.width
         val h = size.height
 
@@ -585,6 +589,7 @@ fun MessageBubble(
     modifier: Modifier = Modifier
 ) {
     val customization = LocalLumaCustomization.current
+    val tokens = LumaTheme.tokens
     val isFailed = message.deliveryStatus == MessageDeliveryStatus.FAILED
     val alignment = if (message.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
     val haptic = LocalHapticFeedback.current
@@ -598,12 +603,10 @@ fun MessageBubble(
         derivedStateOf { (dragOffsetAnim.value / swipeThresholdPx) > 0.08f }
     }
 
-    val accentStart = Color(if (isDarkTheme) customization.accent.darkColor else customization.accent.lightColor)
-    val accentEnd = Color(if (isDarkTheme) customization.accent.bubbleEndDark else customization.accent.bubbleEndLight)
-    val outgoingBrush = remember(accentStart, accentEnd) {
-        Brush.linearGradient(listOf(accentStart, accentEnd))
+    val outgoingBrush = remember(tokens.outgoingBubbleStart, tokens.outgoingBubbleEnd) {
+        Brush.linearGradient(listOf(tokens.outgoingBubbleStart, tokens.outgoingBubbleEnd))
     }
-    val incomingColor = if (isDarkTheme) OmniChatColors.IncomingBubbleDark else OmniChatColors.IncomingBubbleLight
+    val incomingColor = tokens.incomingBubble
 
     val textColor = when {
         isFailed -> MaterialTheme.colorScheme.onErrorContainer
@@ -616,8 +619,10 @@ fun MessageBubble(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val cornerScale = tokens.cornerScale
     val bubbleShape: Shape = remember(
         customization.bubbleStyle,
+        cornerScale,
         message.isOutgoing,
         isGroupedWithPrev,
         isGroupedWithNext
@@ -626,19 +631,20 @@ fun MessageBubble(
             LumaBubbleStyle.IOS_TAIL -> IosBubbleShape(
                 isOutgoing = message.isOutgoing,
                 isGroupedWithPrev = isGroupedWithPrev,
-                isGroupedWithNext = isGroupedWithNext
+                isGroupedWithNext = isGroupedWithNext,
+                cornerScale = cornerScale
             )
             LumaBubbleStyle.PILL_SOFT -> RoundedCornerShape(
-                topStart = if (!message.isOutgoing && isGroupedWithPrev) 6.dp else 20.dp,
-                topEnd = if (message.isOutgoing && isGroupedWithPrev) 6.dp else 20.dp,
-                bottomStart = if (!message.isOutgoing && isGroupedWithNext) 6.dp else 20.dp,
-                bottomEnd = if (message.isOutgoing && isGroupedWithNext) 6.dp else 20.dp
+                topStart = ((if (!message.isOutgoing && isGroupedWithPrev) 6f else 20f) * cornerScale).dp,
+                topEnd = ((if (message.isOutgoing && isGroupedWithPrev) 6f else 20f) * cornerScale).dp,
+                bottomStart = ((if (!message.isOutgoing && isGroupedWithNext) 6f else 20f) * cornerScale).dp,
+                bottomEnd = ((if (message.isOutgoing && isGroupedWithNext) 6f else 20f) * cornerScale).dp
             )
             LumaBubbleStyle.COMPACT -> RoundedCornerShape(
-                topStart = if (!message.isOutgoing && isGroupedWithPrev) 4.dp else 11.dp,
-                topEnd = if (message.isOutgoing && isGroupedWithPrev) 4.dp else 11.dp,
-                bottomStart = if (!message.isOutgoing && isGroupedWithNext) 4.dp else 11.dp,
-                bottomEnd = if (message.isOutgoing && isGroupedWithNext) 4.dp else 11.dp
+                topStart = ((if (!message.isOutgoing && isGroupedWithPrev) 4f else 11f) * cornerScale).dp,
+                topEnd = ((if (message.isOutgoing && isGroupedWithPrev) 4f else 11f) * cornerScale).dp,
+                bottomStart = ((if (!message.isOutgoing && isGroupedWithNext) 4f else 11f) * cornerScale).dp,
+                bottomEnd = ((if (message.isOutgoing && isGroupedWithNext) 4f else 11f) * cornerScale).dp
             )
         }
     }
@@ -1043,13 +1049,13 @@ fun MessageBubble(
                             message.reactions.forEach { reaction ->
                                 val pillBg = when {
                                     reaction.isChosen && message.isOutgoing -> Color.White.copy(alpha = 0.28f)
-                                    reaction.isChosen -> accentStart.copy(alpha = 0.18f)
+                                    reaction.isChosen -> tokens.outgoingBubbleStart.copy(alpha = 0.18f)
                                     message.isOutgoing -> Color.Black.copy(alpha = 0.15f)
                                     else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
                                 }
                                 val pillBorder = when {
                                     reaction.isChosen && message.isOutgoing -> Color.White.copy(alpha = 0.75f)
-                                    reaction.isChosen -> accentStart.copy(alpha = 0.65f)
+                                    reaction.isChosen -> tokens.outgoingBubbleStart.copy(alpha = 0.65f)
                                     else -> Color.Transparent
                                 }
                                 Surface(
@@ -2324,8 +2330,7 @@ fun MultiSelectTopBar(
     onCancel: () -> Unit,
     onSelectAllToggle: () -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val glassBg = if (isDark) Color(0xEC161618) else Color(0xF5FAFAFC)
+    val glassBg = LumaTheme.tokens.glassHeaderBg
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = glassBg,
@@ -2488,9 +2493,20 @@ private fun MultiSelectDockItem(
 @Composable
 fun LumaMicIcon(
     tint: Color,
-    size: androidx.compose.ui.unit.Dp = 16.dp
+    size: androidx.compose.ui.unit.Dp = 16.dp,
+    contentDescription: String? = "Voice message"
 ) {
-    Canvas(modifier = Modifier.size(size)) {
+    Canvas(
+        modifier = Modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         val w = this.size.width
         val h = this.size.height
         val stroke = w * 0.12f

@@ -42,6 +42,24 @@ enum class LumaMessageTextSize(val label: String, val spValue: Float) {
     LARGE("Large", 18f)
 }
 
+enum class LumaThemeMode(val label: String) {
+    SYSTEM("System"),
+    DARK("Dark"),
+    LIGHT("Light")
+}
+
+enum class LumaUiDensity(val label: String, val spacingScale: Float) {
+    COMPACT("Compact", 0.85f),
+    COMFORTABLE("Balanced", 1.0f),
+    SPACIOUS("Spacious", 1.15f)
+}
+
+enum class LumaCornerStyle(val label: String, val cornerScale: Float) {
+    CRISP("Crisp", 0.72f),
+    BALANCED("Balanced", 1.0f),
+    ROUNDED("Rounded", 1.28f)
+}
+
 enum class LumaInAppTone(val label: String) {
     WHATSAPP_POP("WhatsApp Pop"),
     SOFT_CHIME("Soft Chime"),
@@ -79,7 +97,11 @@ data class LumaCustomization(
     val ghostReadMode: Boolean = false,
     val dataSaverMode: Boolean = false,
     val stripTrackingParams: Boolean = true,
-    val quickReplyBarEnabled: Boolean = true
+    val quickReplyBarEnabled: Boolean = true,
+    val themeMode: LumaThemeMode = LumaThemeMode.DARK,
+    val uiDensity: LumaUiDensity = LumaUiDensity.COMFORTABLE,
+    val cornerStyle: LumaCornerStyle = LumaCornerStyle.BALANCED,
+    val reducedMotion: Boolean = false
 )
 
 enum class PasscodeVerifyOutcome {
@@ -116,9 +138,20 @@ class AppPreferences(context: Context) {
         val bubbleName = prefs.getString(KEY_BUBBLE_STYLE, LumaBubbleStyle.IOS_TAIL.name)
         val textSizeName = prefs.getString(KEY_TEXT_SIZE, LumaMessageTextSize.MEDIUM.name)
         val inAppToneName = prefs.getString(KEY_IN_APP_TONE, LumaInAppTone.WHATSAPP_POP.name)
+        val isDarkSaved = prefs.getBoolean(KEY_DARK_THEME, true)
+        val themeModeName = prefs.getString(
+            KEY_THEME_MODE,
+            if (isDarkSaved) LumaThemeMode.DARK.name else LumaThemeMode.LIGHT.name
+        )
+        val compactSaved = prefs.getBoolean(KEY_COMPACT_ROWS, false)
+        val densityName = prefs.getString(
+            KEY_UI_DENSITY,
+            if (compactSaved) LumaUiDensity.COMPACT.name else LumaUiDensity.COMFORTABLE.name
+        )
+        val cornerName = prefs.getString(KEY_CORNER_STYLE, LumaCornerStyle.BALANCED.name)
 
         return LumaCustomization(
-            isDarkTheme = prefs.getBoolean(KEY_DARK_THEME, true),
+            isDarkTheme = isDarkSaved,
             accent = LumaAccent.entries.firstOrNull { it.name == accentName } ?: LumaAccent.BLUE,
             wallpaper = LumaChatWallpaper.entries.firstOrNull { it.name == wallpaperName } ?: LumaChatWallpaper.CLASSIC,
             bubbleStyle = LumaBubbleStyle.entries.firstOrNull { it.name == bubbleName } ?: LumaBubbleStyle.IOS_TAIL,
@@ -146,7 +179,11 @@ class AppPreferences(context: Context) {
             ghostReadMode = prefs.getBoolean(KEY_GHOST_READ_MODE, false),
             dataSaverMode = prefs.getBoolean(KEY_DATA_SAVER_MODE, false),
             stripTrackingParams = prefs.getBoolean(KEY_STRIP_TRACKING_PARAMS, true),
-            quickReplyBarEnabled = prefs.getBoolean(KEY_QUICK_REPLY_BAR, true)
+            quickReplyBarEnabled = prefs.getBoolean(KEY_QUICK_REPLY_BAR, true),
+            themeMode = LumaThemeMode.entries.firstOrNull { it.name == themeModeName } ?: LumaThemeMode.DARK,
+            uiDensity = LumaUiDensity.entries.firstOrNull { it.name == densityName } ?: LumaUiDensity.COMFORTABLE,
+            cornerStyle = LumaCornerStyle.entries.firstOrNull { it.name == cornerName } ?: LumaCornerStyle.BALANCED,
+            reducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false)
         )
     }
 
@@ -182,17 +219,49 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_DATA_SAVER_MODE, next.dataSaverMode)
             .putBoolean(KEY_STRIP_TRACKING_PARAMS, next.stripTrackingParams)
             .putBoolean(KEY_QUICK_REPLY_BAR, next.quickReplyBarEnabled)
+            .putString(KEY_THEME_MODE, next.themeMode.name)
+            .putString(KEY_UI_DENSITY, next.uiDensity.name)
+            .putString(KEY_CORNER_STYLE, next.cornerStyle.name)
+            .putBoolean(KEY_REDUCED_MOTION, next.reducedMotion)
             .apply()
         _customization.value = next
         _isDarkTheme.value = next.isDarkTheme
     }
 
-    fun setDarkTheme(enabled: Boolean) = updateCustomization { it.copy(isDarkTheme = enabled) }
+    fun setDarkTheme(enabled: Boolean) = updateCustomization {
+        it.copy(
+            isDarkTheme = enabled,
+            themeMode = if (enabled) LumaThemeMode.DARK else LumaThemeMode.LIGHT
+        )
+    }
+    fun setThemeMode(mode: LumaThemeMode) = updateCustomization {
+        it.copy(
+            themeMode = mode,
+            isDarkTheme = when (mode) {
+                LumaThemeMode.DARK -> true
+                LumaThemeMode.LIGHT -> false
+                LumaThemeMode.SYSTEM -> it.isDarkTheme
+            }
+        )
+    }
     fun setAccent(accent: LumaAccent) = updateCustomization { it.copy(accent = accent) }
     fun setWallpaper(wallpaper: LumaChatWallpaper) = updateCustomization { it.copy(wallpaper = wallpaper) }
     fun setBubbleStyle(style: LumaBubbleStyle) = updateCustomization { it.copy(bubbleStyle = style) }
     fun setTextSize(size: LumaMessageTextSize) = updateCustomization { it.copy(textSize = size) }
-    fun setCompactRows(enabled: Boolean) = updateCustomization { it.copy(compactRows = enabled) }
+    fun setUiDensity(density: LumaUiDensity) = updateCustomization {
+        it.copy(
+            uiDensity = density,
+            compactRows = density == LumaUiDensity.COMPACT
+        )
+    }
+    fun setCornerStyle(style: LumaCornerStyle) = updateCustomization { it.copy(cornerStyle = style) }
+    fun setReducedMotion(enabled: Boolean) = updateCustomization { it.copy(reducedMotion = enabled) }
+    fun setCompactRows(enabled: Boolean) = updateCustomization {
+        it.copy(
+            compactRows = enabled,
+            uiDensity = if (enabled) LumaUiDensity.COMPACT else LumaUiDensity.COMFORTABLE
+        )
+    }
     fun setSwipeToReply(enabled: Boolean) = updateCustomization { it.copy(swipeToReply = enabled) }
     fun setShowGroupAvatars(enabled: Boolean) = updateCustomization { it.copy(showGroupAvatars = enabled) }
     fun setHapticsEnabled(enabled: Boolean) = updateCustomization { it.copy(hapticsEnabled = enabled) }
@@ -341,6 +410,10 @@ class AppPreferences(context: Context) {
         private const val KEY_DATA_SAVER_MODE = "luma_data_saver_mode_v1"
         private const val KEY_STRIP_TRACKING_PARAMS = "luma_strip_tracking_params_v1"
         private const val KEY_QUICK_REPLY_BAR = "luma_quick_reply_bar_v1"
+        private const val KEY_THEME_MODE = "luma_theme_mode_v1"
+        private const val KEY_UI_DENSITY = "luma_ui_density_v1"
+        private const val KEY_CORNER_STYLE = "luma_corner_style_v1"
+        private const val KEY_REDUCED_MOTION = "luma_reduced_motion_v1"
         private const val KEY_CLEANED_LEGACY_MULTI_PLATFORM = "cleaned_legacy_multi_platform_v1"
     }
 }

@@ -84,6 +84,7 @@ import com.omnichat.app.ui.theme.Ios18SearchField
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
 import com.omnichat.app.ui.theme.IosDownloadIcon
 import com.omnichat.app.ui.theme.LumaBrandMark
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -96,8 +97,7 @@ private fun IosPushTopBar(
     backLabel: String = "Back",
     onBackClick: () -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+    val headerBg = LumaTheme.tokens.glassHeaderBg
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -900,7 +900,7 @@ fun SettingsScreen(
                                     checked = isDarkTheme,
                                     onCheckedChange = onToggleDarkTheme,
                                     colors = SwitchDefaults.colors(
-                                        checkedTrackColor = Color(0xFF30D158),
+                                        checkedTrackColor = LumaTheme.tokens.statusSuccess,
                                         checkedThumbColor = Color.White,
                                         uncheckedBorderColor = Color.Transparent
                                     )
@@ -995,7 +995,7 @@ fun SettingsScreen(
                                 ) {
                                     IosIconBadge(
                                         icon = Icons.Rounded.Notifications,
-                                        tint = Color(0xFFFF3B30)
+                                        tint = LumaTheme.tokens.statusDestructive
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -1242,7 +1242,7 @@ fun SettingsScreen(
                             ) {
                                 IosIconBadge(
                                     icon = Icons.Rounded.Warning,
-                                    tint = Color(0xFFFF453A)
+                                    tint = LumaTheme.tokens.statusDestructive
                                 )
                                 Text(
                                     text = "Erase All Local Cache",
@@ -1352,7 +1352,7 @@ private fun SettingsSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedTrackColor = Color(0xFF30D158),
+                checkedTrackColor = LumaTheme.tokens.statusSuccess,
                 checkedThumbColor = Color.White,
                 uncheckedBorderColor = Color.Transparent
             )

@@ -18,9 +18,12 @@ import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.preferences.LumaAccent
 import com.omnichat.app.data.preferences.LumaBubbleStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
+import com.omnichat.app.data.preferences.LumaCornerStyle
 import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
+import com.omnichat.app.data.preferences.LumaThemeMode
+import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.data.preferences.PasscodeVerifyOutcome
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.integration.telegram.ChatMemberItem
@@ -1065,10 +1068,14 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         repository.setDarkTheme(enabled)
     }
 
+    fun setThemeMode(mode: LumaThemeMode) = repository.setThemeMode(mode)
     fun setAccent(accent: LumaAccent) = repository.setAccent(accent)
     fun setWallpaper(wallpaper: LumaChatWallpaper) = repository.setWallpaper(wallpaper)
     fun setBubbleStyle(style: LumaBubbleStyle) = repository.setBubbleStyle(style)
     fun setTextSize(size: LumaMessageTextSize) = repository.setTextSize(size)
+    fun setUiDensity(density: LumaUiDensity) = repository.setUiDensity(density)
+    fun setCornerStyle(style: LumaCornerStyle) = repository.setCornerStyle(style)
+    fun setReducedMotion(enabled: Boolean) = repository.setReducedMotion(enabled)
     fun setCompactRows(enabled: Boolean) = repository.setCompactRows(enabled)
     fun setSwipeToReply(enabled: Boolean) = repository.setSwipeToReply(enabled)
     fun setShowGroupAvatars(enabled: Boolean) = repository.setShowGroupAvatars(enabled)

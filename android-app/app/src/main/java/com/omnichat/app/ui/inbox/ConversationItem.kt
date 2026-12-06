@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.theme.LocalLumaCustomization
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.OmniChatTheme
 
 private val AVATAR_MONOG_BRUSHES = listOf(
@@ -74,8 +75,10 @@ fun ConversationCard(
 ) {
     val hasUnread = conversation.unreadCount > 0
     val customization = LocalLumaCustomization.current
+    val tokens = LumaTheme.tokens
     val haptic = LocalHapticFeedback.current
-    val verticalPad = if (customization.compactRows) 7.dp else 11.dp
+    val basePad = if (customization.compactRows) 7f else 11f
+    val verticalPad = (basePad * tokens.spacingScale).dp
     val avatarSize = if (customization.compactRows) 44.dp else 54.dp
 
     Row(
@@ -192,9 +195,8 @@ fun ConversationCard(
                 if (!liveTypingLabel.isNullOrBlank()) {
                     Text(
                         text = liveTypingLabel,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF34C759),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.statusSuccess,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -206,14 +208,13 @@ fun ConversationCard(
                     ) {
                         Text(
                             text = "Draft: ",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFFFF3B30),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.statusDestructive,
                             maxLines = 1
                         )
                         Text(
                             text = conversation.draftText,
-                            fontSize = 13.5.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -250,6 +251,21 @@ fun ConversationCard(
                                 modifier = Modifier
                                     .padding(4.dp)
                                     .size(11.dp)
+                            )
+                        }
+                    }
+                    if (conversation.unreadMentionCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "@",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }

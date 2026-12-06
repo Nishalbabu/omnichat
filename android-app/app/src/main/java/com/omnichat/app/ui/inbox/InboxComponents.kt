@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -48,7 +49,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.Role
 import com.omnichat.app.integration.telegram.NewChatSearchResult
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,10 +95,10 @@ fun InboxTopBar(
         label = "inboxStatusDot"
     )
     val statusText = if (isSyncing && isConnected) "Syncing..." else connectionLabel
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tokens = LumaTheme.tokens
     val headerBg by animateColorAsState(
         targetValue = if (isCollapsed) {
-            if (isDark) Color(0xEB121214) else Color(0xF2F9F9FB)
+            tokens.glassHeaderBg
         } else {
             MaterialTheme.colorScheme.background
         },
@@ -152,16 +155,42 @@ fun InboxTopBar(
                 if (onToggleGhostMode != null) {
                     Surface(
                         shape = CircleShape,
-                        color = if (isGhostMode) Color(0xFF5E5CE6) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        color = if (isGhostMode) tokens.stealthAccent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                         border = if (isGhostMode) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                        modifier = Modifier.springClickable(pressedScale = 0.90f, onClick = onToggleGhostMode)
+                        modifier = Modifier.springClickable(
+                            pressedScale = 0.90f,
+                            role = Role.Button,
+                            contentDescription = if (isGhostMode) "Ghost mode enabled, tap to disable" else "Enable Ghost mode",
+                            onClick = onToggleGhostMode
+                        )
                     ) {
                         Text(
                             text = if (isGhostMode) "Ghost ON" else "Ghost",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isGhostMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .size(32.dp)
+                        .springClickable(
+                            pressedScale = 0.90f,
+                            role = Role.Button,
+                            contentDescription = "Universal Search",
+                            onClick = onUnifiedSearchClick
+                        )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Universal Search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }

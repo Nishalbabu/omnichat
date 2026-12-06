@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.omnichat.app.data.preferences.PasscodeVerifyOutcome
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 
 private const val PIN_LENGTH = 4
@@ -167,7 +169,7 @@ fun LumaAppLockOverlay(
                 Text(
                     text = errorText ?: "Enter your 4-digit passcode",
                     fontSize = 13.5.sp,
-                    color = if (errorText != null) Color(0xFFFF3B30) else cs.onSurfaceVariant
+                    color = if (errorText != null) LumaTheme.tokens.statusDestructive else cs.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(24.dp))
                 Row(
@@ -255,7 +257,12 @@ private fun PasscodeKeyButton(
     Surface(
         modifier = Modifier
             .size(72.dp)
-            .springClickable(pressedScale = 0.90f, onClick = onClick)
+            .springClickable(
+                pressedScale = 0.90f,
+                role = Role.Button,
+                contentDescription = label,
+                onClick = onClick
+            )
             .clip(CircleShape),
         shape = CircleShape,
         color = if (isSubtle) cs.primary.copy(alpha = 0.12f) else cs.surface,
@@ -384,7 +391,7 @@ fun PasscodeSetupDialog(
                     }
                 }
                 if (error != null) {
-                    Text(text = error.orEmpty(), fontSize = 12.sp, color = Color(0xFFFF3B30))
+                    Text(text = error.orEmpty(), fontSize = 12.sp, color = LumaTheme.tokens.statusDestructive)
                 }
                 if (hasDecoyPasscode) {
                     TextButton(
@@ -403,7 +410,7 @@ fun PasscodeSetupDialog(
                             onDismiss()
                         }
                     ) {
-                        Text("Disable Passcode Lock", color = Color(0xFFFF3B30))
+                        Text("Disable Passcode Lock", color = LumaTheme.tokens.statusDestructive)
                     }
                 }
             }
