@@ -228,6 +228,9 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     private val _sneakPeekMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val sneakPeekMessages: StateFlow<List<ChatMessage>> = _sneakPeekMessages
 
+    private val _mutedByChatId = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
+    val mutedByChatId: StateFlow<Map<Long, Boolean>> = _mutedByChatId
+
     private val _inChatSearchMatchIds = MutableStateFlow<List<String>>(emptyList())
     val inChatSearchMatchIds: StateFlow<List<String>> = _inChatSearchMatchIds
 
@@ -775,7 +778,23 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             val res = telegramManager.setChatMuted(current.tdChatId, muted)
             if (res.isSuccess) {
                 _activeProfileDetails.value = current.copy(isMuted = muted)
+                _mutedByChatId.value = _mutedByChatId.value + (current.tdChatId to muted)
                 _statusBanner.value = if (muted) "Muted ${current.title}" else "Unmuted ${current.title}"
+            } else {
+                _statusBanner.value = res.exceptionOrNull()?.message ?: "Unable to update mute setting"
+            }
+        }
+    }
+
+    fun toggleChatMuted(conversationId: String) {
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        val currentlyMuted = _mutedByChatId.value[tdChatId] ?: false
+        val targetMuted = !currentlyMuted
+        viewModelScope.launch {
+            val res = telegramManager.setChatMuted(tdChatId, targetMuted)
+            if (res.isSuccess) {
+                _mutedByChatId.value = _mutedByChatId.value + (tdChatId to targetMuted)
+                _statusBanner.value = if (targetMuted) "Notifications muted" else "Notifications unmuted"
             } else {
                 _statusBanner.value = res.exceptionOrNull()?.message ?: "Unable to update mute setting"
             }

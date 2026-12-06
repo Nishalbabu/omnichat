@@ -546,6 +546,24 @@ fun sanitizeTrackingUrls(text: String): String {
     }
 }
 
+/**
+ * Extracts the first HTTP(S) URL from text or entity extras and returns its tracker-stripped form.
+ */
+fun extractFirstCleanUrl(text: String, entities: List<LumaTextEntity> = emptyList()): String? {
+    val entityUrl = entities.firstOrNull {
+        it.kind == LumaTextEntityKind.URL && !it.extra.isNullOrBlank()
+    }?.extra
+    if (!entityUrl.isNullOrBlank()) {
+        return sanitizeTrackingUrl(entityUrl)
+    }
+    val match = URL_FINDER_REGEX.find(text) ?: return null
+    var raw = match.value
+    while (raw.isNotEmpty() && raw.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')')) {
+        raw = raw.dropLast(1)
+    }
+    return if (raw.isNotEmpty()) sanitizeTrackingUrl(raw) else null
+}
+
 fun filterChatDisplayRows(
     rows: List<ChatDisplayRow>,
     filterKind: ChatFilterKind

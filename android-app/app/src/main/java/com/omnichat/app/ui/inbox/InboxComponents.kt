@@ -63,6 +63,8 @@ fun InboxTopBar(
     connectionLabel: String,
     isSyncing: Boolean,
     isCollapsed: Boolean = false,
+    isGhostMode: Boolean = false,
+    onToggleGhostMode: (() -> Unit)? = null,
     onUnifiedSearchClick: () -> Unit = {},
     onSyncClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
@@ -126,6 +128,22 @@ fun InboxTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (onToggleGhostMode != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isGhostMode) Color(0xFF5E5CE6) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        border = if (isGhostMode) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier.springClickable(pressedScale = 0.90f, onClick = onToggleGhostMode)
+                    ) {
+                        Text(
+                            text = if (isGhostMode) "Ghost ON" else "Ghost",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isGhostMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 if (onNewChatClick != null) {
                     Surface(
                         shape = CircleShape,

@@ -169,6 +169,8 @@ fun ChatScreen(
     onTranslateMessage: (ChatMessage) -> Unit = {},
     onMarkReadNow: () -> Unit = {},
     onPrefetchThumbnails: (List<String>) -> Unit = {},
+    isChatMuted: Boolean = false,
+    onToggleChatMute: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (conversation == null) {
@@ -645,6 +647,8 @@ fun ChatScreen(
                                 activeTypeFilter = ChatFilterKind.ALL
                             }
                         },
+                        isChatMuted = isChatMuted,
+                        onToggleMuteClick = onToggleChatMute,
                         onTogglePin = onTogglePin,
                         onScheduleReminderClick = { showReminderDialog = true },
                         onAutoDeleteMenuClick = { showAutoDeleteDialog = true },
@@ -863,7 +867,9 @@ fun ChatScreen(
                         } else {
                             null
                         },
-                        showQuickReplies = customization.quickReplyBarEnabled && editingTarget == null,
+                        showQuickReplies = customization.quickReplyBarEnabled &&
+                            editingTarget == null &&
+                            conversation.category != ConversationCategory.WORK,
                         onQuickReplyClick = { quickReply ->
                             val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
                             onSendMessage(quickReply, replyId)
@@ -1249,6 +1255,24 @@ fun ChatScreen(
                 )
             }
             if (target.text.isNotBlank()) {
+                val cleanUrl = remember(target.text, target.textEntities) {
+                    extractFirstCleanUrl(target.text, target.textEntities)
+                }
+                if (cleanUrl != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Copy Clean Link",
+                            subtitle = cleanUrl,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Clean link", cleanUrl))
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Clean link copied")
+                                }
+                            }
+                        )
+                    )
+                }
                 add(
                     Ios18SheetAction(
                         label = "Translate Message",

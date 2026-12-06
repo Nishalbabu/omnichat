@@ -69,6 +69,8 @@ import com.omnichat.app.integration.telegram.DownloadedDeviceFile
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.theme.Ios18SearchField
+import com.omnichat.app.ui.theme.Ios18SegmentedControl
 import com.omnichat.app.ui.theme.IosDownloadIcon
 import com.omnichat.app.ui.theme.springClickable
 import java.io.File
@@ -341,41 +343,20 @@ fun DownloadsScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(cs.background)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(
-                            DownloadsHubTab.SAVED to "On Device (${files.size})",
-                            DownloadsHubTab.AVAILABLE to "Available (${availableMedia.size})"
-                        ).forEach { (tab, title) ->
-                            val selected = hubTab == tab
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { hubTab = tab },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) cs.surface else Color.Transparent,
-                                shadowElevation = if (selected) 2.dp else 0.dp
-                            ) {
-                                Text(
-                                    text = title,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) cs.onSurface else cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp)
-                                )
+                    Ios18SegmentedControl(
+                        items = listOf(DownloadsHubTab.SAVED, DownloadsHubTab.AVAILABLE),
+                        selectedItem = hubTab,
+                        labelOf = { tab ->
+                            when (tab) {
+                                DownloadsHubTab.SAVED -> "On Device (${files.size})"
+                                DownloadsHubTab.AVAILABLE -> "Available (${availableMedia.size})"
                             }
-                        }
-                    }
+                        },
+                        onItemSelected = { hubTab = it },
+                        modifier = Modifier.padding(horizontal = 0.dp, vertical = 2.dp)
+                    )
                 }
             }
         }
@@ -385,54 +366,20 @@ fun DownloadsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            if (hubTab == DownloadsHubTab.SAVED) "Search saved files..." else "Search available files or chats...",
-                            fontSize = 14.sp,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear",
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = cs.surface,
-                        unfocusedContainerColor = cs.surface,
-                        focusedBorderColor = cs.primary.copy(alpha = 0.6f),
-                        unfocusedBorderColor = cs.outlineVariant.copy(alpha = 0.6f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Ios18SearchField(
+                    query = searchQuery,
+                    placeholder = if (hubTab == DownloadsHubTab.SAVED) "Search saved files" else "Search available files or chats",
+                    onQueryChange = { searchQuery = it }
                 )
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DownloadCategoryFilter.entries.forEach { cat ->

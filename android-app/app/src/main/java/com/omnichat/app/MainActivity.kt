@@ -522,6 +522,8 @@ fun OmniChatApp(
                                     chatFolders = chatFolders,
                                     activeFolderId = uiState.activeFolderId,
                                     onFolderSelected = viewModel::onFolderSelected,
+                                    isGhostMode = customization.ghostReadMode,
+                                    onToggleGhostMode = { viewModel.setGhostReadMode(!customization.ghostReadMode) },
                                     onSearchQueryChange = viewModel::onSearchQueryChange,
                                     onFilterSelected = viewModel::onFilterSelected,
                                     onConversationClick = { conv ->
@@ -588,7 +590,6 @@ fun OmniChatApp(
                                     syncedChatCount = uiState.conversations.size,
                                     savedDownloadsCount = deviceDownloads.size,
                                     savedMessagesCount = uiState.savedMessages.size,
-                                    separateGroupsChannelsTab = customization.separateGroupsChannelsTab,
                                     profileBusy = profileBusy,
                                     profileFeedback = profileFeedback,
                                     onRefreshProfile = viewModel::refreshMyProfile,
@@ -597,7 +598,6 @@ fun OmniChatApp(
                                     onUpdateBio = viewModel::updateMyProfileBio,
                                     onUpdateUsername = viewModel::updateMyProfileUsername,
                                     onUpdateBirthdate = viewModel::updateMyProfileBirthdate,
-                                    onToggleMergeGroups = viewModel::setSeparateGroupsChannelsTab,
                                     onOpenSavedMessages = {
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.SAVED)
@@ -605,10 +605,6 @@ fun OmniChatApp(
                                     onOpenDownloads = {
                                         suppressNextPopTransition = false
                                         navController.navigate(Routes.DOWNLOADS)
-                                    },
-                                    onOpenCustomize = {
-                                        suppressNextPopTransition = false
-                                        navController.navigate(Routes.CUSTOMIZE)
                                     },
                                     onOpenTelegramAuth = {
                                         suppressNextPopTransition = false
@@ -758,7 +754,6 @@ fun OmniChatApp(
                             syncedChatCount = uiState.conversations.size,
                             savedDownloadsCount = deviceDownloads.size,
                             savedMessagesCount = uiState.savedMessages.size,
-                            separateGroupsChannelsTab = customization.separateGroupsChannelsTab,
                             profileBusy = profileBusy,
                             profileFeedback = profileFeedback,
                             onRefreshProfile = viewModel::refreshMyProfile,
@@ -767,7 +762,6 @@ fun OmniChatApp(
                             onUpdateBio = viewModel::updateMyProfileBio,
                             onUpdateUsername = viewModel::updateMyProfileUsername,
                             onUpdateBirthdate = viewModel::updateMyProfileBirthdate,
-                            onToggleMergeGroups = viewModel::setSeparateGroupsChannelsTab,
                             onOpenSavedMessages = {
                                 suppressNextPopTransition = false
                                 navController.navigate(Routes.SAVED)
@@ -775,10 +769,6 @@ fun OmniChatApp(
                             onOpenDownloads = {
                                 suppressNextPopTransition = false
                                 navController.navigate(Routes.DOWNLOADS)
-                            },
-                            onOpenCustomize = {
-                                suppressNextPopTransition = false
-                                navController.navigate(Routes.CUSTOMIZE)
                             },
                             onOpenTelegramAuth = {
                                 suppressNextPopTransition = false
@@ -809,11 +799,7 @@ fun OmniChatApp(
                             onToggleAnimateDpOnScroll = viewModel::setAnimateDpOnChatScroll,
                             onToggleShowChatBackLabel = viewModel::setShowChatBackLabel,
                             onToggleHighQualityProfilePreview = viewModel::setHighQualityProfilePreview,
-                            onToggleNotifyPersonal = viewModel::setNotifyPersonal,
-                            onToggleNotifyGroups = viewModel::setNotifyGroups,
-                            onToggleNotifyChannels = viewModel::setNotifyChannels,
-                            onToggleInAppSound = viewModel::setInAppNotificationSound,
-                            onSelectInAppTone = viewModel::setInAppTone,
+                            onToggleQuickReplyBar = viewModel::setQuickReplyBarEnabled,
                             onResetDefaults = viewModel::resetCustomization,
                             onBackClick = { navController.popBackStack() }
                         )
@@ -1058,12 +1044,14 @@ private fun ChatRouteContent(
     val threadComments by viewModel.threadComments.collectAsState()
     val messageViewers by viewModel.messageViewers.collectAsState()
     val translatedMessages by viewModel.translatedMessages.collectAsState()
+    val mutedByChatId by viewModel.mutedByChatId.collectAsState()
     val tdChatId = remember(conversationId) {
         TelegramMapper.extractChatId(conversationId)
     }
     val isLoadingOlderHistory = tdChatId != null && loadingHistoryChatIds.contains(tdChatId)
     val presenceOrTypingLabel = tdChatId?.let { chatActionLabels[it] ?: chatPresenceLabels[it] }
     val pinnedMessage = tdChatId?.let { pinnedMessagesByChat[it] }
+    val isChatMuted = tdChatId?.let { mutedByChatId[it] } ?: false
 
     ChatScreen(
         conversation = conversation,
@@ -1203,6 +1191,8 @@ private fun ChatRouteContent(
         translatedMessages = translatedMessages,
         onTranslateMessage = { msg -> viewModel.translateMessage(conversationId, msg) },
         onMarkReadNow = { viewModel.markConversationRead(conversationId) },
-        onPrefetchThumbnails = viewModel::prefetchThumbnails
+        onPrefetchThumbnails = viewModel::prefetchThumbnails,
+        isChatMuted = isChatMuted,
+        onToggleChatMute = { viewModel.toggleChatMuted(conversationId) }
     )
 }

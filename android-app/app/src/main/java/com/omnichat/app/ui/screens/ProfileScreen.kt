@@ -91,7 +91,6 @@ fun ProfileScreen(
     syncedChatCount: Int,
     savedDownloadsCount: Int,
     savedMessagesCount: Int,
-    separateGroupsChannelsTab: Boolean,
     profileBusy: Boolean,
     profileFeedback: String?,
     onRefreshProfile: () -> Unit,
@@ -100,10 +99,8 @@ fun ProfileScreen(
     onUpdateBio: (String) -> Unit,
     onUpdateUsername: (String) -> Unit,
     onUpdateBirthdate: (Int?, Int?, Int?) -> Unit,
-    onToggleMergeGroups: (Boolean) -> Unit,
     onOpenSavedMessages: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenCustomize: () -> Unit,
     onOpenTelegramAuth: () -> Unit,
     onDismissFeedback: () -> Unit
 ) {
@@ -418,12 +415,12 @@ fun ProfileScreen(
 
         item {
             Spacer(modifier = Modifier.height(10.dp))
-            ProfileGroupCard(header = "TELEGRAM PROFILE") {
+            ProfileGroupCard(header = "IDENTITY") {
                 ProfileDetailRow(
                     icon = Icons.Default.AccountCircle,
                     iconBg = Color(0xFF007AFF),
-                    title = "Profile Photo (DP)",
-                    subtitle = "Choose a high-res photo from gallery",
+                    title = "Profile Photo",
+                    subtitle = "Update high-res photo from gallery",
                     onClick = {
                         if (isReady) {
                             photoPicker.launch(
@@ -441,6 +438,14 @@ fun ProfileScreen(
                     title = "Display Name",
                     subtitle = displayName,
                     onClick = { if (isReady) editingName = true else onOpenTelegramAuth() }
+                )
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
+                ProfileDetailRow(
+                    icon = Icons.Default.Share,
+                    iconBg = Color(0xFFFF9500),
+                    title = "Username",
+                    subtitle = usernameDisplay,
+                    onClick = { if (isReady) editingUsername = true else onOpenTelegramAuth() }
                 )
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
                 ProfileDetailRow(
@@ -491,28 +496,24 @@ fun ProfileScreen(
                         }
                     }
                 )
-                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
-                ProfileDetailRow(
-                    icon = Icons.Default.Share,
-                    iconBg = Color(0xFFFF9500),
-                    title = "Username",
-                    subtitle = usernameDisplay,
-                    onClick = { if (isReady) editingUsername = true else onOpenTelegramAuth() }
-                )
             }
         }
 
         item {
             Spacer(modifier = Modifier.height(14.dp))
-            ProfileGroupCard(header = "EXTRA FEATURES & WORKSPACE") {
-                if (!myProfile?.username.isNullOrBlank()) {
-                    ProfileDetailRow(
-                        icon = Icons.Default.Share,
-                        iconBg = Color(0xFF0A84FF),
-                        title = "Share Profile Link",
-                        subtitle = "https://t.me/${myProfile?.username}",
-                        onClick = {
-                            val link = "https://t.me/${myProfile?.username}"
+            ProfileGroupCard(header = "ACCOUNT & SHARE") {
+                ProfileDetailRow(
+                    icon = Icons.Default.Share,
+                    iconBg = Color(0xFF0A84FF),
+                    title = "Share Profile Link",
+                    subtitle = myProfile?.username?.takeIf { it.isNotBlank() }?.let { "https://t.me/$it" }
+                        ?: "Set a username to share your t.me link",
+                    onClick = {
+                        val uname = myProfile?.username?.takeIf { it.isNotBlank() }
+                        if (uname == null) {
+                            if (isReady) editingUsername = true else onOpenTelegramAuth()
+                        } else {
+                            val link = "https://t.me/$uname"
                             clipboard.setText(AnnotatedString(link))
                             localCopiedBanner = true
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -521,9 +522,9 @@ fun ProfileScreen(
                             }
                             runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Telegram Profile")) }
                         }
-                    )
-                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
-                }
+                    }
+                )
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
                 ProfileDetailRow(
                     icon = Icons.Default.Star,
                     iconBg = Color(0xFFFFCC00),
@@ -532,21 +533,12 @@ fun ProfileScreen(
                     onClick = onOpenSavedMessages
                 )
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
-                ProfileToggleRow(
-                    icon = Icons.Default.Settings,
-                    iconBg = Color(0xFF30B0C7),
-                    title = "Merge Chats & Groups",
-                    subtitle = "Show Direct, Groups & Channels in one Chats tab",
-                    checked = !separateGroupsChannelsTab,
-                    onCheckedChange = { merge -> onToggleMergeGroups(!merge) }
-                )
-                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp, modifier = Modifier.padding(start = 58.dp))
                 ProfileDetailRow(
                     icon = Icons.Default.Settings,
-                    iconBg = Color(0xFF8E8E93),
-                    title = "Appearance & Customization",
-                    subtitle = "Wallpaper, accent tint, bubble style & notifications",
-                    onClick = onOpenCustomize
+                    iconBg = Color(0xFF32ADE6),
+                    title = "Telegram Session & Sign Out",
+                    subtitle = "${telegramState.connectionLabel} • Manage account & API keys",
+                    onClick = onOpenTelegramAuth
                 )
             }
         }

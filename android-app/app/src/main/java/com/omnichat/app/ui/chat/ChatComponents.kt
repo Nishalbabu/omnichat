@@ -177,10 +177,12 @@ fun ChatTopBar(
     isChatScrolled: Boolean = false,
     presenceOrTypingLabel: String? = null,
     isGhostMode: Boolean = false,
+    isChatMuted: Boolean = false,
     onBackClick: () -> Unit,
     onAvatarClick: (() -> Unit)? = null,
     onSearchInChatClick: (() -> Unit)? = null,
     onToggleFiltersClick: (() -> Unit)? = null,
+    onToggleMuteClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onScheduleReminderClick: () -> Unit,
     onAutoDeleteMenuClick: (() -> Unit)? = null,
@@ -368,6 +370,14 @@ fun ChatTopBar(
                             label = "Filter by Type",
                             subtitle = "View Media, Files, Links, or Polls",
                             onClick = onToggleFiltersClick
+                        )
+                    )
+                }
+                if (onToggleMuteClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = if (isChatMuted) "Unmute Notifications" else "Mute Notifications",
+                            onClick = onToggleMuteClick
                         )
                     )
                 }

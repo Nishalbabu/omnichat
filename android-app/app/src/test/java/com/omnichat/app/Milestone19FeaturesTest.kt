@@ -12,6 +12,7 @@ import com.omnichat.app.ui.chat.MessagePollData
 import com.omnichat.app.ui.chat.PollOptionItem
 import com.omnichat.app.ui.chat.applyMarkdownToken
 import com.omnichat.app.ui.chat.buildLinkifiedMessageText
+import com.omnichat.app.ui.chat.extractFirstCleanUrl
 import com.omnichat.app.ui.chat.filterChatDisplayRows
 import com.omnichat.app.ui.chat.sanitizeTrackingUrl
 import com.omnichat.app.ui.chat.sanitizeTrackingUrls
@@ -119,5 +120,12 @@ class Milestone19FeaturesTest {
         assertEquals("****", applyMarkdownToken("", "**"))
         assertEquals("Hello **", applyMarkdownToken("Hello", "**").replace("****", "**"))
         assertEquals("Hello ||||", applyMarkdownToken("Hello", "||"))
+    }
+
+    @Test
+    fun extractFirstCleanUrlReturnsTrackerFreeLink() {
+        val clean = extractFirstCleanUrl("Deal: https://amzn.to/abc?tag=keep&utm_source=tg!")
+        assertEquals("https://amzn.to/abc?tag=keep", clean)
+        assertEquals(null, extractFirstCleanUrl("Plain message without links"))
     }
 }

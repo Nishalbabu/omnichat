@@ -87,11 +87,7 @@ fun CustomizeScreen(
     onToggleAnimateDpOnScroll: (Boolean) -> Unit = {},
     onToggleShowChatBackLabel: (Boolean) -> Unit = {},
     onToggleHighQualityProfilePreview: (Boolean) -> Unit = {},
-    onToggleNotifyPersonal: (Boolean) -> Unit = {},
-    onToggleNotifyGroups: (Boolean) -> Unit = {},
-    onToggleNotifyChannels: (Boolean) -> Unit = {},
-    onToggleInAppSound: (Boolean) -> Unit = {},
-    onSelectInAppTone: (LumaInAppTone) -> Unit = {},
+    onToggleQuickReplyBar: (Boolean) -> Unit = {},
     onResetDefaults: () -> Unit,
     onBackClick: () -> Unit
 ) {
@@ -414,6 +410,13 @@ fun CustomizeScreen(
                                 checked = customization.hideUnstartedChats,
                                 onCheckedChange = onToggleHideUnstartedChats
                             )
+                            CustomizeDivider()
+                            CustomizeSwitchRow(
+                                title = "Smart Quick-Reply Chips",
+                                subtitle = "Show 1-tap reply chips when composer is empty",
+                                checked = customization.quickReplyBarEnabled,
+                                onCheckedChange = onToggleQuickReplyBar
+                            )
                         }
                     }
                 }
@@ -450,63 +453,6 @@ fun CustomizeScreen(
                                 checked = customization.highQualityProfilePreview,
                                 onCheckedChange = onToggleHighQualityProfilePreview
                             )
-                        }
-                    }
-                }
-            }
-
-            // Notifications & WhatsApp-Style In-App Tone
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CustomizeSectionHeader("Notifications & In-App Sound")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            CustomizeSwitchRow(
-                                title = "Personal Chats",
-                                subtitle = "Notify on direct personal messages",
-                                checked = customization.notifyPersonal,
-                                onCheckedChange = onToggleNotifyPersonal
-                            )
-                            CustomizeDivider()
-                            CustomizeSwitchRow(
-                                title = "Group Chats",
-                                subtitle = "Notify on incoming group messages",
-                                checked = customization.notifyGroups,
-                                onCheckedChange = onToggleNotifyGroups
-                            )
-                            CustomizeDivider()
-                            CustomizeSwitchRow(
-                                title = "Channels",
-                                subtitle = "Notify on channel broadcasts",
-                                checked = customization.notifyChannels,
-                                onCheckedChange = onToggleNotifyChannels
-                            )
-                            CustomizeDivider()
-                            CustomizeSwitchRow(
-                                title = "In-App Notification Sound",
-                                subtitle = "Play WhatsApp-style pop while using Luma",
-                                checked = customization.inAppNotificationSound,
-                                onCheckedChange = onToggleInAppSound
-                            )
-                            CustomizeDivider()
-                            Text(
-                                text = "In-App Tone (tap to preview)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 16.dp, top = 6.dp)
-                            )
-                            Ios18SegmentedControl(
-                                items = LumaInAppTone.entries,
-                                selectedItem = customization.inAppTone,
-                                labelOf = { it.label.replace("WhatsApp ", "") },
-                                onItemSelected = onSelectInAppTone
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
                         }
                     }
                 }

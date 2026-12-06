@@ -862,54 +862,10 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Apple ID-style Luma profile card
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .springClickable(pressedScale = 0.985f, onClick = onOpenTelegramConnect),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        LumaBrandMark(size = 54.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = telegramAccountLabel,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Telegram • $telegramStatusLabel",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
+            // Card 1: Appearance & Workspace
             item {
                 Column {
-                    IosSectionLabel("Telegram Sync & Chats")
+                    IosSectionLabel("Appearance & Workspace")
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -917,12 +873,50 @@ fun SettingsScreen(
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                IosIconBadge(
+                                    icon = Icons.Rounded.Star,
+                                    tint = Color(0xFF1C1C1E)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Dark Mode",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "True OLED dark & iOS light surfaces",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = isDarkTheme,
+                                    onCheckedChange = onToggleDarkTheme,
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = Color(0xFF30D158),
+                                        checkedThumbColor = Color.White,
+                                        uncheckedBorderColor = Color.Transparent
+                                    )
+                                )
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
                             SettingsNavRow(
-                                icon = Icons.Rounded.Person,
-                                iconColor = Color(0xFF5856D6),
-                                title = "Edit Profile",
-                                trailingText = "DP, Name, Bio, DOB",
-                                onClick = onOpenProfile
+                                icon = Icons.Rounded.Star,
+                                iconColor = Color(0xFFFF375F),
+                                title = "Customize Look, Tabs & Gestures",
+                                trailingText = "${customization.accent.label} • ${customization.wallpaper.label}",
+                                onClick = onOpenCustomize
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
@@ -930,11 +924,23 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             SettingsNavRow(
-                                icon = Icons.Rounded.AccountCircle,
-                                iconColor = Color(0xFF0A84FF),
-                                title = "Telegram Session",
-                                trailingText = telegramStatusLabel,
-                                onClick = onOpenTelegramConnect
+                                icon = Icons.Rounded.Info,
+                                iconColor = Color(0xFF5E5CE6),
+                                title = "Archived Chats",
+                                trailingText = archivedCount.toString(),
+                                onClick = onOpenArchived
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsNavRow(
+                                icon = Icons.Rounded.DateRange,
+                                iconColor = Color(0xFFFF9F0A),
+                                title = "Follow-Up Reminders",
+                                trailingText = activeRemindersCount.toString(),
+                                onClick = onOpenReminders
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
@@ -945,43 +951,8 @@ fun SettingsScreen(
                                 icon = Icons.Rounded.Refresh,
                                 iconColor = Color(0xFF32ADE6),
                                 title = "Sync Chats Now",
+                                trailingText = telegramStatusLabel,
                                 onClick = onSyncTelegramNow
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.Info,
-                                iconColor = Color(0xFF5E5CE6),
-                                title = "Archived Conversations",
-                                trailingText = archivedCount.toString(),
-                                onClick = onOpenArchived
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.Star,
-                                iconColor = Color(0xFFFF9F0A),
-                                title = "Saved Messages",
-                                trailingText = savedCount.toString(),
-                                onClick = onOpenSavedMessages
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.DateRange,
-                                iconColor = Color(0xFFFF375F),
-                                title = "Follow-Up Reminders",
-                                trailingText = activeRemindersCount.toString(),
-                                onClick = onOpenReminders
                             )
                             if (!customization.showDownloadsTab) {
                                 HorizontalDivider(
@@ -1002,9 +973,10 @@ fun SettingsScreen(
                 }
             }
 
+            // Card 2: Notifications & Sounds
             item {
                 Column {
-                    IosSectionLabel("Notifications & In-App Sounds")
+                    IosSectionLabel("Notifications & Sounds")
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -1032,7 +1004,7 @@ fun SettingsScreen(
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
-                                            text = "Grant Android notification permission for background alerts",
+                                            text = "Grant Android alert permission",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1078,195 +1050,29 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             SettingsSwitchRow(
-                                title = "In-App Notification Sound",
-                                subtitle = "WhatsApp-style tone while inside Luma",
+                                title = "In-App Sound",
+                                subtitle = "WhatsApp-style tone while using Luma",
                                 checked = customization.inAppNotificationSound,
                                 onCheckedChange = onToggleInAppSound
                             )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            Text(
-                                text = "In-App Tone (tap to preview)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 16.dp, top = 8.dp)
-                            )
-                            Ios18SegmentedControl(
-                                items = LumaInAppTone.entries,
-                                selectedItem = customization.inAppTone,
-                                labelOf = { it.label.replace("WhatsApp ", "") },
-                                onItemSelected = onSelectInAppTone
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                        }
-                    }
-                }
-            }
-
-            item {
-                Column {
-                    IosSectionLabel("Tabs, Downloads & Chat Behavior")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                    ) {
-                        Column {
-                            SettingsSwitchRow(
-                                title = "Separate Groups & Channels Tab",
-                                subtitle = "Split Groups & Channels out of unified Chats",
-                                checked = customization.separateGroupsChannelsTab,
-                                onCheckedChange = onToggleSeparateGroupsTab
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Show Profile Tab",
-                                subtitle = "Dedicated pill tab for DP, Name, Bio & DOB",
-                                checked = customization.showProfileTab,
-                                onCheckedChange = onToggleShowProfileTab
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Show Downloads Tab",
-                                subtitle = "Pill tab for active progress, available & saved files",
-                                checked = customization.showDownloadsTab,
-                                onCheckedChange = onToggleShowDownloadsTab
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Save Straight to Device Storage",
-                                subtitle = "Export to Downloads/Telegram & purge duplicate cache",
-                                checked = customization.saveDownloadsDirectToStorage,
-                                onCheckedChange = onToggleDirectDownloadStorage
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Hide Unstarted Chats",
-                                subtitle = "Hide contacts without messages on main Chats",
-                                checked = customization.hideUnstartedChats,
-                                onCheckedChange = onToggleHideUnstartedChats
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Animate DP Left on Chat Scroll",
-                                subtitle = "Move avatar left & align name straight on scroll",
-                                checked = customization.animateDpOnChatScroll,
-                                onCheckedChange = onToggleAnimateDpOnScroll
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Show \"Chats\" Near Back Arrow",
-                                subtitle = "Arrow-only navigation when disabled",
-                                checked = customization.showChatBackLabel,
-                                onCheckedChange = onToggleShowChatBackLabel
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "High-Quality Profile Preview",
-                                subtitle = "Tap any DP to enlarge HD photo + Call/Info",
-                                checked = customization.highQualityProfilePreview,
-                                onCheckedChange = onToggleHighQualityProfilePreview
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
-                Column {
-                    IosSectionLabel("Appearance & Customization")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                    ) {
-                        Column {
-                            SettingsNavRow(
-                                icon = Icons.Rounded.Star,
-                                iconColor = Color(0xFFFF375F),
-                                title = "Personalize Style & Wallpaper",
-                                trailingText = customization.accent.label,
-                                onClick = onOpenCustomize
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                IosIconBadge(
-                                    icon = Icons.Rounded.Star,
-                                    tint = Color(0xFF1C1C1E)
+                            if (customization.inAppNotificationSound) {
+                                Ios18SegmentedControl(
+                                    items = LumaInAppTone.entries,
+                                    selectedItem = customization.inAppTone,
+                                    labelOf = { it.label.replace("WhatsApp ", "") },
+                                    onItemSelected = onSelectInAppTone
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Dark Mode",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "True OLED dark & iOS light surfaces",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = isDarkTheme,
-                                    onCheckedChange = onToggleDarkTheme,
-                                    colors = SwitchDefaults.colors(
-                                        checkedTrackColor = Color(0xFF30D158),
-                                        checkedThumbColor = Color.White,
-                                        uncheckedBorderColor = Color.Transparent
-                                    )
-                                )
+                                Spacer(modifier = Modifier.height(6.dp))
                             }
                         }
                     }
                 }
             }
 
+            // Card 3: Stealth & Security
             item {
                 Column {
-                    IosSectionLabel("Privacy & Storage")
+                    IosSectionLabel("Stealth & Security")
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -1274,34 +1080,23 @@ fun SettingsScreen(
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     ) {
                         Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                IosIconBadge(
-                                    icon = Icons.Rounded.Lock,
-                                    tint = Color(0xFF30D158)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Keystore AES-256-GCM",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (isKeystoreReady) {
-                                            "Active • Cloud auto-backup disabled"
-                                        } else {
-                                            "Keystore unavailable on host JVM"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            SettingsSwitchRow(
+                                title = "Ghost Mode (Stealth Read)",
+                                subtitle = "Hide read receipts & typing until you mark read",
+                                checked = customization.ghostReadMode,
+                                onCheckedChange = onToggleGhostReadMode
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Strip Link Trackers",
+                                subtitle = "Remove utm_*, fbclid, igshid & si tags from links",
+                                checked = customization.stripTrackingParams,
+                                onCheckedChange = onToggleStripTrackingParams
+                            )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
                                 thickness = 0.5.dp,
@@ -1314,62 +1109,64 @@ fun SettingsScreen(
                                 trailingText = if (appLockEnabled) "Enabled" else "Off",
                                 onClick = onConfigureAppLock
                             )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            val lockTimeoutLabel = when (customization.autoLockTimeoutSecs) {
-                                1 -> "Immediate"
-                                60 -> "1 min"
-                                300 -> "5 min"
-                                else -> "Off"
-                            }
-                            SettingsNavRow(
-                                icon = Icons.Rounded.DateRange,
-                                iconColor = Color(0xFF5856D6),
-                                title = "Auto-Lock Timeout",
-                                trailingText = lockTimeoutLabel,
-                                onClick = {
-                                    val next = when (customization.autoLockTimeoutSecs) {
-                                        0 -> 1
-                                        1 -> 60
-                                        60 -> 300
-                                        else -> 0
-                                    }
-                                    onSelectAutoLockTimeout(next)
+                            if (appLockEnabled) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 56.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                )
+                                val lockTimeoutLabel = when (customization.autoLockTimeoutSecs) {
+                                    1 -> "Immediate"
+                                    60 -> "1 min"
+                                    300 -> "5 min"
+                                    else -> "Off"
                                 }
-                            )
+                                SettingsNavRow(
+                                    icon = Icons.Rounded.DateRange,
+                                    iconColor = Color(0xFF5856D6),
+                                    title = "Auto-Lock Timeout",
+                                    trailingText = lockTimeoutLabel,
+                                    onClick = {
+                                        val next = when (customization.autoLockTimeoutSecs) {
+                                            0 -> 1
+                                            1 -> 60
+                                            60 -> 300
+                                            else -> 0
+                                        }
+                                        onSelectAutoLockTimeout(next)
+                                    }
+                                )
+                            }
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 16.dp),
                                 thickness = 0.5.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             SettingsSwitchRow(
-                                title = "Screen & Recents Privacy",
-                                subtitle = "Enable FLAG_SECURE to block screenshots",
+                                title = "Block Screenshots (FLAG_SECURE)",
+                                subtitle = "Protect chats in system switcher & screenshots",
                                 checked = customization.flagSecureEnabled,
                                 onCheckedChange = onToggleFlagSecure
                             )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Ghost Mode (Stealth Read)",
-                                subtitle = "Hide read receipts & typing indicators until you mark read",
-                                checked = customization.ghostReadMode,
-                                onCheckedChange = onToggleGhostReadMode
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
+                        }
+                    }
+                }
+            }
+
+            // Card 4: Storage & Data
+            item {
+                Column {
+                    IosSectionLabel("Storage & Data")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    ) {
+                        Column {
                             SettingsSwitchRow(
                                 title = "Data & Battery Saver",
-                                subtitle = "Pause background GIF & media auto-prefetching",
+                                subtitle = "Pause background GIF & media auto-prefetch",
                                 checked = customization.dataSaverMode,
                                 onCheckedChange = onToggleDataSaverMode
                             )
@@ -1379,21 +1176,10 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             SettingsSwitchRow(
-                                title = "Strip Tracking Link Params",
-                                subtitle = "Remove utm_*, fbclid, igshid & si tags from shared links",
-                                checked = customization.stripTrackingParams,
-                                onCheckedChange = onToggleStripTrackingParams
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Smart Quick-Reply Chips",
-                                subtitle = "Show 1-tap reply suggestions when draft is empty",
-                                checked = customization.quickReplyBarEnabled,
-                                onCheckedChange = onToggleQuickReplyBar
+                                title = "Save Straight to Device Storage",
+                                subtitle = "Export directly to Downloads/Telegram without duplicates",
+                                checked = customization.saveDownloadsDirectToStorage,
+                                onCheckedChange = onToggleDirectDownloadStorage
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),
