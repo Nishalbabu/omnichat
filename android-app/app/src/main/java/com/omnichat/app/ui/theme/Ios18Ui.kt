@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -139,11 +140,11 @@ fun Ios18FloatingTabBar(
             border = BorderStroke(0.75.dp, rimColor),
             shadowElevation = 14.dp
         ) {
+            val tabBarHeight = (62f * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)).dp
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .heightIn(min = 62.dp)
+                    .height(tabBarHeight)
                     .padding(4.dp)
             ) {
                 val segmentWidth = maxWidth / tabs.size
@@ -510,14 +511,14 @@ fun <T> Ios18SegmentedControl(
     val thumbBg = if (tokens.isDark) tokens.glassThumbBg else MaterialTheme.colorScheme.surface
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
 
+    val controlHeight = (34f * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)).dp
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(MaterialTheme.shapes.small)
             .background(trackBg)
-            .height(IntrinsicSize.Min)
-            .heightIn(min = 34.dp)
+            .height(controlHeight)
             .padding(2.dp)
     ) {
         val segmentWidth = maxWidth / items.size
