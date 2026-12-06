@@ -9,6 +9,7 @@ import com.omnichat.app.data.local.entity.MessageEntity
 import com.omnichat.app.data.repository.OmniChatRepository
 import com.omnichat.app.data.repository.TelegramChatUpsertEntry
 import com.omnichat.app.notifications.LumaNotificationCenter
+import com.omnichat.app.notifications.NotificationScheduleEvaluator
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.ui.chat.ChatMessage
 import com.omnichat.app.ui.chat.LumaTimeFormatter
@@ -1508,6 +1509,14 @@ class TelegramIntegrationManager(
         }
     }
 
+    suspend fun setChatMarkedAsUnread(tdChatId: Long, markedUnread: Boolean): Result<Unit> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        return runCatching {
+            activeClient.send(TdApi.ToggleChatIsMarkedAsUnread(tdChatId, markedUnread))
+            Unit
+        }
+    }
+
     suspend fun refreshMyProfile(): MyTelegramProfile? {
         val activeClient = client ?: return null
         val me = runCatching { activeClient.send(TdApi.GetMe()) }.getOrNull() ?: return null
@@ -1948,12 +1957,19 @@ class TelegramIntegrationManager(
         val category = TelegramMapper.mapChatCategory(chat.type)
         val customization = repository.customization.value
         val isChatMuted = (chat.notificationSettings?.muteFor ?: 0) > 0
-        if (isChatMuted) return
+        val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val decision = NotificationScheduleEvaluator.evaluateAlert(
+            category = category,
+            customization = customization,
+            isChatMuted = isChatMuted,
+            isAppInForeground = LumaApplication.isAppInForeground,
+            isActiveOpenChat = activeOpenChatId == msg.chatId,
+            containsMention = msg.containsUnreadMention,
+            currentHour24 = currentHour
+        )
 
-        if (!LumaNotificationCenter.isCategoryEnabled(category, customization)) return
-
-        if (LumaApplication.isAppInForeground) {
-            if (customization.inAppNotificationSound) {
+        if (!decision.shouldNotify) {
+            if (decision.shouldPlayInAppTone) {
                 LumaNotificationCenter.playInAppTone(customization.inAppTone)
             }
             return
@@ -1979,7 +1995,9 @@ class TelegramIntegrationManager(
             body = preview,
             avatarPath = avatarPath,
             category = category,
-            customization = customization
+            customization = customization,
+            silent = decision.silent,
+            hidePreviewOnLockscreen = decision.hidePreviewOnLockscreen
         )
     }
 

@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Bundle
 import android.util.Log
 import com.omnichat.app.data.repository.OmniChatRepository
+import com.omnichat.app.notifications.LumaLiveSyncService
 import com.omnichat.app.notifications.LumaNotificationCenter
 import com.omnichat.app.security.KeystoreCryptoManager
 import com.omnichat.app.ui.chat.LumaTimeFormatter
@@ -60,6 +61,9 @@ class LumaApplication : Application() {
             val ready = runCatching {
                 val repo = OmniChatRepository.getInstance(ctx)
                 repo.ensureInitialSeed()
+                if (repo.customization.value.backgroundLiveSyncEnabled) {
+                    LumaLiveSyncService.syncWithPreference(ctx, enabled = true)
+                }
                 KeystoreCryptoManager().isKeystoreReady()
             }.onFailure { err ->
                 Log.w("LumaApplication", "Prewarm failed", err)

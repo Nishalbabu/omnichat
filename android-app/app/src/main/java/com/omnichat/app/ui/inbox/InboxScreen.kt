@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -28,7 +30,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -94,6 +102,13 @@ fun InboxScreen(
     onAvatarClick: ((ConversationItem) -> Unit)? = null,
     onTogglePin: (String) -> Unit,
     onMarkRead: (String) -> Unit = {},
+    onMarkUnread: (String) -> Unit = {},
+    mutedByChatId: Map<Long, Boolean> = emptyMap(),
+    onToggleChatMuted: ((String) -> Unit)? = null,
+    onBatchPin: ((Set<String>, Boolean) -> Unit)? = null,
+    onBatchArchive: ((Set<String>, Boolean) -> Unit)? = null,
+    onBatchMarkRead: ((Set<String>, Boolean) -> Unit)? = null,
+    onBatchHideToVault: ((Set<String>) -> Unit)? = null,
     onSneakPeekClick: ((ConversationItem) -> Unit)? = null,
     onArchiveConversation: (String, Boolean) -> Unit = { _, _ -> },
     onNewChatClick: (() -> Unit)? = null,
@@ -111,6 +126,8 @@ fun InboxScreen(
         }
     }
     var actionTarget by remember { mutableStateOf<ConversationItem?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val rowSurface = if (isDark) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface
@@ -134,6 +151,64 @@ fun InboxScreen(
             onSettingsClick = onSettingsClick,
             onNewChatClick = onNewChatClick
         )
+
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${selectedIds.size} selected",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (selectedIds.size >= visibleConversations.size && visibleConversations.isNotEmpty()) {
+                                "Clear"
+                            } else {
+                                "Select All"
+                            },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.springClickable {
+                                selectedIds = if (selectedIds.size >= visibleConversations.size) {
+                                    emptySet()
+                                } else {
+                                    visibleConversations.map { it.id }.toSet()
+                                }
+                            }
+                        )
+                        Text(
+                            text = "Done",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.springClickable {
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            }
+                        )
+                    }
+                }
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -351,13 +426,47 @@ fun InboxScreen(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             val tdId = TelegramMapper.extractChatId(conversation.id)
                             val liveTyping = tdId?.let { chatActionLabels[it] }
+                            val isMuted = tdId != null && mutedByChatId[tdId] == true
                             ConversationCard(
                                 conversation = conversation,
-                                onClick = { onConversationClick(conversation) },
-                                onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedIds = if (selectedIds.contains(conversation.id)) {
+                                            selectedIds - conversation.id
+                                        } else {
+                                            selectedIds + conversation.id
+                                        }
+                                    } else {
+                                        onConversationClick(conversation)
+                                    }
+                                },
+                                onAvatarClick = if (isSelectionMode) {
+                                    null
+                                } else {
+                                    onAvatarClick?.let { cb -> { cb(conversation) } }
+                                },
                                 onTogglePin = { onTogglePin(conversation.id) },
-                                onLongPress = { actionTarget = conversation },
-                                liveTypingLabel = liveTyping
+                                onLongPress = {
+                                    if (isSelectionMode) {
+                                        selectedIds = selectedIds + conversation.id
+                                    } else {
+                                        actionTarget = conversation
+                                    }
+                                },
+                                liveTypingLabel = liveTyping,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = selectedIds.contains(conversation.id),
+                                isMuted = isMuted,
+                                onSwipeLeftArchive = {
+                                    onArchiveConversation(conversation.id, !conversation.isArchived)
+                                },
+                                onSwipeRightToggleRead = {
+                                    if (conversation.unreadCount > 0) {
+                                        onMarkRead(conversation.id)
+                                    } else {
+                                        onMarkUnread(conversation.id)
+                                    }
+                                }
                             )
                             if (index < visibleConversations.lastIndex) {
                                 HorizontalDivider(
@@ -370,6 +479,78 @@ fun InboxScreen(
                     }
                 }
             }
+            }
+
+            if (isSelectionMode && selectedIds.isNotEmpty()) {
+                val chosen = visibleConversations.filter { selectedIds.contains(it.id) }
+                val allPinned = chosen.isNotEmpty() && chosen.all { it.isPinned }
+                val anyUnread = chosen.any { it.unreadCount > 0 }
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    border = BorderStroke(
+                        0.6.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    ),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(bottom = navBottomPadding + 68.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BatchDockAction(
+                            icon = Icons.Rounded.Star,
+                            label = if (allPinned) "Unpin" else "Pin",
+                            onClick = {
+                                onBatchPin?.invoke(selectedIds, !allPinned)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            }
+                        )
+                        BatchDockAction(
+                            icon = if (anyUnread) Icons.Rounded.Check else Icons.Rounded.Notifications,
+                            label = if (anyUnread) "Read" else "Unread",
+                            onClick = {
+                                onBatchMarkRead?.invoke(selectedIds, anyUnread)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            }
+                        )
+                        BatchDockAction(
+                            icon = Icons.Rounded.Info,
+                            label = "Archive",
+                            onClick = {
+                                onBatchArchive?.invoke(selectedIds, true)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            }
+                        )
+                        if (onBatchHideToVault != null) {
+                            BatchDockAction(
+                                icon = Icons.Rounded.Lock,
+                                label = "Vault",
+                                onClick = {
+                                    onBatchHideToVault(selectedIds)
+                                    isSelectionMode = false
+                                    selectedIds = emptySet()
+                                }
+                            )
+                        }
+                        BatchDockAction(
+                            icon = Icons.Rounded.Close,
+                            label = "Cancel",
+                            onClick = {
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -395,11 +576,34 @@ fun InboxScreen(
                         )
                     )
                 }
-                if (target.unreadCount > 0) {
+                add(
+                    Ios18SheetAction(
+                        label = "Select Multiple Chats",
+                        onClick = {
+                            isSelectionMode = true
+                            selectedIds = setOf(target.id)
+                        }
+                    )
+                )
+                add(
+                    Ios18SheetAction(
+                        label = if (target.unreadCount > 0) "Mark as Read" else "Mark as Unread",
+                        onClick = {
+                            if (target.unreadCount > 0) {
+                                onMarkRead(target.id)
+                            } else {
+                                onMarkUnread(target.id)
+                            }
+                        }
+                    )
+                )
+                val targetTdId = TelegramMapper.extractChatId(target.id)
+                if (onToggleChatMuted != null && targetTdId != null) {
+                    val isMutedNow = mutedByChatId[targetTdId] == true
                     add(
                         Ios18SheetAction(
-                            label = "Mark as Read",
-                            onClick = { onMarkRead(target.id) }
+                            label = if (isMutedNow) "Unmute Notifications" else "Mute Notifications",
+                            onClick = { onToggleChatMuted(target.id) }
                         )
                     )
                 }
@@ -427,6 +631,34 @@ fun InboxScreen(
                 )
             },
             onDismiss = { actionTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun BatchDockAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .springClickable(pressedScale = 0.92f, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(19.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }

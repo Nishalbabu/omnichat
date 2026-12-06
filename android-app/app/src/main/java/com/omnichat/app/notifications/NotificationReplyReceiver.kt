@@ -79,6 +79,10 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         telegram.markChatRead(tdChatId, tdMessageId)
                         LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
                     }
+                    LumaNotificationCenter.ACTION_MUTE_CHAT -> {
+                        telegram.setChatMuted(tdChatId, muted = true)
+                        LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
+                    }
                 }
             } catch (err: Throwable) {
                 Log.w("NotificationReplyReceiver", "Notification action threw exception", err)

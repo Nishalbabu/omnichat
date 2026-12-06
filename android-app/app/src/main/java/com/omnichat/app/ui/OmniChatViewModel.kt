@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.omnichat.app.LumaApplication
+import com.omnichat.app.notifications.LumaLiveSyncService
 import com.omnichat.app.data.local.dao.DownloadableMediaHit
 import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.ContactEntity
@@ -272,6 +273,8 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     val downloadableMedia: StateFlow<List<DownloadableMediaHit>> = repository
         .observeDownloadableMedia()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val recentSearchQueries: StateFlow<List<String>> = repository.recentSearchQueries
 
     private val dataBundle = combine(
         repository.observeActiveConversations(),
@@ -1092,6 +1095,28 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun setNotifyPersonal(enabled: Boolean) = repository.setNotifyPersonal(enabled)
     fun setNotifyGroups(enabled: Boolean) = repository.setNotifyGroups(enabled)
     fun setNotifyChannels(enabled: Boolean) = repository.setNotifyChannels(enabled)
+    fun setNotifyShowPreview(enabled: Boolean) = repository.setNotifyShowPreview(enabled)
+    fun setNotifyMentionsOnlyForGroups(enabled: Boolean) = repository.setNotifyMentionsOnlyForGroups(enabled)
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        repository.setQuietHoursEnabled(enabled)
+        _statusBanner.value = if (enabled) {
+            "Quiet Hours enabled (23:00 - 07:00 muted alerts)"
+        } else {
+            "Quiet Hours disabled"
+        }
+    }
+    fun setQuietHoursRange(startHour: Int, endHour: Int) = repository.setQuietHoursRange(startHour, endHour)
+    fun setBackgroundLiveSyncEnabled(enabled: Boolean) {
+        repository.setBackgroundLiveSyncEnabled(enabled)
+        LumaLiveSyncService.syncWithPreference(appContext, enabled)
+        _statusBanner.value = if (enabled) {
+            "Always-on live notifications enabled"
+        } else {
+            "Always-on live notifications turned off"
+        }
+    }
+    fun recordSearchQuery(query: String) = repository.recordSearchQuery(query)
+    fun clearRecentSearchQueries() = repository.clearRecentSearchQueries()
     fun setInAppNotificationSound(enabled: Boolean) = repository.setInAppNotificationSound(enabled)
     fun setInAppTone(tone: LumaInAppTone) {
         repository.setInAppTone(tone)
@@ -1319,10 +1344,93 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     fun markConversationRead(conversationId: String) {
         viewModelScope.launch {
+            LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
             repository.markConversationRead(conversationId)
             val tdChatId = TelegramMapper.extractChatId(conversationId)
             if (tdChatId != null) {
                 telegramManager.markChatRead(tdChatId, 0L)
+                telegramManager.setChatMarkedAsUnread(tdChatId, false)
+            }
+        }
+    }
+
+    fun markConversationUnread(conversationId: String) {
+        viewModelScope.launch {
+            repository.markConversationUnread(conversationId)
+            val tdChatId = TelegramMapper.extractChatId(conversationId)
+            if (tdChatId != null) {
+                telegramManager.setChatMarkedAsUnread(tdChatId, true)
+            }
+            _statusBanner.value = "Marked as unread"
+        }
+    }
+
+    fun batchSetPinned(conversationIds: Set<String>, pinned: Boolean) {
+        if (conversationIds.isEmpty()) return
+        viewModelScope.launch {
+            conversationIds.forEach { cid ->
+                repository.setPinned(cid, pinned)
+                TelegramMapper.extractChatId(cid)?.let { telegramManager.setChatPinned(it, pinned) }
+            }
+            _statusBanner.value = if (pinned) {
+                "Pinned ${conversationIds.size} chats"
+            } else {
+                "Unpinned ${conversationIds.size} chats"
+            }
+        }
+    }
+
+    fun batchSetArchived(conversationIds: Set<String>, archived: Boolean) {
+        if (conversationIds.isEmpty()) return
+        viewModelScope.launch {
+            conversationIds.forEach { cid ->
+                repository.setArchived(cid, archived)
+                TelegramMapper.extractChatId(cid)?.let { telegramManager.setChatArchived(it, archived) }
+            }
+            _statusBanner.value = if (archived) {
+                "Archived ${conversationIds.size} chats"
+            } else {
+                "Restored ${conversationIds.size} chats"
+            }
+        }
+    }
+
+    fun batchSetReadState(conversationIds: Set<String>, markAsRead: Boolean) {
+        if (conversationIds.isEmpty()) return
+        viewModelScope.launch {
+            conversationIds.forEach { cid ->
+                if (markAsRead) {
+                    LumaNotificationCenter.clearConversationNotification(appContext, cid)
+                    repository.markConversationRead(cid)
+                    TelegramMapper.extractChatId(cid)?.let {
+                        telegramManager.markChatRead(it, 0L)
+                        telegramManager.setChatMarkedAsUnread(it, false)
+                    }
+                } else {
+                    repository.markConversationUnread(cid)
+                    TelegramMapper.extractChatId(cid)?.let {
+                        telegramManager.setChatMarkedAsUnread(it, true)
+                    }
+                }
+            }
+            _statusBanner.value = if (markAsRead) {
+                "Marked ${conversationIds.size} chats read"
+            } else {
+                "Marked ${conversationIds.size} chats unread"
+            }
+        }
+    }
+
+    fun batchHideToVault(conversationIds: Set<String>, hidden: Boolean) {
+        if (conversationIds.isEmpty()) return
+        viewModelScope.launch {
+            conversationIds.forEach { cid ->
+                repository.setHiddenVault(cid, hidden)
+            }
+            _statusBanner.value = if (hidden) {
+                "Moved ${conversationIds.size} chats to Stealth Vault"
+            } else {
+                "Removed ${conversationIds.size} chats from Stealth Vault"
             }
         }
     }

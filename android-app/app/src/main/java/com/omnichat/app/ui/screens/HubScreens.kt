@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -73,6 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnichat.app.data.local.dao.MessageSearchHit
+import com.omnichat.app.data.local.dao.SearchResultFilter
+import com.omnichat.app.data.local.dao.filterSearchHits
 import com.omnichat.app.data.local.entity.FollowUpReminderEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.preferences.LumaCustomization
@@ -244,11 +247,18 @@ internal fun InfoCard(
 @Composable
 fun UnifiedSearchScreen(
     results: List<MessageSearchHit>,
+    recentQueries: List<String> = emptyList(),
     onQueryChange: (String) -> Unit,
+    onSubmitQuery: (String) -> Unit = {},
+    onClearRecentQueries: () -> Unit = {},
     onResultClick: (String) -> Unit,
     onBackClick: () -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(SearchResultFilter.ALL) }
+    val filteredResults = remember(results, activeFilter) {
+        filterSearchHits(results, activeFilter)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -278,16 +288,115 @@ fun UnifiedSearchScreen(
                 }
             )
 
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(SearchResultFilter.entries, key = { it.name }) { filter ->
+                    val selected = activeFilter == filter
+                    val count = if (query.trim().isEmpty()) {
+                        0
+                    } else {
+                        filterSearchHits(results, filter).size
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .springClickable { activeFilter = filter }
+                    ) {
+                        Text(
+                            text = if (query.trim().isEmpty()) {
+                                filter.label
+                            } else {
+                                "${filter.label} ($count)"
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
             if (query.trim().isEmpty()) {
+                if (recentQueries.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Recent Searches",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Clear",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.springClickable { onClearRecentQueries() }
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(recentQueries, key = { it }) { recent ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        0.5.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .springClickable {
+                                            query = recent
+                                            onQueryChange(recent)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = recent,
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 InfoCard(
                     title = "Instant Local Search",
-                    body = "Type any keyword to search synced Telegram messages stored privately in Luma.",
+                    body = "Filter by Text, Media, Files, or Links across synced Telegram conversations stored privately in Luma.",
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
-            } else if (results.isEmpty()) {
+            } else if (filteredResults.isEmpty()) {
                 InfoCard(
                     title = "No Matches",
-                    body = "No locally stored messages matched \"${query.trim()}\".",
+                    body = "No ${activeFilter.label.lowercase()} messages matched \"${query.trim()}\".",
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             } else {
@@ -295,11 +404,14 @@ fun UnifiedSearchScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(results, key = { it.messageId }) { hit ->
+                    items(filteredResults, key = { it.messageId }) { hit ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .springClickable(pressedScale = 0.985f) { onResultClick(hit.conversationId) },
+                                .springClickable(pressedScale = 0.985f) {
+                                    onSubmitQuery(query)
+                                    onResultClick(hit.conversationId)
+                                },
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
@@ -320,14 +432,35 @@ fun UnifiedSearchScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = hit.contactName,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = hit.contactName,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (hit.mediaTypeName != "NONE") {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                ) {
+                                                    Text(
+                                                        text = hit.mediaTypeName.replace("_", " ").lowercase()
+                                                            .replaceFirstChar { it.uppercase() },
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
                                             text = hit.timestampLabel,
                                             style = MaterialTheme.typography.labelMedium,
@@ -335,7 +468,7 @@ fun UnifiedSearchScreen(
                                         )
                                     }
                                     Text(
-                                        text = hit.text,
+                                        text = hit.text.ifBlank { "[${hit.mediaTypeName}]" },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -803,6 +936,10 @@ fun SettingsScreen(
     onToggleNotifyPersonal: (Boolean) -> Unit = {},
     onToggleNotifyGroups: (Boolean) -> Unit = {},
     onToggleNotifyChannels: (Boolean) -> Unit = {},
+    onToggleNotifyShowPreview: (Boolean) -> Unit = {},
+    onToggleNotifyMentionsOnly: (Boolean) -> Unit = {},
+    onToggleQuietHours: (Boolean) -> Unit = {},
+    onToggleBackgroundLiveSync: (Boolean) -> Unit = {},
     onToggleInAppSound: (Boolean) -> Unit = {},
     onSelectInAppTone: (LumaInAppTone) -> Unit = {},
     onToggleSeparateGroupsTab: (Boolean) -> Unit = {},
@@ -1064,6 +1201,50 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Show Lockscreen Previews",
+                                subtitle = "Hide message content on lockscreen when OFF",
+                                checked = customization.notifyShowPreview,
+                                onCheckedChange = onToggleNotifyShowPreview
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Groups: @Mentions Only",
+                                subtitle = "Only alert for group messages mentioning you",
+                                checked = customization.notifyMentionsOnlyForGroups,
+                                onCheckedChange = onToggleNotifyMentionsOnly
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Quiet Hours (23:00–07:00)",
+                                subtitle = "Deliver overnight alerts silently",
+                                checked = customization.quietHoursEnabled,
+                                onCheckedChange = onToggleQuietHours
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Always-On Live Delivery",
+                                subtitle = "Keep persistent background notification sync running",
+                                checked = customization.backgroundLiveSyncEnabled,
+                                onCheckedChange = onToggleBackgroundLiveSync
+                            )
                         }
                     }
                 }

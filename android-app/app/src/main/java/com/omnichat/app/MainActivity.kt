@@ -182,6 +182,8 @@ fun OmniChatApp(
     val uiState by viewModel.uiState.collectAsState()
     val telegramState by viewModel.telegramState.collectAsState()
     val unifiedResults by viewModel.unifiedSearchResults.collectAsState()
+    val recentSearchQueries by viewModel.recentSearchQueries.collectAsState()
+    val mutedByChatIdInbox by viewModel.mutedByChatId.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     val context = LocalContext.current
@@ -576,6 +578,15 @@ fun OmniChatApp(
                                     } else null,
                                     onTogglePin = viewModel::togglePin,
                                     onMarkRead = viewModel::markConversationRead,
+                                    onMarkUnread = viewModel::markConversationUnread,
+                                    mutedByChatId = mutedByChatIdInbox,
+                                    onToggleChatMuted = viewModel::toggleChatMuted,
+                                    onBatchPin = viewModel::batchSetPinned,
+                                    onBatchArchive = viewModel::batchSetArchived,
+                                    onBatchMarkRead = viewModel::batchSetReadState,
+                                    onBatchHideToVault = if (!isDecoySession) {
+                                        { ids -> viewModel.batchHideToVault(ids, true) }
+                                    } else null,
                                     onSneakPeekClick = viewModel::openSneakPeek,
                                     onArchiveConversation = viewModel::setArchived,
                                     onNewChatClick = if (telegramState.authStep is TelegramAuthStep.Ready) {
@@ -702,6 +713,10 @@ fun OmniChatApp(
                                     onToggleNotifyPersonal = viewModel::setNotifyPersonal,
                                     onToggleNotifyGroups = viewModel::setNotifyGroups,
                                     onToggleNotifyChannels = viewModel::setNotifyChannels,
+                                    onToggleNotifyShowPreview = viewModel::setNotifyShowPreview,
+                                    onToggleNotifyMentionsOnly = viewModel::setNotifyMentionsOnlyForGroups,
+                                    onToggleQuietHours = viewModel::setQuietHoursEnabled,
+                                    onToggleBackgroundLiveSync = viewModel::setBackgroundLiveSyncEnabled,
                                     onToggleInAppSound = viewModel::setInAppNotificationSound,
                                     onSelectInAppTone = viewModel::setInAppTone,
                                     onToggleSeparateGroupsTab = viewModel::setSeparateGroupsChannelsTab,
@@ -868,7 +883,10 @@ fun OmniChatApp(
                     composable(Routes.UNIFIED_SEARCH) {
                         UnifiedSearchScreen(
                             results = unifiedResults,
+                            recentQueries = recentSearchQueries,
                             onQueryChange = viewModel::runUnifiedSearch,
+                            onSubmitQuery = viewModel::recordSearchQuery,
+                            onClearRecentQueries = viewModel::clearRecentSearchQueries,
                             onResultClick = { convId ->
                                 navController.navigate(Routes.chat(convId))
                             },

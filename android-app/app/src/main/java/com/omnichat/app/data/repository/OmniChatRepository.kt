@@ -90,6 +90,14 @@ class OmniChatRepository(
     fun setNotifyPersonal(enabled: Boolean) = prefs.setNotifyPersonal(enabled)
     fun setNotifyGroups(enabled: Boolean) = prefs.setNotifyGroups(enabled)
     fun setNotifyChannels(enabled: Boolean) = prefs.setNotifyChannels(enabled)
+    fun setNotifyShowPreview(enabled: Boolean) = prefs.setNotifyShowPreview(enabled)
+    fun setNotifyMentionsOnlyForGroups(enabled: Boolean) = prefs.setNotifyMentionsOnlyForGroups(enabled)
+    fun setQuietHoursEnabled(enabled: Boolean) = prefs.setQuietHoursEnabled(enabled)
+    fun setQuietHoursRange(startHour: Int, endHour: Int) = prefs.setQuietHoursRange(startHour, endHour)
+    fun setBackgroundLiveSyncEnabled(enabled: Boolean) = prefs.setBackgroundLiveSyncEnabled(enabled)
+    val recentSearchQueries = prefs.recentSearchQueries
+    fun recordSearchQuery(query: String) = prefs.addRecentSearchQuery(query)
+    fun clearRecentSearchQueries() = prefs.clearRecentSearchQueries()
     fun setInAppNotificationSound(enabled: Boolean) = prefs.setInAppNotificationSound(enabled)
     fun setInAppTone(tone: LumaInAppTone) = prefs.setInAppTone(tone)
     fun setAutoLockTimeoutSecs(secs: Int) = prefs.setAutoLockTimeoutSecs(secs)
@@ -197,6 +205,14 @@ class OmniChatRepository(
 
     suspend fun markConversationRead(conversationId: String) {
         conversationDao.markRead(conversationId)
+    }
+
+    suspend fun markConversationUnread(conversationId: String) {
+        conversationDao.markUnread(conversationId)
+    }
+
+    suspend fun setPinned(conversationId: String, pinned: Boolean) {
+        conversationDao.updatePin(conversationId, pinned)
     }
 
     suspend fun getConversationById(conversationId: String): ConversationEntity? =

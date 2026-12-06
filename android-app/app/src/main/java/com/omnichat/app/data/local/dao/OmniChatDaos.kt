@@ -49,6 +49,9 @@ interface ConversationDao {
     @Query("UPDATE conversations SET unreadCount = 0 WHERE id = :id")
     suspend fun markRead(id: String)
 
+    @Query("UPDATE conversations SET unreadCount = CASE WHEN unreadCount > 0 THEN unreadCount ELSE 1 END WHERE id = :id")
+    suspend fun markUnread(id: String)
+
     @Query("UPDATE conversations SET draftText = :draftText WHERE id = :id")
     suspend fun updateDraftText(id: String, draftText: String?)
 
@@ -94,8 +97,35 @@ data class MessageSearchHit(
     val platformName: String,
     val text: String,
     val timestampLabel: String,
-    val originName: String
+    val originName: String,
+    val mediaTypeName: String = "NONE"
 )
+
+enum class SearchResultFilter(val label: String) {
+    ALL("All"),
+    TEXT("Text"),
+    MEDIA("Media"),
+    FILES("Files"),
+    LINKS("Links")
+}
+
+fun filterSearchHits(
+    hits: List<MessageSearchHit>,
+    filter: SearchResultFilter
+): List<MessageSearchHit> = when (filter) {
+    SearchResultFilter.ALL -> hits
+    SearchResultFilter.TEXT -> hits.filter { it.mediaTypeName == "NONE" && it.text.isNotBlank() }
+    SearchResultFilter.MEDIA -> hits.filter {
+        it.mediaTypeName == "PHOTO" || it.mediaTypeName == "VIDEO" || it.mediaTypeName == "STICKER"
+    }
+    SearchResultFilter.FILES -> hits.filter {
+        it.mediaTypeName == "DOCUMENT" || it.mediaTypeName == "VOICE_NOTE" || it.mediaTypeName == "AUDIO"
+    }
+    SearchResultFilter.LINKS -> hits.filter {
+        val lower = it.text.lowercase()
+        lower.contains("http://") || lower.contains("https://") || lower.contains("t.me/") || lower.contains("www.")
+    }
+}
 
 @Dao
 interface MessageDao {
@@ -143,7 +173,8 @@ interface MessageDao {
                c.platformName AS platformName,
                m.text AS text,
                m.timestampLabel AS timestampLabel,
-               m.originName AS originName
+               m.originName AS originName,
+               m.mediaTypeName AS mediaTypeName
         FROM messages m
         INNER JOIN conversations c ON c.id = m.conversationId
         WHERE c.isHiddenVault = 0

@@ -1,10 +1,15 @@
 package com.omnichat.app.ui.inbox
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,28 +26,42 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.LumaTheme
@@ -71,49 +91,185 @@ fun ConversationCard(
     onLongPress: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
     liveTypingLabel: String? = null,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    isMuted: Boolean = false,
+    onSwipeLeftArchive: (() -> Unit)? = null,
+    onSwipeRightToggleRead: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val hasUnread = conversation.unreadCount > 0
     val customization = LocalLumaCustomization.current
     val tokens = LumaTheme.tokens
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val basePad = if (customization.compactRows) 7f else 11f
     val verticalPad = (basePad * tokens.spacingScale).dp
     val avatarSize = if (customization.compactRows) 44.dp else 54.dp
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = {
-                    if (customization.hapticsEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    val maxSwipePx = remember(density) { with(density) { 104.dp.toPx() } }
+    val triggerPx = remember(density) { with(density) { 68.dp.toPx() } }
+    var rawSwipePx by remember(conversation.id, isSelectionMode) { mutableFloatStateOf(0f) }
+    var thresholdHapticFired by remember(conversation.id, isSelectionMode) { mutableStateOf(false) }
+    val animatedSwipePx by animateFloatAsState(
+        targetValue = if (isSelectionMode) 0f else rawSwipePx,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "inboxSwipeOffset"
+    )
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val surfaceBg = if (isDark) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface
+    val rowBg = when {
+        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+        abs(animatedSwipePx) > 1f -> surfaceBg
+        else -> Color.Transparent
+    }
+
+    val swipeModifier = if (!isSelectionMode && (onSwipeLeftArchive != null || onSwipeRightToggleRead != null)) {
+        Modifier.pointerInput(conversation.id, onSwipeLeftArchive, onSwipeRightToggleRead) {
+            detectHorizontalDragGestures(
+                onHorizontalDrag = { _, dragAmount ->
+                    val next = (rawSwipePx + dragAmount).coerceIn(
+                        if (onSwipeLeftArchive != null) -maxSwipePx else 0f,
+                        if (onSwipeRightToggleRead != null) maxSwipePx else 0f
+                    )
+                    rawSwipePx = next
+                    if (abs(next) >= triggerPx && !thresholdHapticFired) {
+                        thresholdHapticFired = true
+                        if (customization.hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    } else if (abs(next) < triggerPx) {
+                        thresholdHapticFired = false
                     }
-                    if (onLongPress != null) {
-                        onLongPress()
-                    } else {
-                        onTogglePin()
+                },
+                onDragEnd = {
+                    val delta = rawSwipePx
+                    rawSwipePx = 0f
+                    thresholdHapticFired = false
+                    when {
+                        delta >= triggerPx && onSwipeRightToggleRead != null -> onSwipeRightToggleRead()
+                        delta <= -triggerPx && onSwipeLeftArchive != null -> onSwipeLeftArchive()
                     }
+                },
+                onDragCancel = {
+                    rawSwipePx = 0f
+                    thresholdHapticFired = false
                 }
             )
-            .padding(start = 6.dp, end = 16.dp, top = verticalPad, bottom = verticalPad),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Authentic iOS Messages unread dot column
-        Box(
-            modifier = Modifier.width(12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (hasUnread) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                )
+        }
+    } else {
+        Modifier
+    }
+
+    Box(modifier = modifier.fillMaxWidth().then(swipeModifier)) {
+        if (abs(animatedSwipePx) > 4f) {
+            val swipingRight = animatedSwipePx > 0f
+            val bgColor = if (swipingRight) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                Color(0xFFFF9500)
+            }
+            val actionIcon = when {
+                swipingRight && hasUnread -> Icons.Rounded.Check
+                swipingRight -> Icons.Rounded.Notifications
+                conversation.isArchived -> Icons.Rounded.Refresh
+                else -> Icons.Rounded.Info
+            }
+            val actionLabel = when {
+                swipingRight && hasUnread -> "Read"
+                swipingRight -> "Unread"
+                conversation.isArchived -> "Unarchive"
+                else -> "Archive"
+            }
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(bgColor.copy(alpha = 0.92f))
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (swipingRight) Arrangement.Start else Arrangement.End
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = actionIcon,
+                        contentDescription = actionLabel,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = actionLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
             }
         }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(animatedSwipePx.roundToInt(), 0) }
+                .background(rowBg)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        if (customization.hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        if (onLongPress != null) {
+                            onLongPress()
+                        } else {
+                            onTogglePin()
+                        }
+                    }
+                )
+                .padding(start = 6.dp, end = 16.dp, top = verticalPad, bottom = verticalPad),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Selection indicator or authentic iOS Messages unread dot column
+            Box(
+                modifier = Modifier.width(if (isSelectionMode) 28.dp else 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                            )
+                            .border(
+                                width = 1.5.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                } else if (hasUnread) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
 
         ContactAvatar(
             initials = conversation.avatarInitials,
@@ -236,6 +392,20 @@ fun ConversationCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (isMuted) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                        ) {
+                            Text(
+                                text = "Muted",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     if (conversation.isPinned) {
                         Surface(
                             modifier = Modifier
@@ -275,6 +445,7 @@ fun ConversationCard(
                 }
             }
         }
+    }
     }
 }
 

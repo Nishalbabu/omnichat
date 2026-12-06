@@ -217,6 +217,7 @@ fun ChatScreen(
     var inChatSearchQuery by remember { mutableStateOf("") }
     var activeSearchMatchIdx by remember { mutableIntStateOf(0) }
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
+    var readingTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingElapsedSecs by remember { mutableIntStateOf(0) }
     val isMultiSelectMode = selectedMessageIds.isNotEmpty()
@@ -1280,6 +1281,13 @@ fun ChatScreen(
                         onClick = { onTranslateMessage(target) }
                     )
                 )
+                add(
+                    Ios18SheetAction(
+                        label = "Reading Mode & Listen",
+                        subtitle = "Distraction-free view & voice narration",
+                        onClick = { readingTargetMessage = target }
+                    )
+                )
             }
             if (isGroupChat && canReply) {
                 add(
@@ -1472,6 +1480,15 @@ fun ChatScreen(
                     snackbarHostState.showSnackbar("Follow-up reminder scheduled")
                 }
             }
+        )
+    }
+
+    readingTargetMessage?.let { readerMsg ->
+        ReadingModeDialog(
+            senderTitle = if (readerMsg.isOutgoing) "You" else conversation.contactName,
+            timestampLabel = readerMsg.timestamp,
+            text = readerMsg.text,
+            onDismiss = { readingTargetMessage = null }
         )
     }
 }

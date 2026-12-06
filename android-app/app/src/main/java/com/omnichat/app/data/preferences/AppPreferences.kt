@@ -101,7 +101,13 @@ data class LumaCustomization(
     val themeMode: LumaThemeMode = LumaThemeMode.DARK,
     val uiDensity: LumaUiDensity = LumaUiDensity.COMFORTABLE,
     val cornerStyle: LumaCornerStyle = LumaCornerStyle.BALANCED,
-    val reducedMotion: Boolean = false
+    val reducedMotion: Boolean = false,
+    val notifyShowPreview: Boolean = true,
+    val notifyMentionsOnlyForGroups: Boolean = false,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartHour: Int = 23,
+    val quietHoursEndHour: Int = 7,
+    val backgroundLiveSyncEnabled: Boolean = false
 )
 
 enum class PasscodeVerifyOutcome {
@@ -131,6 +137,9 @@ class AppPreferences(context: Context) {
 
     private val _isDarkTheme = MutableStateFlow(_customization.value.isDarkTheme)
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
+
+    private val _recentSearchQueries = MutableStateFlow(loadRecentSearchQueries())
+    val recentSearchQueries: StateFlow<List<String>> = _recentSearchQueries.asStateFlow()
 
     private fun loadCustomization(): LumaCustomization {
         val accentName = prefs.getString(KEY_ACCENT, LumaAccent.BLUE.name)
@@ -183,7 +192,13 @@ class AppPreferences(context: Context) {
             themeMode = LumaThemeMode.entries.firstOrNull { it.name == themeModeName } ?: LumaThemeMode.DARK,
             uiDensity = LumaUiDensity.entries.firstOrNull { it.name == densityName } ?: LumaUiDensity.COMFORTABLE,
             cornerStyle = LumaCornerStyle.entries.firstOrNull { it.name == cornerName } ?: LumaCornerStyle.BALANCED,
-            reducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false)
+            reducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false),
+            notifyShowPreview = prefs.getBoolean(KEY_NOTIFY_SHOW_PREVIEW, true),
+            notifyMentionsOnlyForGroups = prefs.getBoolean(KEY_NOTIFY_MENTIONS_ONLY_GROUPS, false),
+            quietHoursEnabled = prefs.getBoolean(KEY_QUIET_HOURS_ENABLED, false),
+            quietHoursStartHour = prefs.getInt(KEY_QUIET_HOURS_START, 23).coerceIn(0, 23),
+            quietHoursEndHour = prefs.getInt(KEY_QUIET_HOURS_END, 7).coerceIn(0, 23),
+            backgroundLiveSyncEnabled = prefs.getBoolean(KEY_BACKGROUND_LIVE_SYNC, false)
         )
     }
 
@@ -223,6 +238,12 @@ class AppPreferences(context: Context) {
             .putString(KEY_UI_DENSITY, next.uiDensity.name)
             .putString(KEY_CORNER_STYLE, next.cornerStyle.name)
             .putBoolean(KEY_REDUCED_MOTION, next.reducedMotion)
+            .putBoolean(KEY_NOTIFY_SHOW_PREVIEW, next.notifyShowPreview)
+            .putBoolean(KEY_NOTIFY_MENTIONS_ONLY_GROUPS, next.notifyMentionsOnlyForGroups)
+            .putBoolean(KEY_QUIET_HOURS_ENABLED, next.quietHoursEnabled)
+            .putInt(KEY_QUIET_HOURS_START, next.quietHoursStartHour)
+            .putInt(KEY_QUIET_HOURS_END, next.quietHoursEndHour)
+            .putBoolean(KEY_BACKGROUND_LIVE_SYNC, next.backgroundLiveSyncEnabled)
             .apply()
         _customization.value = next
         _isDarkTheme.value = next.isDarkTheme
@@ -288,6 +309,21 @@ class AppPreferences(context: Context) {
         updateCustomization { it.copy(notifyGroups = enabled) }
     fun setNotifyChannels(enabled: Boolean) =
         updateCustomization { it.copy(notifyChannels = enabled) }
+    fun setNotifyShowPreview(enabled: Boolean) =
+        updateCustomization { it.copy(notifyShowPreview = enabled) }
+    fun setNotifyMentionsOnlyForGroups(enabled: Boolean) =
+        updateCustomization { it.copy(notifyMentionsOnlyForGroups = enabled) }
+    fun setQuietHoursEnabled(enabled: Boolean) =
+        updateCustomization { it.copy(quietHoursEnabled = enabled) }
+    fun setQuietHoursRange(startHour: Int, endHour: Int) =
+        updateCustomization {
+            it.copy(
+                quietHoursStartHour = startHour.coerceIn(0, 23),
+                quietHoursEndHour = endHour.coerceIn(0, 23)
+            )
+        }
+    fun setBackgroundLiveSyncEnabled(enabled: Boolean) =
+        updateCustomization { it.copy(backgroundLiveSyncEnabled = enabled) }
     fun setInAppNotificationSound(enabled: Boolean) =
         updateCustomization { it.copy(inAppNotificationSound = enabled) }
     fun setInAppTone(tone: LumaInAppTone) =
@@ -305,6 +341,28 @@ class AppPreferences(context: Context) {
     fun setQuickReplyBarEnabled(enabled: Boolean) =
         updateCustomization { it.copy(quickReplyBarEnabled = enabled) }
     fun resetCustomization() = updateCustomization { LumaCustomization(isDarkTheme = it.isDarkTheme) }
+
+    fun addRecentSearchQuery(query: String) {
+        val next = mergeRecentSearchQueries(_recentSearchQueries.value, query, MAX_RECENT_SEARCHES)
+        if (next == _recentSearchQueries.value) return
+        _recentSearchQueries.value = next
+        prefs.edit().putString(KEY_RECENT_SEARCH_QUERIES, next.joinToString("\n")).apply()
+    }
+
+    fun clearRecentSearchQueries() {
+        _recentSearchQueries.value = emptyList()
+        prefs.edit().remove(KEY_RECENT_SEARCH_QUERIES).apply()
+    }
+
+    private fun loadRecentSearchQueries(): List<String> =
+        prefs.getString(KEY_RECENT_SEARCH_QUERIES, "")
+            .orEmpty()
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .take(MAX_RECENT_SEARCHES)
+            .toList()
 
     var hasCleanedLegacyMultiPlatform: Boolean
         get() = prefs.getBoolean(KEY_CLEANED_LEGACY_MULTI_PLATFORM, false)
@@ -414,6 +472,25 @@ class AppPreferences(context: Context) {
         private const val KEY_UI_DENSITY = "luma_ui_density_v1"
         private const val KEY_CORNER_STYLE = "luma_corner_style_v1"
         private const val KEY_REDUCED_MOTION = "luma_reduced_motion_v1"
+        private const val KEY_NOTIFY_SHOW_PREVIEW = "luma_notify_show_preview_v1"
+        private const val KEY_NOTIFY_MENTIONS_ONLY_GROUPS = "luma_notify_mentions_only_groups_v1"
+        private const val KEY_QUIET_HOURS_ENABLED = "luma_quiet_hours_enabled_v1"
+        private const val KEY_QUIET_HOURS_START = "luma_quiet_hours_start_v1"
+        private const val KEY_QUIET_HOURS_END = "luma_quiet_hours_end_v1"
+        private const val KEY_BACKGROUND_LIVE_SYNC = "luma_background_live_sync_v1"
+        private const val KEY_RECENT_SEARCH_QUERIES = "luma_recent_search_queries_v1"
         private const val KEY_CLEANED_LEGACY_MULTI_PLATFORM = "cleaned_legacy_multi_platform_v1"
+        private const val MAX_RECENT_SEARCHES = 6
+
+        internal fun mergeRecentSearchQueries(
+            existing: List<String>,
+            rawQuery: String,
+            maxCount: Int = MAX_RECENT_SEARCHES
+        ): List<String> {
+            val cleaned = rawQuery.trim().replace("\n", " ")
+            if (cleaned.length < 2) return existing
+            return (listOf(cleaned) + existing.filterNot { it.equals(cleaned, ignoreCase = true) })
+                .take(maxCount)
+        }
     }
 }

@@ -23,8 +23,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.omnichat.app.MainActivity
+import com.omnichat.app.R
 import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.ui.inbox.ConversationCategory
@@ -50,16 +53,19 @@ object LumaNotificationCenter {
     const val KEY_TEXT_REPLY = "luma_inline_reply"
     const val ACTION_INLINE_REPLY = "com.omnichat.app.ACTION_INLINE_REPLY"
     const val ACTION_MARK_READ = "com.omnichat.app.ACTION_MARK_READ"
+    const val ACTION_MUTE_CHAT = "com.omnichat.app.ACTION_MUTE_CHAT"
 
     private const val CHANNEL_PERSONAL = "luma_personal_chats"
     private const val CHANNEL_GROUPS = "luma_group_chats"
     private const val CHANNEL_CHANNELS = "luma_channels"
     private const val GROUP_KEY_MESSAGES = "luma_messages_group"
+    private const val SUMMARY_NOTIFICATION_ID = 94001
     private const val MAX_STACKED_MESSAGES = 6
 
     private val toneExecutor = Executors.newSingleThreadExecutor()
     private val lastToneMs = AtomicLong(0L)
     private val conversationHistories = ConcurrentHashMap<String, ArrayList<NotificationCompat.MessagingStyle.Message>>()
+    private val activeSummaryEntries = ConcurrentHashMap<String, Pair<String, String>>()
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -113,7 +119,9 @@ object LumaNotificationCenter {
         body: String,
         avatarPath: String? = null,
         category: ConversationCategory,
-        customization: LumaCustomization
+        customization: LumaCustomization,
+        silent: Boolean = false,
+        hidePreviewOnLockscreen: Boolean = !customization.notifyShowPreview
     ) {
         if (!isCategoryEnabled(category, customization)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -124,6 +132,7 @@ object LumaNotificationCenter {
 
         ensureChannels(context)
         val senderLabel = senderName?.takeIf { it.isNotBlank() } ?: title
+        val normalizedBody = body.ifBlank { "New message" }
         val accentInt = when (category) {
             ConversationCategory.PERSONAL -> (customization.accent.lightColor and 0xFFFFFFFFL).toInt()
             ConversationCategory.GROUPS -> 0xFF5856D6.toInt()
@@ -137,7 +146,7 @@ object LumaNotificationCenter {
             .build()
 
         val messageItem = NotificationCompat.MessagingStyle.Message(
-            body.ifBlank { "New message" },
+            normalizedBody,
             System.currentTimeMillis(),
             senderPerson
         )
@@ -150,6 +159,7 @@ object LumaNotificationCenter {
             }
             ArrayList(list)
         }
+        activeSummaryEntries[conversationId] = title to normalizedBody
 
         renderMessagingNotification(
             context = context,
@@ -160,7 +170,11 @@ object LumaNotificationCenter {
             history = history,
             category = category,
             accentInt = accentInt,
-            onlyAlertOnce = false
+            onlyAlertOnce = silent,
+            silent = silent,
+            hidePreviewOnLockscreen = hidePreviewOnLockscreen,
+            shortcutPerson = senderPerson,
+            shortcutIcon = avatarIcon
         )
     }
 
@@ -203,7 +217,9 @@ object LumaNotificationCenter {
             history = history,
             category = category,
             accentInt = accentInt,
-            onlyAlertOnce = true
+            onlyAlertOnce = true,
+            silent = true,
+            hidePreviewOnLockscreen = !customization.notifyShowPreview
         )
     }
 
@@ -216,7 +232,11 @@ object LumaNotificationCenter {
         history: List<NotificationCompat.MessagingStyle.Message>,
         category: ConversationCategory,
         accentInt: Int,
-        onlyAlertOnce: Boolean
+        onlyAlertOnce: Boolean,
+        silent: Boolean = false,
+        hidePreviewOnLockscreen: Boolean = false,
+        shortcutPerson: Person? = null,
+        shortcutIcon: IconCompat? = null
     ) {
         val channelId = when (category) {
             ConversationCategory.PERSONAL -> CHANNEL_PERSONAL
@@ -226,6 +246,7 @@ object LumaNotificationCenter {
         val requestCodeBase = conversationId.hashCode() and 0x0FFFFFFF
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_CONVERSATION_ID, conversationId)
         }
@@ -236,6 +257,14 @@ object LumaNotificationCenter {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        pushConversationShortcut(
+            context = context,
+            conversationId = conversationId,
+            title = title,
+            person = shortcutPerson,
+            icon = shortcutIcon
+        )
+
         val mePerson = Person.Builder().setName("You").setKey("luma_me").build()
         val style = NotificationCompat.MessagingStyle(mePerson)
             .setConversationTitle(if (category != ConversationCategory.PERSONAL) title else null)
@@ -243,18 +272,36 @@ object LumaNotificationCenter {
         history.forEach { style.addMessage(it) }
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_omnichat_notification)
             .setStyle(style)
             .setColor(accentInt)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setOnlyAlertOnce(onlyAlertOnce)
+            .setSilent(silent)
+            .setShortcutId(conversationId)
             .setGroup(GROUP_KEY_MESSAGES)
             .setShowWhen(true)
+            .setNumber(history.size)
             .setContentIntent(openPendingIntent)
 
-        // Direct Reply + Mark Read quick actions for interactive chats
+        if (hidePreviewOnLockscreen) {
+            val publicVersion = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_omnichat_notification)
+                .setContentTitle("Luma")
+                .setContentText("New message")
+                .setColor(accentInt)
+                .setNumber(history.size)
+                .build()
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
+        } else {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        }
+
+        // Direct Reply + Mark Read + Mute quick actions for interactive chats
         if (tdChatId != 0L && category != ConversationCategory.WORK) {
             val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
                 .setLabel("Reply to $title")
@@ -309,11 +356,109 @@ object LumaNotificationCenter {
                     markReadPendingIntent
                 ).build()
             )
+
+            val muteIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
+                action = ACTION_MUTE_CHAT
+                putExtra(EXTRA_OPEN_CONVERSATION_ID, conversationId)
+                putExtra(EXTRA_TD_CHAT_ID, tdChatId)
+                putExtra(EXTRA_TITLE, title)
+            }
+            val mutePendingIntent = PendingIntent.getBroadcast(
+                context,
+                requestCodeBase + 3,
+                muteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                NotificationCompat.Action.Builder(
+                    android.R.drawable.ic_lock_silent_mode,
+                    "Mute",
+                    mutePendingIntent
+                ).build()
+            )
         }
 
         val notifId = conversationId.hashCode()
         runCatching {
-            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            val manager = NotificationManagerCompat.from(context)
+            manager.notify(notifId, builder.build())
+            updateGroupSummaryNotification(
+                context = context,
+                channelId = channelId,
+                accentInt = accentInt,
+                hidePreviewOnLockscreen = hidePreviewOnLockscreen
+            )
+        }
+    }
+
+    private fun updateGroupSummaryNotification(
+        context: Context,
+        channelId: String,
+        accentInt: Int,
+        hidePreviewOnLockscreen: Boolean
+    ) {
+        val entries = activeSummaryEntries.entries.toList()
+        val manager = NotificationManagerCompat.from(context)
+        if (entries.size < 2) {
+            runCatching { manager.cancel(SUMMARY_NOTIFICATION_ID) }
+            return
+        }
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle("${entries.size} conversations")
+            .setSummaryText("Luma")
+        entries.take(6).forEach { (_, pair) ->
+            val line = if (hidePreviewOnLockscreen) pair.first else "${pair.first}: ${pair.second}"
+            inboxStyle.addLine(line)
+        }
+
+        val openHomeIntent = PendingIntent.getActivity(
+            context,
+            94002,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val summaryBuilder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_omnichat_notification)
+            .setStyle(inboxStyle)
+            .setContentTitle("${entries.size} new chats")
+            .setColor(accentInt)
+            .setGroup(GROUP_KEY_MESSAGES)
+            .setGroupSummary(true)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setContentIntent(openHomeIntent)
+
+        if (hidePreviewOnLockscreen) {
+            summaryBuilder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        }
+        runCatching {
+            manager.notify(SUMMARY_NOTIFICATION_ID, summaryBuilder.build())
+        }
+    }
+
+    private fun pushConversationShortcut(
+        context: Context,
+        conversationId: String,
+        title: String,
+        person: Person?,
+        icon: IconCompat?
+    ) {
+        runCatching {
+            val shortcutIntent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                putExtra(EXTRA_OPEN_CONVERSATION_ID, conversationId)
+            }
+            val builder = ShortcutInfoCompat.Builder(context, conversationId)
+                .setShortLabel(title.ifBlank { "Chat" })
+                .setLongLived(true)
+                .setCategories(setOf("android.shortcut.conversation"))
+                .setIntent(shortcutIntent)
+            if (person != null) builder.setPerson(person)
+            if (icon != null) builder.setIcon(icon)
+            ShortcutManagerCompat.pushDynamicShortcut(context, builder.build())
         }
     }
 
@@ -321,8 +466,13 @@ object LumaNotificationCenter {
         synchronized(conversationHistories) {
             conversationHistories.remove(conversationId)
         }
+        activeSummaryEntries.remove(conversationId)
         runCatching {
-            NotificationManagerCompat.from(context).cancel(conversationId.hashCode())
+            val manager = NotificationManagerCompat.from(context)
+            manager.cancel(conversationId.hashCode())
+            if (activeSummaryEntries.size < 2) {
+                manager.cancel(SUMMARY_NOTIFICATION_ID)
+            }
         }
     }
 
