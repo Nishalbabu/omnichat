@@ -176,9 +176,11 @@ fun ChatTopBar(
     conversation: ConversationItem,
     isChatScrolled: Boolean = false,
     presenceOrTypingLabel: String? = null,
+    isGhostMode: Boolean = false,
     onBackClick: () -> Unit,
     onAvatarClick: (() -> Unit)? = null,
     onSearchInChatClick: (() -> Unit)? = null,
+    onToggleFiltersClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onScheduleReminderClick: () -> Unit,
     onAutoDeleteMenuClick: (() -> Unit)? = null,
@@ -198,6 +200,7 @@ fun ChatTopBar(
             }
         )
         if (conversation.isPinned) append(" • Pinned")
+        if (isGhostMode) append(" • Ghost")
     }
     val chatTypeSubtitle = presenceOrTypingLabel?.takeIf { it.isNotBlank() } ?: baseSubtitle
     val isLiveStatusGreen = presenceOrTypingLabel?.let {
@@ -356,6 +359,15 @@ fun ChatTopBar(
                             label = "Search in Chat",
                             isPrimary = true,
                             onClick = onSearchInChatClick
+                        )
+                    )
+                }
+                if (onToggleFiltersClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Filter by Type",
+                            subtitle = "View Media, Files, Links, or Polls",
+                            onClick = onToggleFiltersClick
                         )
                     )
                 }
@@ -556,6 +568,7 @@ fun MessageBubble(
     onAlbumMediaClick: ((ChatMessage) -> Unit)? = null,
     onVotePollClick: ((IntArray) -> Unit)? = null,
     onCommentsClick: (() -> Unit)? = null,
+    translatedText: String? = null,
     onReplyClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
@@ -925,13 +938,21 @@ fun MessageBubble(
                         } else {
                             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
                         }
-                        val annotated = remember(message.text, message.textEntities, linkColor, codeBg, revealSpoilers) {
+                        val annotated = remember(
+                            message.text,
+                            message.textEntities,
+                            linkColor,
+                            codeBg,
+                            revealSpoilers,
+                            customization.stripTrackingParams
+                        ) {
                             buildRichMessageText(
                                 text = message.text,
                                 entities = message.textEntities,
                                 linkColor = linkColor,
                                 codeBg = codeBg,
-                                revealSpoilers = revealSpoilers
+                                revealSpoilers = revealSpoilers,
+                                stripTracking = customization.stripTrackingParams
                             )
                         }
                         Text(
@@ -944,6 +965,32 @@ fun MessageBubble(
                                 Modifier
                             }
                         )
+                        if (!translatedText.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (message.isOutgoing) {
+                                    Color.White.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
+                                    Text(
+                                        text = "Translated",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = metaColor
+                                    )
+                                    Text(
+                                        text = translatedText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = textColor
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (customization.showTimeInBubbles || isSaved || message.deliveryStatus != MessageDeliveryStatus.NONE) {
                         Spacer(modifier = Modifier.height(3.dp))
@@ -2086,6 +2133,8 @@ fun MessageComposer(
     onCancelVoiceRecord: (() -> Unit)? = null,
     onSendQuietClick: (() -> Unit)? = null,
     onScheduleSendClick: ((Int) -> Unit)? = null,
+    showQuickReplies: Boolean = false,
+    onQuickReplyClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val canSend = draftText.trim().isNotEmpty() || isRecordingVoice
@@ -2093,6 +2142,7 @@ fun MessageComposer(
     val barBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
     val haptic = LocalHapticFeedback.current
     var showSendOptions by remember { mutableStateOf(false) }
+    var showFormattingBar by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -2103,6 +2153,69 @@ fun MessageComposer(
                 thickness = 0.5.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
             )
+            if (showFormattingBar && !isRecordingVoice) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        "Bold" to "**",
+                        "Italic" to "__",
+                        "Strike" to "~~",
+                        "Code" to "`",
+                        "Spoiler" to "||"
+                    ).forEach { (label, marker) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                            modifier = Modifier.springClickable(pressedScale = 0.92f) {
+                                val nextDraft = applyMarkdownToken(draftText, marker)
+                                onDraftChange(nextDraft)
+                            }
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (showQuickReplies && draftText.isEmpty() && !isRecordingVoice && onQuickReplyClick != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("Got it 👍", "On my way", "Sounds good", "Call in a bit").forEach { reply ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier.springClickable(pressedScale = 0.94f) {
+                                onQuickReplyClick(reply)
+                            }
+                        ) {
+                            Text(
+                                text = reply,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2205,6 +2318,31 @@ fun MessageComposer(
                                         onSend = { if (canSend) onSendClick() }
                                     ),
                                     modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (showFormattingBar) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier
+                                    .padding(end = 4.dp, bottom = 2.dp)
+                                    .springClickable(pressedScale = 0.90f) {
+                                        showFormattingBar = !showFormattingBar
+                                    }
+                            ) {
+                                Text(
+                                    text = "Aa",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (showFormattingBar) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -2415,7 +2553,18 @@ private val LUMA_LINK_PATTERN = Regex(
  * Converts URLs, `t.me/` handles, `@usernames`, and emails into interactive [LinkAnnotation.Url] spans
  * without intercepting long-press gestures on surrounding message text.
  */
-fun buildLinkifiedMessageText(text: String, linkColor: Color): AnnotatedString {
+fun buildLinkifiedMessageText(
+    text: String,
+    linkColor: Color,
+    stripTracking: Boolean = true
+): AnnotatedString {
+    if (!text.contains("http", ignoreCase = true) &&
+        !text.contains("www.", ignoreCase = true) &&
+        !text.contains("t.me/", ignoreCase = true) &&
+        !text.contains('@')
+    ) {
+        return AnnotatedString(text)
+    }
     return buildAnnotatedString {
         append(text)
         LUMA_LINK_PATTERN.findAll(text).forEach { match ->
@@ -2426,7 +2575,7 @@ fun buildLinkifiedMessageText(text: String, linkColor: Color): AnnotatedString {
                 end--
             }
             if (raw.isEmpty()) return@forEach
-            val targetUrl = when {
+            val resolvedUrl = when {
                 raw.startsWith("http://", ignoreCase = true) ||
                     raw.startsWith("https://", ignoreCase = true) -> raw
                 raw.startsWith("www.", ignoreCase = true) -> "https://$raw"
@@ -2435,6 +2584,7 @@ fun buildLinkifiedMessageText(text: String, linkColor: Color): AnnotatedString {
                 raw.contains("@") -> "mailto:$raw"
                 else -> "https://$raw"
             }
+            val targetUrl = if (stripTracking) sanitizeTrackingUrl(resolvedUrl) else resolvedUrl
             addLink(
                 url = LinkAnnotation.Url(
                     url = targetUrl,
@@ -3381,9 +3531,10 @@ fun buildRichMessageText(
     entities: List<LumaTextEntity>,
     linkColor: Color,
     codeBg: Color,
-    revealSpoilers: Boolean = false
+    revealSpoilers: Boolean = false,
+    stripTracking: Boolean = true
 ): AnnotatedString {
-    if (entities.isEmpty()) return buildLinkifiedMessageText(text, linkColor)
+    if (entities.isEmpty()) return buildLinkifiedMessageText(text, linkColor, stripTracking)
     return buildAnnotatedString {
         append(text)
         val coveredUrlRanges = mutableListOf<IntRange>()
@@ -3418,13 +3569,14 @@ fun buildRichMessageText(
                 }
                 LumaTextEntityKind.URL, LumaTextEntityKind.MENTION -> {
                     val raw = entity.extra?.takeIf { it.isNotBlank() } ?: text.substring(start, end)
-                    val targetUrl = when {
+                    val resolvedUrl = when {
                         raw.startsWith("http://", ignoreCase = true) ||
                             raw.startsWith("https://", ignoreCase = true) -> raw
                         raw.startsWith("@") -> "https://t.me/${raw.removePrefix("@")}"
                         raw.contains("@") && !raw.contains("/") -> "mailto:$raw"
                         else -> "https://$raw"
                     }
+                    val targetUrl = if (stripTracking) sanitizeTrackingUrl(resolvedUrl) else resolvedUrl
                     coveredUrlRanges.add(start until end)
                     addLink(
                         url = LinkAnnotation.Url(
@@ -3454,7 +3606,7 @@ fun buildRichMessageText(
             val start = match.range.first
             val overlaps = coveredUrlRanges.any { r -> start < r.last + 1 && end > r.first }
             if (overlaps) return@forEach
-            val targetUrl = when {
+            val resolvedFallback = when {
                 raw.startsWith("http://", ignoreCase = true) ||
                     raw.startsWith("https://", ignoreCase = true) -> raw
                 raw.startsWith("www.", ignoreCase = true) -> "https://$raw"
@@ -3463,6 +3615,7 @@ fun buildRichMessageText(
                 raw.contains("@") -> "mailto:$raw"
                 else -> "https://$raw"
             }
+            val targetUrl = if (stripTracking) sanitizeTrackingUrl(resolvedFallback) else resolvedFallback
             addLink(
                 url = LinkAnnotation.Url(
                     url = targetUrl,
@@ -3752,6 +3905,249 @@ fun MessageViewersDialog(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Wraps the current draft (or inserts an empty pair) with markdown formatting markers.
+ */
+fun applyMarkdownToken(draft: String, marker: String): String {
+    if (draft.isBlank()) return "$marker$marker"
+    val trimmedEnd = draft.trimEnd()
+    return if (trimmedEnd.endsWith(" ")) "$draft$marker$marker" else "$draft $marker$marker"
+}
+
+@Composable
+fun GhostModeBanner(
+    unreadCount: Int,
+    onMarkReadClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFF5E5CE6).copy(alpha = 0.14f)
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Ghost Mode • Read receipts & typing hidden",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF8E8CFF),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (unreadCount > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF5E5CE6),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .springClickable(pressedScale = 0.92f, onClick = onMarkReadClick)
+                    ) {
+                        Text(
+                            text = "Mark Read",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+    }
+}
+
+@Composable
+fun ChatFilterChipBar(
+    activeFilter: ChatFilterKind,
+    onSelectFilter: (ChatFilterKind) -> Unit,
+    onClose: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = if (isDark) Color(0xEB18181B) else Color(0xF7FFFFFF)
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ChatFilterKind.entries.forEach { kind ->
+                    val selected = activeFilter == kind
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        },
+                        modifier = Modifier.springClickable(pressedScale = 0.93f) { onSelectFilter(kind) }
+                    ) {
+                        Text(
+                            text = kind.label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close filters",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+    }
+}
+
+@Composable
+fun SneakPeekDialog(
+    conversation: ConversationItem,
+    messages: List<ChatMessage>,
+    onDismiss: () -> Unit,
+    onOpenChat: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 240.dp, max = 500.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ContactAvatar(
+                        initials = conversation.avatarInitials,
+                        platform = conversation.platform,
+                        avatarLocalPath = conversation.avatarLocalPath,
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = conversation.contactName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Sneak Peek • Read receipt not sent",
+                            fontSize = 11.sp,
+                            color = Color(0xFF8E8CFF)
+                        )
+                    }
+                    Text(
+                        text = "Close",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(onClick = onDismiss)
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                if (messages.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(messages, key = { it.id }) { msg ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (msg.isOutgoing) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (msg.isOutgoing) "You" else (msg.senderName ?: conversation.contactName),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = msg.timestamp,
+                                            fontSize = 10.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = msg.text.ifBlank { msg.media?.fileName ?: "[${msg.media?.type?.name ?: "Media"}]" },
+                                        fontSize = 13.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .springClickable(pressedScale = 0.96f, onClick = onOpenChat)
+                ) {
+                    Text(
+                        text = "Open Full Chat",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
                 }
             }
         }

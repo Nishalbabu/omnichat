@@ -33,6 +33,7 @@ import com.omnichat.app.integration.telegram.TelegramChatFolder
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.TelegramIntegrationManager
 import com.omnichat.app.integration.telegram.TelegramMapper
+import com.omnichat.app.integration.telegram.TelegramMediaDecoder
 import com.omnichat.app.integration.telegram.TelegramStorageSummary
 import com.omnichat.app.integration.telegram.TelegramUiState
 import com.omnichat.app.integration.telegram.TelegramVoicePlayer
@@ -217,6 +218,15 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
 
     private val _threadComments = MutableStateFlow<List<ChatMessage>>(emptyList())
     val threadComments: StateFlow<List<ChatMessage>> = _threadComments
+
+    private val _translatedMessages = MutableStateFlow<Map<String, String>>(emptyMap())
+    val translatedMessages: StateFlow<Map<String, String>> = _translatedMessages
+
+    private val _sneakPeekConversation = MutableStateFlow<ConversationItem?>(null)
+    val sneakPeekConversation: StateFlow<ConversationItem?> = _sneakPeekConversation
+
+    private val _sneakPeekMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val sneakPeekMessages: StateFlow<List<ChatMessage>> = _sneakPeekMessages
 
     private val _inChatSearchMatchIds = MutableStateFlow<List<String>>(emptyList())
     val inChatSearchMatchIds: StateFlow<List<String>> = _inChatSearchMatchIds
@@ -432,10 +442,13 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun onConversationOpened(conversationId: String) {
         viewModelScope.launch {
             LumaNotificationCenter.clearConversationNotification(appContext, conversationId)
-            repository.markConversationRead(conversationId)
+            val ghost = uiState.value.customization.ghostReadMode
+            if (!ghost) {
+                repository.markConversationRead(conversationId)
+            }
             val tdChatId = TelegramMapper.extractChatId(conversationId)
             if (tdChatId != null) {
-                telegramManager.syncChatHistory(tdChatId)
+                telegramManager.syncChatHistory(tdChatId, ghostMode = ghost)
             }
         }
     }
@@ -461,10 +474,15 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         replyToMessageId: Long? = null
     ) {
         if (rawText.isBlank()) return
+        val cleanedText = if (uiState.value.customization.stripTrackingParams) {
+            com.omnichat.app.ui.chat.sanitizeTrackingUrls(rawText)
+        } else {
+            rawText
+        }
         viewModelScope.launch {
             val feedback = outgoingMessageRouter.sendTextMessage(
                 conversationId = conversation.id,
-                rawText = rawText,
+                rawText = cleanedText,
                 replyToMessageId = replyToMessageId
             )
             if (feedback != null && !feedback.startsWith("Sent")) {
@@ -480,7 +498,12 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         disableNotification: Boolean = false,
         delaySecs: Int? = null
     ) {
-        val text = rawText.trim()
+        val rawTrimmed = rawText.trim()
+        val text = if (uiState.value.customization.stripTrackingParams) {
+            com.omnichat.app.ui.chat.sanitizeTrackingUrls(rawTrimmed)
+        } else {
+            rawTrimmed
+        }
         if (text.isEmpty()) return
         val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
         val scheduleEpochSecs = delaySecs?.let { ((System.currentTimeMillis() / 1000L) + it.toLong()).toInt() }
@@ -926,6 +949,24 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     }
     fun setAutoLockTimeoutSecs(secs: Int) = repository.setAutoLockTimeoutSecs(secs)
     fun setFlagSecureEnabled(enabled: Boolean) = repository.setFlagSecureEnabled(enabled)
+    fun setGhostReadMode(enabled: Boolean) {
+        repository.setGhostReadMode(enabled)
+        _statusBanner.value = if (enabled) {
+            "Ghost Mode ON: Read receipts & typing hidden"
+        } else {
+            "Ghost Mode OFF"
+        }
+    }
+    fun setDataSaverMode(enabled: Boolean) {
+        repository.setDataSaverMode(enabled)
+        _statusBanner.value = if (enabled) {
+            "Data Saver ON: Auto-media prefetch paused"
+        } else {
+            "Data Saver OFF"
+        }
+    }
+    fun setStripTrackingParams(enabled: Boolean) = repository.setStripTrackingParams(enabled)
+    fun setQuickReplyBarEnabled(enabled: Boolean) = repository.setQuickReplyBarEnabled(enabled)
     fun previewCurrentInAppTone() {
         LumaNotificationCenter.playInAppTone(uiState.value.customization.inAppTone, ignoreRateLimit = true)
     }
@@ -1137,6 +1178,7 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         isRecordingVoice: Boolean = false,
         cancel: Boolean = false
     ) {
+        if (uiState.value.customization.ghostReadMode && !cancel) return
         val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
         telegramManager.sendChatAction(tdChatId, isRecordingVoice = isRecordingVoice, cancel = cancel)
     }
@@ -1338,6 +1380,42 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
                 _storageSummary.value = updated
             }
             _statusBanner.value = "Telegram cache optimized"
+        }
+    }
+
+    fun translateMessage(conversationId: String, message: ChatMessage) {
+        if (message.text.isBlank()) return
+        val tdChatId = TelegramMapper.extractChatId(conversationId) ?: return
+        val tdMsgId = TelegramMapper.extractMessageId(message.id) ?: 0L
+        viewModelScope.launch {
+            telegramManager.translateMessage(tdChatId, tdMsgId, message.text)
+                .onSuccess { translated ->
+                    _translatedMessages.value = _translatedMessages.value + (message.id to translated)
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.message ?: "Translation unavailable for this message"
+                }
+        }
+    }
+
+    fun openSneakPeek(conversation: ConversationItem) {
+        _sneakPeekConversation.value = conversation
+        _sneakPeekMessages.value = emptyList()
+        val tdChatId = TelegramMapper.extractChatId(conversation.id) ?: return
+        viewModelScope.launch {
+            _sneakPeekMessages.value = telegramManager.fetchSneakPeekMessages(tdChatId, limit = 12)
+        }
+    }
+
+    fun closeSneakPeek() {
+        _sneakPeekConversation.value = null
+        _sneakPeekMessages.value = emptyList()
+    }
+
+    fun prefetchThumbnails(paths: List<String>) {
+        if (paths.isEmpty()) return
+        viewModelScope.launch {
+            TelegramMediaDecoder.prefetchBitmaps(paths, maxDimPx = 640)
         }
     }
 

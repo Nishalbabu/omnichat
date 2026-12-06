@@ -485,3 +485,91 @@ fun isSameCalendarDay(aMillis: Long, bMillis: Long): Boolean {
 object SampleChatMessages {
     val initialMessages: List<ChatMessage> = emptyList()
 }
+
+/**
+ * Instant client-side chat timeline filters matching media, files, links, or polls.
+ */
+enum class ChatFilterKind(val label: String) {
+    ALL("All"),
+    MEDIA("Media"),
+    FILES("Files"),
+    LINKS("Links"),
+    POLLS("Polls")
+}
+
+private val TRACKING_QUERY_KEYS = setOf(
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+    "fbclid", "gclid", "dclid", "msclkid", "igshid", "igsh", "si", "mc_cid", "mc_eid",
+    "ref_src", "ref_url", "spm", "_hsenc", "_hsmi", "oly_anon_id", "oly_enc_id"
+)
+
+private val URL_FINDER_REGEX = Regex("https?://[^\\s<>()]+")
+
+/**
+ * Strips common ad/analytics tracking query parameters from a URL while preserving real parameters
+ * and fragments. Pure-Kotlin implementation so JVM unit tests run without android.net.Uri.
+ */
+fun sanitizeTrackingUrl(url: String): String {
+    val qIndex = url.indexOf('?')
+    if (qIndex < 0) return url
+    val hashIndex = url.indexOf('#', startIndex = qIndex)
+    val base = url.substring(0, qIndex)
+    val queryRaw = if (hashIndex >= 0) url.substring(qIndex + 1, hashIndex) else url.substring(qIndex + 1)
+    val fragment = if (hashIndex >= 0) url.substring(hashIndex) else ""
+    if (queryRaw.isEmpty()) return url
+
+    val kept = queryRaw.split('&').filter { pair ->
+        val key = pair.substringBefore('=').lowercase(Locale.US)
+        key.isNotEmpty() && !TRACKING_QUERY_KEYS.contains(key) && !key.startsWith("utm_")
+    }
+    return when {
+        kept.isEmpty() -> base + fragment
+        else -> "$base?${kept.joinToString("&")}$fragment"
+    }
+}
+
+/**
+ * Replaces URLs inside outgoing message text with tracker-cleaned URLs.
+ */
+fun sanitizeTrackingUrls(text: String): String {
+    if (!text.contains("http://", ignoreCase = true) && !text.contains("https://", ignoreCase = true)) {
+        return text
+    }
+    return URL_FINDER_REGEX.replace(text) { match ->
+        var raw = match.value
+        var suffix = ""
+        while (raw.isNotEmpty() && raw.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')')) {
+            suffix = raw.last() + suffix
+            raw = raw.dropLast(1)
+        }
+        sanitizeTrackingUrl(raw) + suffix
+    }
+}
+
+fun filterChatDisplayRows(
+    rows: List<ChatDisplayRow>,
+    filterKind: ChatFilterKind
+): List<ChatDisplayRow> {
+    if (filterKind == ChatFilterKind.ALL) return rows
+    return rows.filter { row ->
+        val msg = row.message
+        when (filterKind) {
+            ChatFilterKind.ALL -> true
+            ChatFilterKind.MEDIA -> msg.media?.type in setOf(
+                MessageMediaType.PHOTO,
+                MessageMediaType.VIDEO,
+                MessageMediaType.ANIMATION
+            ) || row.albumMessages.isNotEmpty()
+            ChatFilterKind.FILES -> msg.media?.type in setOf(
+                MessageMediaType.DOCUMENT,
+                MessageMediaType.AUDIO,
+                MessageMediaType.VOICE_NOTE
+            )
+            ChatFilterKind.LINKS -> msg.text.contains("http", ignoreCase = true) ||
+                msg.text.contains("www.", ignoreCase = true) ||
+                msg.text.contains("t.me/", ignoreCase = true) ||
+                msg.textEntities.any { it.kind == LumaTextEntityKind.URL }
+            ChatFilterKind.POLLS -> msg.pollData != null
+        }
+    }
+}

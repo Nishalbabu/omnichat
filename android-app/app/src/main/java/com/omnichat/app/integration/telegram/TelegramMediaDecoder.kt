@@ -74,7 +74,7 @@ object TelegramMediaDecoder {
                 val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
                 val decodeOpts = BitmapFactory.Options().apply {
                     inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inPreferredConfig = preferredBitmapConfig(localPath, maxDimPx)
                 }
                 val bitmap = BitmapFactory.decodeFile(localPath, decodeOpts) ?: return@synchronized null
                 val imageBitmap = bitmap.asImageBitmap()
@@ -84,8 +84,31 @@ object TelegramMediaDecoder {
         }
     }
 
+    /**
+     * Warms the LRU bitmap cache off the main thread for upcoming visible chat thumbnails
+     * so fast scroll hits RAM synchronously on frame 0.
+     */
+    suspend fun prefetchBitmaps(paths: List<String>, maxDimPx: Int = 640) {
+        for (path in paths) {
+            if (path.isBlank()) continue
+            if (getCachedBitmap(path, maxDimPx) == null) {
+                decodeSampledBitmap(path, maxDimPx)
+            }
+        }
+    }
+
     fun clearCache() {
         memoryCache.evictAll()
+    }
+
+    /**
+     * Uses 16-bit RGB_565 (50% less RAM, 2x LRU cache capacity) for opaque thumbnails and avatars,
+     * keeping ARGB_8888 for stickers, transparent PNG/WebP images, and zoomed full-screen photos.
+     */
+    internal fun preferredBitmapConfig(localPath: String, maxDimPx: Int): Bitmap.Config {
+        val ext = localPath.substringAfterLast('.', "").lowercase()
+        val mayHaveAlpha = ext == "png" || ext == "webp" || ext == "gif"
+        return if (maxDimPx <= 640 && !mayHaveAlpha) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
     }
 
     internal fun computeInSampleSize(width: Int, height: Int, maxDimPx: Int): Int {

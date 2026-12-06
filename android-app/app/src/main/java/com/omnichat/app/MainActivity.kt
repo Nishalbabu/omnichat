@@ -79,6 +79,7 @@ import com.omnichat.app.ui.OmniChatViewModel
 import com.omnichat.app.ui.chat.ChatScreen
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.ProfileAvatarPreviewDialog
+import com.omnichat.app.ui.chat.SneakPeekDialog
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.InboxScreen
@@ -197,6 +198,8 @@ fun OmniChatApp(
     val groupMembers by viewModel.groupMembers.collectAsState()
     val forumTopics by viewModel.forumTopics.collectAsState()
     val storageSummary by viewModel.storageSummary.collectAsState()
+    val sneakPeekTarget by viewModel.sneakPeekConversation.collectAsState()
+    val sneakPeekMessages by viewModel.sneakPeekMessages.collectAsState()
     val appLockEnabled by viewModel.appLockEnabled.collectAsState()
     val biometricUnlockEnabled by viewModel.biometricUnlockEnabled.collectAsState()
     var showPasscodeSetupDialog by remember { mutableStateOf(false) }
@@ -530,6 +533,7 @@ fun OmniChatApp(
                                     } else null,
                                     onTogglePin = viewModel::togglePin,
                                     onMarkRead = viewModel::markConversationRead,
+                                    onSneakPeekClick = viewModel::openSneakPeek,
                                     onArchiveConversation = viewModel::setArchived,
                                     onNewChatClick = if (telegramState.authStep is TelegramAuthStep.Ready) {
                                         { showNewChatDialog = true }
@@ -696,6 +700,10 @@ fun OmniChatApp(
                                     onConfigureAppLock = { showPasscodeSetupDialog = true },
                                     onSelectAutoLockTimeout = viewModel::setAutoLockTimeoutSecs,
                                     onToggleFlagSecure = viewModel::setFlagSecureEnabled,
+                                    onToggleGhostReadMode = viewModel::setGhostReadMode,
+                                    onToggleDataSaverMode = viewModel::setDataSaverMode,
+                                    onToggleStripTrackingParams = viewModel::setStripTrackingParams,
+                                    onToggleQuickReplyBar = viewModel::setQuickReplyBarEnabled,
                                     onRefreshStorage = viewModel::refreshStorageSummary,
                                     onOptimizeStorage = viewModel::optimizeTdlibStorage,
                                     onEraseAllData = viewModel::clearAllLocalData
@@ -947,6 +955,19 @@ fun OmniChatApp(
                 )
             }
 
+            sneakPeekTarget?.let { peekConv ->
+                SneakPeekDialog(
+                    conversation = peekConv,
+                    messages = sneakPeekMessages,
+                    onDismiss = viewModel::closeSneakPeek,
+                    onOpenChat = {
+                        viewModel.closeSneakPeek()
+                        suppressNextPopTransition = false
+                        navController.navigate(Routes.chat(peekConv.id))
+                    }
+                )
+            }
+
             if (showNewChatDialog) {
                 NewChatSearchDialog(
                     results = newChatResults,
@@ -1036,6 +1057,7 @@ private fun ChatRouteContent(
     val inChatSearchMatchIds by viewModel.inChatSearchMatchIds.collectAsState()
     val threadComments by viewModel.threadComments.collectAsState()
     val messageViewers by viewModel.messageViewers.collectAsState()
+    val translatedMessages by viewModel.translatedMessages.collectAsState()
     val tdChatId = remember(conversationId) {
         TelegramMapper.extractChatId(conversationId)
     }
@@ -1177,6 +1199,10 @@ private fun ChatRouteContent(
         onLoadViewers = { tdMsgId ->
             viewModel.loadMessageViewers(conversationId, tdMsgId)
         },
-        onClearViewers = viewModel::clearMessageViewers
+        onClearViewers = viewModel::clearMessageViewers,
+        translatedMessages = translatedMessages,
+        onTranslateMessage = { msg -> viewModel.translateMessage(conversationId, msg) },
+        onMarkReadNow = { viewModel.markConversationRead(conversationId) },
+        onPrefetchThumbnails = viewModel::prefetchThumbnails
     )
 }

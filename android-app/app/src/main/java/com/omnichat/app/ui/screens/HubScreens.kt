@@ -822,6 +822,10 @@ fun SettingsScreen(
     onConfigureAppLock: () -> Unit = {},
     onSelectAutoLockTimeout: (Int) -> Unit = {},
     onToggleFlagSecure: (Boolean) -> Unit = {},
+    onToggleGhostReadMode: (Boolean) -> Unit = {},
+    onToggleDataSaverMode: (Boolean) -> Unit = {},
+    onToggleStripTrackingParams: (Boolean) -> Unit = {},
+    onToggleQuickReplyBar: (Boolean) -> Unit = {},
     onRefreshStorage: () -> Unit = {},
     onOptimizeStorage: () -> Unit = {},
     onEraseAllData: () -> Unit
@@ -1346,6 +1350,50 @@ fun SettingsScreen(
                                 subtitle = "Enable FLAG_SECURE to block screenshots",
                                 checked = customization.flagSecureEnabled,
                                 onCheckedChange = onToggleFlagSecure
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Ghost Mode (Stealth Read)",
+                                subtitle = "Hide read receipts & typing indicators until you mark read",
+                                checked = customization.ghostReadMode,
+                                onCheckedChange = onToggleGhostReadMode
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Data & Battery Saver",
+                                subtitle = "Pause background GIF & media auto-prefetching",
+                                checked = customization.dataSaverMode,
+                                onCheckedChange = onToggleDataSaverMode
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Strip Tracking Link Params",
+                                subtitle = "Remove utm_*, fbclid, igshid & si tags from shared links",
+                                checked = customization.stripTrackingParams,
+                                onCheckedChange = onToggleStripTrackingParams
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
+                            SettingsSwitchRow(
+                                title = "Smart Quick-Reply Chips",
+                                subtitle = "Show 1-tap reply suggestions when draft is empty",
+                                checked = customization.quickReplyBarEnabled,
+                                onCheckedChange = onToggleQuickReplyBar
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 56.dp),

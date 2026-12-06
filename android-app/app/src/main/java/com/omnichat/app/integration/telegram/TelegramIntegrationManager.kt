@@ -754,7 +754,7 @@ class TelegramIntegrationManager(
         }
     }
 
-    fun syncChatHistory(tdChatId: Long, force: Boolean = false) {
+    fun syncChatHistory(tdChatId: Long, force: Boolean = false, ghostMode: Boolean = false) {
         val activeClient = client ?: return
         if (_state.value.authStep !is TelegramAuthStep.Ready) return
         activeOpenChatId = tdChatId
@@ -764,7 +764,9 @@ class TelegramIntegrationManager(
         scope.launch {
             var markedLoading = false
             try {
-                runCatching { activeClient.send(TdApi.OpenChat(tdChatId)) }
+                if (!ghostMode) {
+                    runCatching { activeClient.send(TdApi.OpenChat(tdChatId)) }
+                }
                 refreshChatPresenceAndPinned(activeClient, tdChatId)
                 val convId = TelegramMapper.conversationIdFor(tdChatId)
                 val cachedCount = repository.getMessageCount(convId)
@@ -816,8 +818,10 @@ class TelegramIntegrationManager(
                         totalSynced += fresh.size
 
                         val msgIds = fresh.map { it.id }.toLongArray()
-                        runCatching {
-                            activeClient.send(TdApi.ViewMessages(tdChatId, msgIds, null, true))
+                        if (!ghostMode) {
+                            runCatching {
+                                activeClient.send(TdApi.ViewMessages(tdChatId, msgIds, null, true))
+                            }
                         }
                     }
 
@@ -1102,9 +1106,11 @@ class TelegramIntegrationManager(
 
     private fun enqueueMessageMediaPrefetch(entity: MessageEntity) {
         if (activePriorityDownloads.isNotEmpty()) return
+        val dataSaver = repository.customization.value.dataSaverMode
         if (entity.senderAvatarFileId > 0 && entity.senderAvatarLocalPath.isNullOrBlank()) {
             requestFileDownload(entity.senderAvatarFileId, priority = 10)
         }
+        if (dataSaver) return
         if (entity.mediaPreviewFileId > 0 && entity.mediaPreviewLocalPath.isNullOrBlank()) {
             requestFileDownload(entity.mediaPreviewFileId, priority = 20)
         }
@@ -1604,9 +1610,17 @@ class TelegramIntegrationManager(
 
     suspend fun markChatRead(tdChatId: Long, messageId: Long) {
         val activeClient = client
-        if (activeClient != null && messageId > 0L) {
-            runCatching {
-                activeClient.send(TdApi.ViewMessages(tdChatId, longArrayOf(messageId), null, true))
+        if (activeClient != null) {
+            val targetMsgId = if (messageId > 0L) {
+                messageId
+            } else {
+                runCatching { activeClient.send(TdApi.GetChat(tdChatId)).lastMessage?.id ?: 0L }.getOrDefault(0L)
+            }
+            if (targetMsgId > 0L) {
+                runCatching {
+                    activeClient.send(TdApi.OpenChat(tdChatId))
+                    activeClient.send(TdApi.ViewMessages(tdChatId, longArrayOf(targetMsgId), null, true))
+                }
             }
         }
         repository.markConversationRead(TelegramMapper.conversationIdFor(tdChatId))
@@ -2241,6 +2255,51 @@ class TelegramIntegrationManager(
 
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
+    }
+
+    suspend fun translateMessage(
+        tdChatId: Long,
+        tdMessageId: Long,
+        rawText: String,
+        targetLanguageCode: String = java.util.Locale.getDefault().language.ifBlank { "en" }
+    ): Result<String> {
+        val activeClient = client ?: return Result.failure(IllegalStateException("Telegram is not connected."))
+        val byMessage = if (tdMessageId > 0L) {
+            runCatching {
+                activeClient.send(TdApi.TranslateMessageText(tdChatId, tdMessageId, targetLanguageCode, ""))
+            }.getOrNull()?.text?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        if (byMessage != null) return Result.success(byMessage)
+        return runCatching {
+            val formatted = activeClient.send(
+                TdApi.TranslateText(TdApi.FormattedText(rawText, null), targetLanguageCode, "")
+            )
+            formatted.text.trim().ifEmpty { rawText }
+        }.recoverCatching { err ->
+            throw Exception(TelegramMapper.formatTelegramError(err), err)
+        }
+    }
+
+    /**
+     * Loads the latest messages for a chat strictly read-only without calling OpenChat or ViewMessages,
+     * keeping unread indicators and sender read receipts untouched.
+     */
+    suspend fun fetchSneakPeekMessages(tdChatId: Long, limit: Int = 12): List<ChatMessage> {
+        val activeClient = client ?: return emptyList()
+        val history = runCatching {
+            activeClient.send(TdApi.GetChatHistory(tdChatId, 0L, 0, limit, false))
+        }.getOrNull() ?: return emptyList()
+        val rawList = history.messages?.toList().orEmpty()
+        if (rawList.isEmpty()) return emptyList()
+        val chat = runCatching { activeClient.send(TdApi.GetChat(tdChatId)) }.getOrNull()
+        val lastReadOutbox = chat?.lastReadOutboxMessageId ?: 0L
+        val profiles = resolveGroupSenderProfiles(activeClient, tdChatId, rawList)
+        return rawList.sortedBy { it.date }.map { msg ->
+            val key = TelegramMapper.senderKeyOf(msg.senderId)
+            TelegramMapper.mapMessageToEntity(msg, lastReadOutbox, key?.let { profiles[it] }).toUiModel()
+        }
     }
 
     fun shutdownClient() {

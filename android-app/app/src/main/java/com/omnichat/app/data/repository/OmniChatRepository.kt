@@ -88,6 +88,10 @@ class OmniChatRepository(
     fun setAutoLockTimeoutSecs(secs: Int) = prefs.setAutoLockTimeoutSecs(secs)
     fun setFlagSecureEnabled(enabled: Boolean) = prefs.setFlagSecureEnabled(enabled)
     fun resetCustomization() = prefs.resetCustomization()
+    fun setGhostReadMode(enabled: Boolean) = prefs.setGhostReadMode(enabled)
+    fun setDataSaverMode(enabled: Boolean) = prefs.setDataSaverMode(enabled)
+    fun setStripTrackingParams(enabled: Boolean) = prefs.setStripTrackingParams(enabled)
+    fun setQuickReplyBarEnabled(enabled: Boolean) = prefs.setQuickReplyBarEnabled(enabled)
 
     val appLockEnabled = prefs.appLockEnabled
     val biometricUnlockEnabled = prefs.biometricUnlockEnabled

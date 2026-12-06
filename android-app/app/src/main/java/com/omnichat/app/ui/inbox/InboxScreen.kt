@@ -89,6 +89,7 @@ fun InboxScreen(
     onAvatarClick: ((ConversationItem) -> Unit)? = null,
     onTogglePin: (String) -> Unit,
     onMarkRead: (String) -> Unit = {},
+    onSneakPeekClick: ((ConversationItem) -> Unit)? = null,
     onArchiveConversation: (String, Boolean) -> Unit = { _, _ -> },
     onNewChatClick: (() -> Unit)? = null,
     onUnifiedSearchClick: () -> Unit,
@@ -346,6 +347,15 @@ fun InboxScreen(
                         onClick = { onConversationClick(target) }
                     )
                 )
+                if (onSneakPeekClick != null) {
+                    add(
+                        Ios18SheetAction(
+                            label = "Sneak Peek (No Read Receipt)",
+                            subtitle = "Preview latest messages invisibly",
+                            onClick = { onSneakPeekClick(target) }
+                        )
+                    )
+                }
                 if (target.unreadCount > 0) {
                     add(
                         Ios18SheetAction(

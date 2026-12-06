@@ -73,7 +73,11 @@ data class LumaCustomization(
     val inAppNotificationSound: Boolean = true,
     val inAppTone: LumaInAppTone = LumaInAppTone.WHATSAPP_POP,
     val autoLockTimeoutSecs: Int = 0,
-    val flagSecureEnabled: Boolean = false
+    val flagSecureEnabled: Boolean = false,
+    val ghostReadMode: Boolean = false,
+    val dataSaverMode: Boolean = false,
+    val stripTrackingParams: Boolean = true,
+    val quickReplyBarEnabled: Boolean = true
 )
 
 /**
@@ -126,7 +130,11 @@ class AppPreferences(context: Context) {
             inAppNotificationSound = prefs.getBoolean(KEY_IN_APP_SOUND, true),
             inAppTone = LumaInAppTone.entries.firstOrNull { it.name == inAppToneName } ?: LumaInAppTone.WHATSAPP_POP,
             autoLockTimeoutSecs = prefs.getInt(KEY_AUTO_LOCK_TIMEOUT_SECS, 0),
-            flagSecureEnabled = prefs.getBoolean(KEY_FLAG_SECURE, false)
+            flagSecureEnabled = prefs.getBoolean(KEY_FLAG_SECURE, false),
+            ghostReadMode = prefs.getBoolean(KEY_GHOST_READ_MODE, false),
+            dataSaverMode = prefs.getBoolean(KEY_DATA_SAVER_MODE, false),
+            stripTrackingParams = prefs.getBoolean(KEY_STRIP_TRACKING_PARAMS, true),
+            quickReplyBarEnabled = prefs.getBoolean(KEY_QUICK_REPLY_BAR, true)
         )
     }
 
@@ -158,6 +166,10 @@ class AppPreferences(context: Context) {
             .putString(KEY_IN_APP_TONE, next.inAppTone.name)
             .putInt(KEY_AUTO_LOCK_TIMEOUT_SECS, next.autoLockTimeoutSecs)
             .putBoolean(KEY_FLAG_SECURE, next.flagSecureEnabled)
+            .putBoolean(KEY_GHOST_READ_MODE, next.ghostReadMode)
+            .putBoolean(KEY_DATA_SAVER_MODE, next.dataSaverMode)
+            .putBoolean(KEY_STRIP_TRACKING_PARAMS, next.stripTrackingParams)
+            .putBoolean(KEY_QUICK_REPLY_BAR, next.quickReplyBarEnabled)
             .apply()
         _customization.value = next
         _isDarkTheme.value = next.isDarkTheme
@@ -203,6 +215,14 @@ class AppPreferences(context: Context) {
         updateCustomization { it.copy(autoLockTimeoutSecs = secs.coerceAtLeast(0)) }
     fun setFlagSecureEnabled(enabled: Boolean) =
         updateCustomization { it.copy(flagSecureEnabled = enabled) }
+    fun setGhostReadMode(enabled: Boolean) =
+        updateCustomization { it.copy(ghostReadMode = enabled) }
+    fun setDataSaverMode(enabled: Boolean) =
+        updateCustomization { it.copy(dataSaverMode = enabled) }
+    fun setStripTrackingParams(enabled: Boolean) =
+        updateCustomization { it.copy(stripTrackingParams = enabled) }
+    fun setQuickReplyBarEnabled(enabled: Boolean) =
+        updateCustomization { it.copy(quickReplyBarEnabled = enabled) }
     fun resetCustomization() = updateCustomization { LumaCustomization(isDarkTheme = it.isDarkTheme) }
 
     var hasCleanedLegacyMultiPlatform: Boolean
@@ -269,6 +289,10 @@ class AppPreferences(context: Context) {
         private const val KEY_IN_APP_TONE = "luma_in_app_tone"
         private const val KEY_AUTO_LOCK_TIMEOUT_SECS = "luma_auto_lock_timeout_secs"
         private const val KEY_FLAG_SECURE = "luma_flag_secure_v1"
+        private const val KEY_GHOST_READ_MODE = "luma_ghost_read_mode_v1"
+        private const val KEY_DATA_SAVER_MODE = "luma_data_saver_mode_v1"
+        private const val KEY_STRIP_TRACKING_PARAMS = "luma_strip_tracking_params_v1"
+        private const val KEY_QUICK_REPLY_BAR = "luma_quick_reply_bar_v1"
         private const val KEY_CLEANED_LEGACY_MULTI_PLATFORM = "cleaned_legacy_multi_platform_v1"
     }
 }

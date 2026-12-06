@@ -165,6 +165,10 @@ fun ChatScreen(
     onClearComments: () -> Unit = {},
     onLoadViewers: (Long) -> Unit = {},
     onClearViewers: () -> Unit = {},
+    translatedMessages: Map<String, String> = emptyMap(),
+    onTranslateMessage: (ChatMessage) -> Unit = {},
+    onMarkReadNow: () -> Unit = {},
+    onPrefetchThumbnails: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (conversation == null) {
@@ -206,6 +210,8 @@ fun ChatScreen(
     var pendingDeleteMessages by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var forwardTargetsMessages by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var isSearchInChatOpen by remember { mutableStateOf(false) }
+    var showTypeFilters by remember { mutableStateOf(false) }
+    var activeTypeFilter by remember(conversation.id) { mutableStateOf(ChatFilterKind.ALL) }
     var inChatSearchQuery by remember { mutableStateOf("") }
     var activeSearchMatchIdx by remember { mutableIntStateOf(0) }
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
@@ -313,6 +319,25 @@ fun ChatScreen(
             isGroupChat = isGroupChat,
             lastReadInboxMessageId = conversation.lastReadInboxMessageId
         )
+    }
+    val visibleRows = remember(resolvedRows, activeTypeFilter) {
+        filterChatDisplayRows(resolvedRows, activeTypeFilter)
+    }
+
+    LaunchedEffect(listState.firstVisibleItemIndex, visibleRows.size) {
+        if (visibleRows.isEmpty()) return@LaunchedEffect
+        val first = listState.firstVisibleItemIndex.coerceAtLeast(0)
+        val end = (first + 12).coerceAtMost(visibleRows.lastIndex)
+        val start = (first - 2).coerceAtLeast(0)
+        if (start <= end) {
+            val paths = (start..end).mapNotNull { idx ->
+                val m = visibleRows[idx].message.media ?: return@mapNotNull null
+                m.previewLocalPath?.takeIf { it.isNotBlank() } ?: m.localPath?.takeIf { it.isNotBlank() }
+            }
+            if (paths.isNotEmpty()) {
+                onPrefetchThumbnails(paths)
+            }
+        }
     }
 
     var hasPerformedInitialScroll by remember(conversation.id) { mutableStateOf(false) }
@@ -608,10 +633,17 @@ fun ChatScreen(
                         conversation = conversation,
                         isChatScrolled = isChatScrolled,
                         presenceOrTypingLabel = presenceOrTypingLabel,
+                        isGhostMode = customization.ghostReadMode,
                         onBackClick = onBackClick,
                         onAvatarClick = onAvatarClick?.let { cb -> { cb(conversation) } },
                         onSearchInChatClick = {
                             isSearchInChatOpen = true
+                        },
+                        onToggleFiltersClick = {
+                            showTypeFilters = !showTypeFilters
+                            if (!showTypeFilters) {
+                                activeTypeFilter = ChatFilterKind.ALL
+                            }
                         },
                         onTogglePin = onTogglePin,
                         onScheduleReminderClick = { showReminderDialog = true },
@@ -653,6 +685,27 @@ fun ChatScreen(
                         previewText = pinnedMessage.second,
                         onJumpClick = { jumpToTdMessageId(pinnedMessage.first) },
                         onUnpinClick = { onUnpinMessage(pinnedMessage.first) }
+                    )
+                }
+                if (customization.ghostReadMode && !isMultiSelectMode) {
+                    GhostModeBanner(
+                        unreadCount = conversation.unreadCount,
+                        onMarkReadClick = {
+                            onMarkReadNow()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Marked as read on Telegram")
+                            }
+                        }
+                    )
+                }
+                if (showTypeFilters && !isMultiSelectMode) {
+                    ChatFilterChipBar(
+                        activeFilter = activeTypeFilter,
+                        onSelectFilter = { activeTypeFilter = it },
+                        onClose = {
+                            showTypeFilters = false
+                            activeTypeFilter = ChatFilterKind.ALL
+                        }
                     )
                 }
             }
@@ -809,6 +862,12 @@ fun ChatScreen(
                             }
                         } else {
                             null
+                        },
+                        showQuickReplies = customization.quickReplyBarEnabled && editingTarget == null,
+                        onQuickReplyClick = { quickReply ->
+                            val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
+                            onSendMessage(quickReply, replyId)
+                            replyingToMessage = null
                         }
                     )
                 }
@@ -880,7 +939,7 @@ fun ChatScreen(
                 }
 
                 itemsIndexed(
-                    items = resolvedRows,
+                    items = visibleRows,
                     key = { _, row -> row.message.id },
                     contentType = { _, row -> row.message.media?.type ?: MessageMediaType.NONE }
                 ) { _, row ->
@@ -954,6 +1013,7 @@ fun ChatScreen(
                                 }
                             },
                             onVotePollClick = { optionIds -> onVotePoll(message, optionIds) },
+                            translatedText = translatedMessages[message.id],
                             onCommentsClick = if (message.replyThreadCount > 0) {
                                 {
                                     TelegramMapper.extractMessageId(message.id)?.let { tdId ->
@@ -1185,6 +1245,15 @@ fun ChatScreen(
                                 onPinMessage(target)
                             }
                         }
+                    )
+                )
+            }
+            if (target.text.isNotBlank()) {
+                add(
+                    Ios18SheetAction(
+                        label = "Translate Message",
+                        subtitle = "Translate via Telegram into your device language",
+                        onClick = { onTranslateMessage(target) }
                     )
                 )
             }
