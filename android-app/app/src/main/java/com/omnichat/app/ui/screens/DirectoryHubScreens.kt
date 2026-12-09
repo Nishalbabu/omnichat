@@ -278,6 +278,7 @@ fun StoryViewerDialog(
     val livePath = slide.mediaFileId.takeIf { it > 0 }?.let { fileStates[it]?.takeIf { st -> st.isCompleted }?.localPath }
     val resolvedPath = livePath ?: slide.mediaLocalPath
     val photoBmp = if (!slide.isVideo) rememberTelegramBitmap(resolvedPath, maxDimPx = 1280) else null
+    var videoError by remember(resolvedPath) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -288,7 +289,7 @@ fun StoryViewerDialog(
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            if (slide.isVideo && resolvedPath != null) {
+            if (slide.isVideo && resolvedPath != null && !videoError) {
                 AndroidView(
                     factory = { ctx ->
                         VideoView(ctx).apply {
@@ -297,9 +298,23 @@ fun StoryViewerDialog(
                                 mp.isLooping = true
                                 start()
                             }
+                            setOnErrorListener { _, _, _ ->
+                                videoError = true
+                                true
+                            }
                         }
                     },
+                    onRelease = { view ->
+                        runCatching { view.stopPlayback() }
+                    },
                     modifier = Modifier.fillMaxSize()
+                )
+            } else if (slide.isVideo && videoError) {
+                Text(
+                    text = "Unable to play story video",
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 14.sp,
+                    modifier = Modifier.align(Alignment.Center)
                 )
             } else if (photoBmp != null) {
                 Image(

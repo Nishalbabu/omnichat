@@ -23,3 +23,14 @@ Run on a real Android 8.0+ phone via USB debugging (`adb install` or Android Stu
 3. **Notification Access:** Enable OMNICHAT in Android Notification Settings, receive a test WhatsApp/Telegram message, verify it appears tagged `Notification`, and test `RemoteInput` quick reply if exposed by the app.
 4. **Privacy Controls:** Test **Clear Captured Notification Logs**, **Erase All Local Data**, and **Restore Sample Conversations**.
 5. **Release Build:** Generate signed release APK via Android Studio (**Build → Generate Signed Bundle / APK**) and verify install/launch on device.
+
+
+## 3. Instrumentation & Phase 9 QA Suites (Milestone 27)
+- **Room Schema Migration (`RoomMigrationInstrumentedTest.kt`):**
+  - Seeds v9 schema (`conversations`, `messages`, `saved_messages` with foreign-key constraints), validates `OmniChatDatabase.MIGRATION_9_10` to `10.json`, and checks `SavedMessageDao` Memory 2.0 metadata/pin sorting + `MessageDao.botButtonsJson` persistence.
+- **Compose UI Smoke Suite (`LumaUiSmokeInstrumentedTest.kt`):**
+  - Verifies `InboxScreen` (Dark theme, Focus Spaces, chat click), `SavedMessagesScreen` (Light theme, collection filter chips, note search, Organize Memory dialog), `UnifiedSearchScreen` (recent query chips + `Media`/`Files`/`Links` category pills), `ReadingModeDialog` (`A+`/`A-` font scaling, word stats, Copy), and `SettingsScreen` (Dark/Light toggle + scrolling to Quiet Hours).
+- **Run On Connected Physical Device (`CPH2341` over USB):**
+  1. `.\gradlew.bat connectedDebugAndroidTest --console=plain`
+  2. `adb install -r app\build\outputs\apk\preview\app-preview.apk`
+  3. Walk Inbox, Chat, Composer (`PhotoEditorDialog`, `ReadingModeDialog`), Search, Message Memory 2.0, Contacts/Calls/Stories, and Settings while inspecting `adb logcat`.

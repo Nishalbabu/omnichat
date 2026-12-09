@@ -8,14 +8,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,10 +78,11 @@ fun PhotoEditorDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var baseBitmap by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
-    var rotationDeg by remember(imageUri) { mutableIntStateOf(0) }
-    var cropPreset by remember(imageUri) { mutableStateOf(PhotoCropPreset.ORIGINAL) }
-    var caption by remember(imageUri) { mutableStateOf("") }
-    var viewOnce by remember(imageUri) { mutableStateOf(false) }
+    var rotationDeg by rememberSaveable(imageUri) { mutableIntStateOf(0) }
+    var cropPresetName by rememberSaveable(imageUri) { mutableStateOf(PhotoCropPreset.ORIGINAL.name) }
+    val cropPreset = PhotoCropPreset.entries.firstOrNull { it.name == cropPresetName } ?: PhotoCropPreset.ORIGINAL
+    var caption by rememberSaveable(imageUri) { mutableStateOf("") }
+    var viewOnce by rememberSaveable(imageUri) { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
     LaunchedEffect(imageUri) {
@@ -102,11 +108,24 @@ fun PhotoEditorDialog(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .padding(12.dp),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val compactHeight = maxHeight < 480.dp
+                val columnModifier = if (compactHeight) {
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp)
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .padding(14.dp)
+                }
+                Column(modifier = columnModifier) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -157,11 +176,19 @@ fun PhotoEditorDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.Black),
+                    modifier = if (compactHeight) {
+                        Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black)
+                    } else {
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black)
+                    },
                     contentAlignment = Alignment.Center
                 ) {
                     val bmp = previewBitmap
@@ -190,13 +217,13 @@ fun PhotoEditorDialog(
                             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .springClickable { cropPreset = preset }
+                                .springClickable { cropPresetName = preset.name }
                         ) {
                             Text(
                                 text = preset.label,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -261,6 +288,7 @@ fun PhotoEditorDialog(
                 ) {
                     Text(if (isExporting) "Preparing..." else "Send Photo")
                 }
+            }
             }
         }
     }

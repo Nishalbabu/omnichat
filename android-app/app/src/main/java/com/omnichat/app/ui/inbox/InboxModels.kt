@@ -1,6 +1,7 @@
 package com.omnichat.app.ui.inbox
 
 import androidx.compose.runtime.Immutable
+import com.omnichat.app.data.preferences.LumaFocusSpace
 
 /**
  * Messaging platform identity used across inbox cards and Room persistence.
@@ -160,6 +161,36 @@ fun filterConversations(
     selectedFilter: InboxFilter,
     searchQuery: String
 ): List<ConversationItem> = filterAndSortConversations(conversations, selectedFilter, searchQuery)
+
+/**
+ * Applies Focus Space filtering while keeping VIP conversations pinned into active view.
+ */
+fun filterConversationsBySpace(
+    conversations: List<ConversationItem>,
+    space: LumaFocusSpace,
+    vipConversationIds: Set<String> = emptySet()
+): List<ConversationItem> = when (space) {
+    LumaFocusSpace.ALL -> conversations
+    LumaFocusSpace.WORK -> conversations.filter {
+        it.category == ConversationCategory.PERSONAL ||
+            it.category == ConversationCategory.GROUPS ||
+            it.unreadMentionCount > 0 ||
+            vipConversationIds.contains(it.id)
+    }
+    LumaFocusSpace.STUDY -> conversations.filter {
+        it.category == ConversationCategory.WORK ||
+            it.category == ConversationCategory.GROUPS ||
+            vipConversationIds.contains(it.id)
+    }
+    LumaFocusSpace.PERSONAL -> conversations.filter {
+        it.category == ConversationCategory.PERSONAL || vipConversationIds.contains(it.id)
+    }
+    LumaFocusSpace.GAMING -> conversations.filter {
+        it.category == ConversationCategory.GROUPS ||
+            it.category == ConversationCategory.WORK ||
+            vipConversationIds.contains(it.id)
+    }
+}
 
 /**
  * No multi-platform sample rows are seeded into Room on first launch.

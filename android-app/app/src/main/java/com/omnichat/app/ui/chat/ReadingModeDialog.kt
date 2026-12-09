@@ -1,5 +1,7 @@
 package com.omnichat.app.ui.chat
 
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.foundation.BorderStroke
@@ -37,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +72,8 @@ fun ReadingModeDialog(
     val clipboard = LocalClipboardManager.current
     val scrollState = rememberScrollState()
 
-    var fontSizeSp by remember { mutableFloatStateOf(18f) }
-    var speechRate by remember { mutableFloatStateOf(1.0f) }
+    var fontSizeSp by rememberSaveable { mutableFloatStateOf(18f) }
+    var speechRate by rememberSaveable { mutableFloatStateOf(1.0f) }
     var ttsReady by remember { mutableStateOf(false) }
     var ttsUnavailable by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
@@ -90,7 +93,10 @@ fun ReadingModeDialog(
         }
     }
 
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
     DisposableEffect(context) {
+        var disposed = false
         var initializedTts: TextToSpeech? = null
         initializedTts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -100,25 +106,27 @@ fun ReadingModeDialog(
                 }
                 initializedTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
-                        isSpeaking = true
+                        mainHandler.post { if (!disposed) isSpeaking = true }
                     }
 
                     override fun onDone(utteranceId: String?) {
-                        isSpeaking = false
+                        mainHandler.post { if (!disposed) isSpeaking = false }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        isSpeaking = false
+                        mainHandler.post { if (!disposed) isSpeaking = false }
                     }
                 })
-                ttsReady = true
+                mainHandler.post { if (!disposed) ttsReady = true }
             } else {
-                ttsUnavailable = true
+                mainHandler.post { if (!disposed) ttsUnavailable = true }
             }
         }
         ttsEngine = initializedTts
         onDispose {
+            disposed = true
+            mainHandler.removeCallbacksAndMessages(null)
             runCatching {
                 initializedTts?.stop()
                 initializedTts?.shutdown()
@@ -310,7 +318,7 @@ fun ReadingModeDialog(
                                 Icon(
                                     imageVector = if (isSpeaking) Icons.Rounded.Close else Icons.Rounded.PlayArrow,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = if (isSpeaking) Color.White else MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -322,7 +330,7 @@ fun ReadingModeDialog(
                                     },
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
+                                    color = if (isSpeaking) Color.White else MaterialTheme.colorScheme.onPrimary
                                 )
                             }
                         }

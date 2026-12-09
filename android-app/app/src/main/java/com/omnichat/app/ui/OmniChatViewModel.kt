@@ -77,6 +77,7 @@ import com.omnichat.app.ui.inbox.InboxFilter
 import com.omnichat.app.ui.inbox.MessagingPlatform
 import com.omnichat.app.ui.inbox.computeFilterCounts
 import com.omnichat.app.ui.inbox.filterAndSortConversations
+import com.omnichat.app.ui.inbox.filterConversationsBySpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -362,36 +363,16 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             effectiveFilter = meta.controls.selectedFilter
         }
 
-        val visible = filterAndSortConversations(
-            conversations = mainPool,
-            selectedFilter = effectiveFilter,
-            searchQuery = meta.controls.searchQuery,
-            activeFolderId = meta.controls.activeFolderId
-        ).let { list ->
-            val vips = vipConversationIds.value
-            when (meta.customization.activeSpace) {
-                LumaFocusSpace.ALL -> list
-                LumaFocusSpace.WORK -> list.filter {
-                    it.category == ConversationCategory.PERSONAL ||
-                        it.category == ConversationCategory.GROUPS ||
-                        it.unreadMentionCount > 0 ||
-                        vips.contains(it.id)
-                }
-                LumaFocusSpace.STUDY -> list.filter {
-                    it.category == ConversationCategory.WORK ||
-                        it.category == ConversationCategory.GROUPS ||
-                        vips.contains(it.id)
-                }
-                LumaFocusSpace.PERSONAL -> list.filter {
-                    it.category == ConversationCategory.PERSONAL || vips.contains(it.id)
-                }
-                LumaFocusSpace.GAMING -> list.filter {
-                    it.category == ConversationCategory.GROUPS ||
-                        it.category == ConversationCategory.WORK ||
-                        vips.contains(it.id)
-                }
-            }
-        }
+        val visible = filterConversationsBySpace(
+            conversations = filterAndSortConversations(
+                conversations = mainPool,
+                selectedFilter = effectiveFilter,
+                searchQuery = meta.controls.searchQuery,
+                activeFolderId = meta.controls.activeFolderId
+            ),
+            space = meta.customization.activeSpace,
+            vipConversationIds = vipConversationIds.value
+        )
         val counts = computeFilterCounts(mainPool)
         val unread = mainPool.sumOf { it.unreadCount }
         val groupsUnread = groupsChannelsPool.sumOf { it.unreadCount }
