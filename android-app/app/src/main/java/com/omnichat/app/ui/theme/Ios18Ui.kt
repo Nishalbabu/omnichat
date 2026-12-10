@@ -87,10 +87,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.omnichat.app.data.preferences.LumaTabBarStyle
 import kotlin.math.roundToInt
 
 enum class LumaTabVectorGlyph {
     NONE,
+    CHATS,
     GROUPS_CHANNELS,
     DOWNLOADS,
     PROFILE
@@ -118,6 +120,7 @@ fun Ios18FloatingTabBar(
 ) {
     if (tabs.isEmpty()) return
     val tokens = LumaTheme.tokens
+    val tabBarStyle = tokens.tabBarStyle
     val glassBg = tokens.glassBarBg
     val activeThumbBg = tokens.glassThumbBg
     val rimColor = tokens.glassRim
@@ -125,155 +128,186 @@ fun Ios18FloatingTabBar(
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     val clampedFraction = selectedFraction?.coerceIn(0f, (tabs.size - 1).toFloat())
     val activeIndex = clampedFraction?.roundToInt() ?: selectedIndex
+    val isDocked = tabBarStyle == LumaTabBarStyle.DOCKED_BAR
+    val isCompactIcons = tabBarStyle == LumaTabBarStyle.COMPACT_ICONS
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .then(
+                if (isDocked) {
+                    Modifier
+                } else {
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(
+                            horizontal = if (isCompactIcons) 36.dp else 16.dp,
+                            vertical = 10.dp
+                        )
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
+        val containerShape = when {
+            isDocked -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+            else -> RoundedCornerShape(34.dp)
+        }
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(34.dp),
+            shape = containerShape,
             color = glassBg,
-            border = BorderStroke(0.75.dp, rimColor),
-            shadowElevation = 14.dp
+            border = BorderStroke(0.7.dp, rimColor),
+            shadowElevation = if (isDocked) 8.dp else 14.dp
         ) {
-            val tabBarHeight = (62f * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)).dp
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(tabBarHeight)
-                    .padding(4.dp)
+            val baseHeight = if (isCompactIcons) 54f else 62f
+            val tabBarHeight = (baseHeight * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)).dp
+            Column(
+                modifier = if (isDocked) Modifier.navigationBarsPadding() else Modifier
             ) {
-                val segmentWidth = maxWidth / tabs.size
-                val thumbOffset by animateDpAsState(
-                    targetValue = segmentWidth * selectedIndex,
-                    animationSpec = if (tokens.reducedMotion) snap() else spring(
-                        dampingRatio = 0.82f,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "tabThumbSlide"
-                )
-
-                val thumbModifier = if (clampedFraction != null) {
-                    Modifier.offset {
-                        IntOffset((segmentWidth * clampedFraction).roundToPx(), 0)
-                    }
-                } else {
-                    Modifier.offset(x = thumbOffset)
-                }
-
-                // Sliding active pill thumb
-                Box(
-                    modifier = thumbModifier
-                        .width(segmentWidth)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(activeThumbBg)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(tabBarHeight)
+                        .padding(4.dp)
                 ) {
-                    tabs.forEachIndexed { index, tab ->
-                        val isSelected = index == activeIndex
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected && !tokens.reducedMotion) 1.12f else 1f,
-                            animationSpec = if (tokens.reducedMotion) snap() else spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "tabIconScale"
-                        )
-                        val tint by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            label = "tabTint"
-                        )
+                    val segmentWidth = maxWidth / tabs.size
+                    val thumbOffset by animateDpAsState(
+                        targetValue = segmentWidth * selectedIndex,
+                        animationSpec = if (tokens.reducedMotion) snap() else spring(
+                            dampingRatio = 0.82f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "tabThumbSlide"
+                    )
 
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .semantics(mergeDescendants = true) {
-                                    this.role = Role.Tab
-                                    this.selected = isSelected
-                                    this.contentDescription = if (tab.badgeCount > 0) {
-                                        "${tab.label}, ${tab.badgeCount} unread"
-                                    } else {
-                                        tab.label
+                    val thumbModifier = if (clampedFraction != null) {
+                        Modifier.offset {
+                            IntOffset((segmentWidth * clampedFraction).roundToPx(), 0)
+                        }
+                    } else {
+                        Modifier.offset(x = thumbOffset)
+                    }
+
+                    // Sliding active pill thumb
+                    Box(
+                        modifier = thumbModifier
+                            .width(segmentWidth)
+                            .fillMaxHeight()
+                            .clip(if (isDocked) MaterialTheme.shapes.large else RoundedCornerShape(30.dp))
+                            .background(activeThumbBg)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        tabs.forEachIndexed { index, tab ->
+                            val isSelected = index == activeIndex
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (isSelected && !tokens.reducedMotion) 1.12f else 1f,
+                                animationSpec = if (tokens.reducedMotion) snap() else spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "tabIconScale"
+                            )
+                            val tint by animateColorAsState(
+                                targetValue = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                label = "tabTint"
+                            )
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .semantics(mergeDescendants = true) {
+                                        this.role = Role.Tab
+                                        this.selected = isSelected
+                                        this.contentDescription = if (tab.badgeCount > 0) {
+                                            "${tab.label}, ${tab.badgeCount} unread"
+                                        } else {
+                                            tab.label
+                                        }
                                     }
-                                }
-                                .springClickable(pressedScale = 0.92f) { onSelectTab(tab.route) }
-                                .padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Box(contentAlignment = Alignment.TopEnd) {
-                                val glyphModifier = Modifier.graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                }
-                                when (tab.customGlyph) {
-                                    LumaTabVectorGlyph.GROUPS_CHANNELS -> IosGroupsIcon(
-                                        tint = tint,
-                                        size = 22.dp,
-                                        modifier = glyphModifier
-                                    )
-                                    LumaTabVectorGlyph.DOWNLOADS -> IosDownloadIcon(
-                                        tint = tint,
-                                        size = 21.dp,
-                                        withTray = true,
-                                        modifier = glyphModifier
-                                    )
-                                    LumaTabVectorGlyph.PROFILE -> IosProfileIcon(
-                                        tint = tint,
-                                        size = 22.dp,
-                                        modifier = glyphModifier
-                                    )
-                                    LumaTabVectorGlyph.NONE -> Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = null,
-                                        tint = tint,
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .then(glyphModifier)
-                                    )
-                                }
-                                if (tab.badgeCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = 10.dp, y = (-4).dp)
-                                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                                            .clip(CircleShape)
-                                            .background(tokens.statusDestructive)
-                                            .padding(horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (tab.badgeCount > 99) "99+" else tab.badgeCount.toString(),
-                                            color = Color.White,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 11.sp
+                                    .springClickable(pressedScale = 0.92f) { onSelectTab(tab.route) }
+                                    .padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Box(contentAlignment = Alignment.TopEnd) {
+                                    val glyphModifier = Modifier.graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                                    val iconDp = if (isCompactIcons) 24.dp else 22.dp
+                                    when (tab.customGlyph) {
+                                        LumaTabVectorGlyph.CHATS -> IosChatsIcon(
+                                            tint = tint,
+                                            filled = isSelected,
+                                            size = iconDp,
+                                            modifier = glyphModifier
+                                        )
+                                        LumaTabVectorGlyph.GROUPS_CHANNELS -> IosGroupsIcon(
+                                            tint = tint,
+                                            size = iconDp,
+                                            modifier = glyphModifier
+                                        )
+                                        LumaTabVectorGlyph.DOWNLOADS -> IosDownloadIcon(
+                                            tint = tint,
+                                            size = iconDp - 1.dp,
+                                            withTray = true,
+                                            modifier = glyphModifier
+                                        )
+                                        LumaTabVectorGlyph.PROFILE -> IosProfileIcon(
+                                            tint = tint,
+                                            size = iconDp,
+                                            modifier = glyphModifier
+                                        )
+                                        LumaTabVectorGlyph.NONE -> Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = null,
+                                            tint = tint,
+                                            modifier = Modifier
+                                                .size(iconDp)
+                                                .then(glyphModifier)
                                         )
                                     }
+                                    if (tab.badgeCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = 10.dp, y = (-4).dp)
+                                                .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.statusDestructive)
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (tab.badgeCount > 99) "99+" else tab.badgeCount.toString(),
+                                                color = Color.White,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!isCompactIcons) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = tint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tab.label,
-                                fontSize = 10.5.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = tint,
-                                maxLines = 1
-                            )
                         }
                     }
                 }
@@ -319,7 +353,7 @@ fun Ios18CollapsingHeader(
                 .height(48.dp)
                 .padding(horizontal = 16.dp)
         ) {
-            if (!subtitle.isNullOrBlank()) {
+            if (!subtitle.isNullOrBlank() && !isCollapsed) {
                 Row(
                     modifier = Modifier.align(Alignment.CenterStart),
                     verticalAlignment = Alignment.CenterVertically,
@@ -616,7 +650,7 @@ fun Ios18ActionSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(tokens.scrimBg)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1012,6 +1046,70 @@ fun IosProfileIcon(
             path = arc,
             color = tint,
             style = Stroke(width = strokeW * 0.92f, cap = StrokeCap.Round)
+        )
+    }
+}
+
+/**
+ * Crisp signature Luma chat bubble icon replacing generic home glyph in tab navigation.
+ */
+@Composable
+fun IosChatsIcon(
+    tint: Color,
+    filled: Boolean = false,
+    size: Dp = 22.dp,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        val w = this.size.width
+        val h = this.size.height
+        val strokeW = w * 0.088f
+        val bubble = Path().apply {
+            moveTo(w * 0.20f, h * 0.20f)
+            lineTo(w * 0.80f, h * 0.20f)
+            cubicTo(w * 0.89f, h * 0.20f, w * 0.92f, h * 0.27f, w * 0.92f, h * 0.36f)
+            lineTo(w * 0.92f, h * 0.64f)
+            cubicTo(w * 0.92f, h * 0.74f, w * 0.86f, h * 0.79f, w * 0.76f, h * 0.79f)
+            lineTo(w * 0.42f, h * 0.79f)
+            lineTo(w * 0.22f, h * 0.90f)
+            lineTo(w * 0.24f, h * 0.76f)
+            cubicTo(w * 0.13f, h * 0.74f, w * 0.08f, h * 0.69f, w * 0.08f, h * 0.60f)
+            lineTo(w * 0.08f, h * 0.36f)
+            cubicTo(w * 0.08f, h * 0.25f, w * 0.12f, h * 0.20f, w * 0.20f, h * 0.20f)
+            close()
+        }
+        if (filled) {
+            drawPath(path = bubble, color = tint.copy(alpha = 0.2f))
+        }
+        drawPath(
+            path = bubble,
+            color = tint,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawLine(
+            color = tint,
+            start = androidx.compose.ui.geometry.Offset(w * 0.28f, h * 0.43f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.72f, h * 0.43f),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = androidx.compose.ui.geometry.Offset(w * 0.28f, h * 0.58f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.56f, h * 0.58f),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
         )
     }
 }

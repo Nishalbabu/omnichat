@@ -4,6 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
@@ -114,13 +121,17 @@ fun InboxTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = 18.dp, vertical = if (isCollapsed) 7.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = "Chats",
-                style = MaterialTheme.typography.headlineLarge,
+                style = if (isCollapsed) {
+                    MaterialTheme.typography.titleLarge
+                } else {
+                    MaterialTheme.typography.headlineLarge
+                },
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 modifier = if (onChatsTitleLongPress != null) {
@@ -135,9 +146,12 @@ fun InboxTopBar(
                 }
             )
 
+            Spacer(modifier = Modifier.width(8.dp))
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f, fill = false)
             ) {
                 Box(
                     modifier = Modifier
@@ -150,13 +164,14 @@ fun InboxTopBar(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (onToggleGhostMode != null) {
                     Surface(
                         shape = CircleShape,
                         color = if (isGhostMode) tokens.stealthAccent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                        border = if (isGhostMode) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        border = if (isGhostMode) null else BorderStroke(0.5.dp, tokens.cardBorder),
                         modifier = Modifier.springClickable(
                             pressedScale = 0.90f,
                             role = Role.Button,
@@ -168,6 +183,7 @@ fun InboxTopBar(
                             text = if (isGhostMode) "Ghost ON" else "Ghost",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isGhostMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
@@ -175,7 +191,7 @@ fun InboxTopBar(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    border = BorderStroke(0.5.dp, tokens.cardBorder),
                     modifier = Modifier
                         .size(32.dp)
                         .springClickable(
@@ -258,18 +274,34 @@ fun EmptyInboxState(
         }
     }
 
+    val tokens = LumaTheme.tokens
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 20.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+        border = BorderStroke(0.6.dp, tokens.cardBorder)
     ) {
         Column(
             modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(tokens.avatarShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Email,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -293,7 +325,7 @@ fun EmptyInboxState(
                 ) {
                     Text(
                         text = if (isSyncing) "Syncing..." else "Sync Chats Now",
-                        color = Color.White
+                        color = tokens.onAccentContent
                     )
                 }
             } else if (trimmedQuery.isNotEmpty() || selectedFilter != InboxFilter.ALL) {
@@ -309,6 +341,60 @@ fun EmptyInboxState(
                             Text("Show all")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun InboxLoadingSkeletonRows(count: Int = 6) {
+    val tokens = LumaTheme.tokens
+    val transition = rememberInfiniteTransition(label = "inboxSkeleton")
+    val pulse by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "skeletonAlpha"
+    )
+    val fill = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = pulse)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        repeat(count) { idx ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(tokens.avatarShape)
+                        .background(fill)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (idx % 2 == 0) 0.48f else 0.36f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(fill)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.78f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(fill)
+                    )
                 }
             }
         }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,9 +33,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,14 +58,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnichat.app.data.preferences.InboxSwipeAction
 import com.omnichat.app.data.preferences.LumaFocusSpace
+import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.integration.telegram.ActiveStoryChatItem
 import com.omnichat.app.integration.telegram.TelegramChatFolder
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
@@ -71,6 +78,8 @@ import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18SearchField
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
 import com.omnichat.app.ui.theme.Ios18SheetAction
+import com.omnichat.app.ui.theme.LocalLumaCustomization
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.OmniChatTheme
 import com.omnichat.app.ui.theme.springClickable
 
@@ -143,9 +152,12 @@ fun InboxScreen(
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tokens = LumaTheme.tokens
+    val customization = LocalLumaCustomization.current
+    val isDark = tokens.isDark
     val rowSurface = if (isDark) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dividerStart = if (customization.compactRows || customization.uiDensity == LumaUiDensity.COMPACT) 72.dp else 84.dp
 
     Column(
         modifier = modifier
@@ -310,23 +322,34 @@ fun InboxScreen(
                                     .fillMaxWidth()
                                     .padding(top = 6.dp, bottom = 2.dp),
                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (onOpenContactsClick != null) {
                                     item(key = "quick_contacts") {
-                                        FolderFilterChip(
+                                        DirectoryShortcutChip(
+                                            icon = Icons.Rounded.Person,
                                             title = "Contacts",
-                                            selected = false,
                                             onClick = onOpenContactsClick
                                         )
                                     }
                                 }
                                 if (onOpenCallsClick != null) {
                                     item(key = "quick_calls") {
-                                        FolderFilterChip(
+                                        DirectoryShortcutChip(
+                                            icon = Icons.Rounded.Phone,
                                             title = "Calls",
-                                            selected = false,
                                             onClick = onOpenCallsClick
+                                        )
+                                    }
+                                }
+                                if ((onOpenContactsClick != null || onOpenCallsClick != null) && onSelectSpace != null) {
+                                    item(key = "quick_sep") {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(1.dp)
+                                                .height(18.dp)
+                                                .background(tokens.cardBorder)
                                         )
                                     }
                                 }
@@ -353,19 +376,27 @@ fun InboxScreen(
                                 items(activeStoryChats, key = { it.chatId }) { story ->
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.springClickable { onStoryClick(story) }
+                                        modifier = Modifier
+                                            .width(62.dp)
+                                            .springClickable { onStoryClick(story) }
                                     ) {
                                         val bmp = rememberTelegramBitmap(story.avatarLocalPath, maxDimPx = 128)
+                                        val ringModifier = if (story.unreadCount > 0) {
+                                            Modifier.background(
+                                                Brush.linearGradient(
+                                                    listOf(tokens.outgoingBubbleStart, tokens.stealthAccent)
+                                                )
+                                            )
+                                        } else {
+                                            Modifier.background(MaterialTheme.colorScheme.outlineVariant)
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .size(52.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (story.unreadCount > 0) MaterialTheme.colorScheme.primary
-                                                    else MaterialTheme.colorScheme.outlineVariant
-                                                )
+                                                .size(54.dp)
+                                                .clip(tokens.avatarShape)
+                                                .then(ringModifier)
                                                 .padding(2.5.dp)
-                                                .clip(CircleShape)
+                                                .clip(tokens.avatarShape)
                                                 .background(MaterialTheme.colorScheme.surface),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -374,7 +405,7 @@ fun InboxScreen(
                                                     bitmap = bmp,
                                                     contentDescription = story.chatTitle,
                                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                                    modifier = Modifier.fillMaxSize().clip(tokens.avatarShape)
                                                 )
                                             } else {
                                                 Text(
@@ -385,10 +416,13 @@ fun InboxScreen(
                                                 )
                                             }
                                         }
+                                        Spacer(modifier = Modifier.height(3.dp))
                                         Text(
-                                            text = story.chatTitle.take(10),
+                                            text = story.chatTitle,
                                             fontSize = 11.sp,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -522,6 +556,10 @@ fun InboxScreen(
                                 onResetFilters = { onFilterSelected(InboxFilter.ALL) }
                             )
                         }
+                    } else {
+                        item(key = "loading_skeleton") {
+                            InboxLoadingSkeletonRows()
+                        }
                     }
                 } else {
                     itemsIndexed(
@@ -584,9 +622,9 @@ fun InboxScreen(
                             )
                             if (index < visibleConversations.lastIndex) {
                                 HorizontalDivider(
-                                    modifier = Modifier.padding(start = 84.dp, end = 16.dp),
+                                    modifier = Modifier.padding(start = dividerStart, end = 16.dp),
                                     thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                    color = tokens.cardBorder
                                 )
                             }
                         }
@@ -636,7 +674,7 @@ fun InboxScreen(
                             }
                         )
                         BatchDockAction(
-                            icon = Icons.Rounded.Info,
+                            icon = Icons.Rounded.Email,
                             label = "Archive",
                             onClick = {
                                 onBatchArchive?.invoke(selectedIds, true)
@@ -788,11 +826,48 @@ private fun BatchDockAction(
 }
 
 @Composable
+private fun DirectoryShortcutChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.6.dp, LumaTheme.tokens.cardBorder),
+        modifier = Modifier
+            .clip(CircleShape)
+            .springClickable(pressedScale = 0.94f, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = title,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun FolderFilterChip(
     title: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val tokens = LumaTheme.tokens
     Surface(
         shape = CircleShape,
         color = if (selected) {
@@ -803,7 +878,7 @@ private fun FolderFilterChip(
         border = if (selected) {
             null
         } else {
-            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            BorderStroke(0.5.dp, tokens.cardBorder)
         },
         modifier = Modifier
             .clip(CircleShape)
@@ -813,7 +888,7 @@ private fun FolderFilterChip(
             text = title,
             fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            color = if (selected) tokens.onAccentContent else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )

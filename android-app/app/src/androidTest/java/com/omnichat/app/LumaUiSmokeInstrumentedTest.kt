@@ -4,7 +4,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -17,19 +16,21 @@ import com.omnichat.app.data.local.dao.MessageSearchHit
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaFocusSpace
+import com.omnichat.app.data.preferences.LumaThemeMode
 import com.omnichat.app.ui.chat.ReadingModeDialog
 import com.omnichat.app.ui.inbox.ConversationCategory
 import com.omnichat.app.ui.inbox.ConversationItem
 import com.omnichat.app.ui.inbox.InboxFilter
 import com.omnichat.app.ui.inbox.InboxScreen
 import com.omnichat.app.ui.inbox.computeFilterCounts
+import com.omnichat.app.ui.screens.NotificationsSettingsScreen
+import com.omnichat.app.ui.screens.PrivacySettingsScreen
 import com.omnichat.app.ui.screens.SavedMessagesScreen
 import com.omnichat.app.ui.screens.SettingsScreen
 import com.omnichat.app.ui.screens.UnifiedSearchScreen
 import com.omnichat.app.ui.theme.OmniChatTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -235,8 +236,9 @@ class LumaUiSmokeInstrumentedTest {
     }
 
     @Test
-    fun settingsScreen_togglesTheme_andScrollsToNotificationControls() {
-        var darkState: Boolean? = null
+    fun settingsScreen_displaysOrganizedSections_switchesThemeMode_andOpensPreferences() {
+        var chosenMode: LumaThemeMode? = null
+        var openedNotif = false
 
         composeRule.setContent {
             OmniChatTheme(darkTheme = true) {
@@ -246,8 +248,13 @@ class LumaUiSmokeInstrumentedTest {
                     telegramStatusLabel = "Connected",
                     telegramAccountLabel = "@luma_user",
                     archivedCount = 3,
+                    savedCount = 5,
+                    activeRemindersCount = 2,
+                    downloadsCount = 4,
                     customization = LumaCustomization(isDarkTheme = true),
-                    onToggleDarkTheme = { darkState = it },
+                    onToggleDarkTheme = {},
+                    onSelectThemeMode = { chosenMode = it },
+                    onOpenNotifications = { openedNotif = true },
                     onOpenTelegramConnect = {},
                     onSyncTelegramNow = {},
                     onOpenArchived = {},
@@ -257,15 +264,75 @@ class LumaUiSmokeInstrumentedTest {
         }
 
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
-        composeRule.onNodeWithText("Dark Mode").assertIsDisplayed()
+        composeRule.onNodeWithText("Saved Memories").assertIsDisplayed()
+        composeRule.onNodeWithText("Customize Studio").assertIsDisplayed()
 
-        composeRule.onAllNodes(isToggleable()).onFirst().performClick()
-        assertNotNull(darkState)
-        assertFalse(darkState!!)
+        composeRule.onNodeWithText("Light").performClick()
+        assertEquals(LumaThemeMode.LIGHT, chosenMode)
 
         composeRule.onAllNodes(hasScrollAction())
             .onFirst()
-            .performScrollToNode(hasText("Quiet Hours (23:00–07:00)"))
-        composeRule.onNodeWithText("Quiet Hours (23:00–07:00)").assertIsDisplayed()
+            .performScrollToNode(hasText("Notifications & Sounds"))
+        composeRule.onNodeWithText("Notifications & Sounds").performClick()
+        assertTrue(openedNotif)
+    }
+
+    @Test
+    fun notificationsAndPrivacySubScreens_renderCleanScheduleAndStealthControls() {
+        composeRule.setContent {
+            OmniChatTheme(darkTheme = true) {
+                NotificationsSettingsScreen(
+                    hasNotificationPermission = true,
+                    customization = LumaCustomization(
+                        inAppNotificationSound = true,
+                        quietHoursEnabled = true
+                    ),
+                    onRequestNotificationPermission = {},
+                    onToggleNotifyPersonal = {},
+                    onToggleNotifyGroups = {},
+                    onToggleNotifyChannels = {},
+                    onToggleNotifyShowPreview = {},
+                    onToggleNotifyMentionsOnly = {},
+                    onToggleQuietHours = {},
+                    onSelectQuietHoursRange = { _, _ -> },
+                    onToggleDailyDigest = {},
+                    onSelectDailyDigestHour = {},
+                    onToggleBackgroundLiveSync = {},
+                    onToggleInAppSound = {},
+                    onSelectInAppTone = {},
+                    onBackClick = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Notifications & Sounds").assertIsDisplayed()
+        composeRule.onNodeWithText("Luma Pop").assertIsDisplayed()
+        composeRule.onNodeWithText("Silent").assertDoesNotExist()
+        composeRule.onAllNodes(hasScrollAction())
+            .onFirst()
+            .performScrollToNode(hasText("Starts"))
+        composeRule.onNodeWithText("Starts").assertIsDisplayed()
+    }
+
+    @Test
+    fun privacySettingsScreen_avoidsDeveloperJargonLabels() {
+        composeRule.setContent {
+            OmniChatTheme(darkTheme = false) {
+                PrivacySettingsScreen(
+                    customization = LumaCustomization(isDarkTheme = false),
+                    appLockEnabled = false,
+                    onConfigureAppLock = {},
+                    onSelectAutoLockTimeout = {},
+                    onToggleFlagSecure = {},
+                    onToggleGhostReadMode = {},
+                    onToggleStripTrackingParams = {},
+                    onBackClick = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Privacy & Stealth").assertIsDisplayed()
+        composeRule.onNodeWithText("Screen Capture Protection").assertIsDisplayed()
+        composeRule.onNodeWithText("Clean Shared Links").assertIsDisplayed()
     }
 }

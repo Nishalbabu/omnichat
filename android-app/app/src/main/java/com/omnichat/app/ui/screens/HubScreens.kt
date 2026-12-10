@@ -5,11 +5,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
@@ -62,12 +66,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import com.omnichat.app.integration.telegram.TelegramStorageSummary
-import com.omnichat.app.ui.chat.formatFileSize
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,7 +84,12 @@ import com.omnichat.app.data.local.entity.FollowUpReminderEntity
 import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaInAppTone
+import com.omnichat.app.data.preferences.LumaThemeMode
+import com.omnichat.app.integration.telegram.TelegramStorageSummary
+import com.omnichat.app.integration.telegram.rememberTelegramBitmap
+import com.omnichat.app.ui.chat.formatFileSize
 import com.omnichat.app.ui.inbox.ConversationItem
+import com.omnichat.app.ui.inbox.buildAvatarInitials
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18CollapsingHeader
 import com.omnichat.app.ui.theme.Ios18SearchField
@@ -170,17 +179,43 @@ internal fun IosPushTopBar(
 }
 
 @Composable
-private fun IosSectionLabel(
+internal fun IosSectionLabel(
     text: String,
     modifier: Modifier = Modifier
 ) {
     Text(
         text = text.uppercase(Locale.getDefault()),
         modifier = modifier.padding(start = 16.dp, bottom = 6.dp),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.4.sp,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.4.sp
+        ),
         color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+internal fun IosGroupedCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val tokens = LumaTheme.tokens
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.55.dp, tokens.cardBorder)
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+internal fun SettingsDivider(startPaddingDp: Int = 16) {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = startPaddingDp.dp),
+        thickness = 0.5.dp,
+        color = LumaTheme.tokens.cardBorder
     )
 }
 
@@ -318,7 +353,7 @@ fun UnifiedSearchScreen(
                             },
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            color = if (selected) LumaTheme.tokens.onAccentContent else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -584,7 +619,7 @@ fun SavedMessagesScreen(
                             text = col,
                             fontSize = 12.5.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                            color = if (active) LumaTheme.tokens.onAccentContent else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -1101,8 +1136,16 @@ fun SettingsScreen(
     downloadsCount: Int = 0,
     hasNotificationPermission: Boolean = true,
     customization: LumaCustomization = LumaCustomization(isDarkTheme = isDarkTheme),
+    accountDisplayName: String? = null,
+    accountAvatarPath: String? = null,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onSelectThemeMode: (LumaThemeMode) -> Unit = { mode ->
+        onToggleDarkTheme(mode == LumaThemeMode.DARK)
+    },
     onOpenCustomize: () -> Unit = {},
+    onOpenNotifications: (() -> Unit)? = null,
+    onOpenPrivacy: (() -> Unit)? = null,
+    onOpenStorage: (() -> Unit)? = null,
     onOpenSavedMessages: () -> Unit = {},
     onOpenReminders: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
@@ -1142,6 +1185,7 @@ fun SettingsScreen(
     onOptimizeStorage: () -> Unit = {},
     onEraseAllData: () -> Unit
 ) {
+    val tokens = LumaTheme.tokens
     var confirmEraseDialog by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         onRefreshStorage()
@@ -1153,6 +1197,25 @@ fun SettingsScreen(
         }
     }
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val resolvedName = accountDisplayName?.takeIf { it.isNotBlank() } ?: telegramAccountLabel
+    val avatarBmp = rememberTelegramBitmap(accountAvatarPath, maxDimPx = 192)
+    val sectionGap = (18f * tokens.spacingScale).dp
+
+    val notificationsSummary = when {
+        !hasNotificationPermission -> "Off"
+        customization.quietHoursEnabled -> "Quiet Hours"
+        !customization.notifyPersonal && !customization.notifyGroups && !customization.notifyChannels -> "Muted"
+        else -> "Active"
+    }
+    val privacySummary = when {
+        customization.ghostReadMode && appLockEnabled -> "Ghost • Locked"
+        customization.ghostReadMode -> "Ghost Mode"
+        appLockEnabled -> "Locked"
+        else -> "Standard"
+    }
+    val storageSummaryLabel = storageSummary?.let {
+        formatFileSize(it.filesSizeBytes + it.databaseSizeBytes + it.logSizeBytes).ifBlank { "0 B" }
+    } ?: if (customization.dataSaverMode) "Data Saver" else "Manage"
 
     Column(
         modifier = Modifier
@@ -1172,459 +1235,280 @@ fun SettingsScreen(
                 top = 4.dp,
                 bottom = 104.dp + navBottomPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(sectionGap)
         ) {
-            // Card 1: Appearance & Workspace
-            item {
-                Column {
-                    IosSectionLabel("Appearance & Workspace")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                    ) {
-                        Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                IosIconBadge(
-                                    icon = Icons.Rounded.Star,
-                                    tint = Color(0xFF1C1C1E)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Dark Mode",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "True OLED dark & iOS light surfaces",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = isDarkTheme,
-                                    onCheckedChange = onToggleDarkTheme,
-                                    colors = SwitchDefaults.colors(
-                                        checkedTrackColor = LumaTheme.tokens.statusSuccess,
-                                        checkedThumbColor = Color.White,
-                                        uncheckedBorderColor = Color.Transparent
-                                    )
-                                )
-                            }
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.Star,
-                                iconColor = Color(0xFFFF375F),
-                                title = "Customize Look, Tabs & Gestures",
-                                trailingText = "${customization.accent.label} • ${customization.wallpaper.label}",
-                                onClick = onOpenCustomize
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.Info,
-                                iconColor = Color(0xFF5E5CE6),
-                                title = "Archived Chats",
-                                trailingText = archivedCount.toString(),
-                                onClick = onOpenArchived
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.DateRange,
-                                iconColor = Color(0xFFFF9F0A),
-                                title = "Follow-Up Reminders",
-                                trailingText = activeRemindersCount.toString(),
-                                onClick = onOpenReminders
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.Refresh,
-                                iconColor = Color(0xFF32ADE6),
-                                title = "Sync Chats Now",
-                                trailingText = telegramStatusLabel,
-                                onClick = onSyncTelegramNow
-                            )
-                            if (!customization.showDownloadsTab) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 56.dp),
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                                )
-                                SettingsNavRow(
-                                    icon = Icons.Rounded.Info,
-                                    iconColor = Color(0xFF0A84FF),
-                                    title = "Downloads/Telegram",
-                                    trailingText = downloadsCount.toString(),
-                                    onClick = onOpenDownloads
-                                )
-                            }
-                        }
+            if (!hasNotificationPermission) {
+                item {
+                    IosGroupedCard {
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Notifications,
+                            iconColor = tokens.statusDestructive,
+                            title = "Enable System Notifications",
+                            subtitle = "Allow Android alerts for incoming chats",
+                            trailingBadge = "Enable",
+                            onClick = onRequestNotificationPermission
+                        )
                     }
                 }
             }
 
-            // Card 2: Notifications & Sounds
+            // Card 1: Apple-ID style Account & Telegram Hero Card
             item {
-                Column {
-                    IosSectionLabel("Notifications & Sounds")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                IosGroupedCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .springClickable(pressedScale = 0.985f, onClick = onOpenProfile)
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column {
-                            if (!hasNotificationPermission) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .springClickable(pressedScale = 0.985f, onClick = onRequestNotificationPermission)
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    IosIconBadge(
-                                        icon = Icons.Rounded.Notifications,
-                                        tint = LumaTheme.tokens.statusDestructive
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(tokens.avatarShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(tokens.outgoingBubbleStart, tokens.outgoingBubbleEnd)
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Enable System Notifications",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "Grant Android alert permission",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 56.dp),
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (avatarBmp != null) {
+                                Image(
+                                    bitmap = avatarBmp,
+                                    contentDescription = resolvedName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                            }
-                            SettingsSwitchRow(
-                                title = "Personal Chats",
-                                subtitle = "Direct 1-on-1 message alerts",
-                                checked = customization.notifyPersonal,
-                                onCheckedChange = onToggleNotifyPersonal
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Group Chats",
-                                subtitle = "Messages in groups",
-                                checked = customization.notifyGroups,
-                                onCheckedChange = onToggleNotifyGroups
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Channels",
-                                subtitle = "Broadcast channel updates",
-                                checked = customization.notifyChannels,
-                                onCheckedChange = onToggleNotifyChannels
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "In-App Sound",
-                                subtitle = "WhatsApp-style tone while using Luma",
-                                checked = customization.inAppNotificationSound,
-                                onCheckedChange = onToggleInAppSound
-                            )
-                            if (customization.inAppNotificationSound) {
-                                Ios18SegmentedControl(
-                                    items = LumaInAppTone.entries,
-                                    selectedItem = customization.inAppTone,
-                                    labelOf = { it.label.replace("WhatsApp ", "") },
-                                    onItemSelected = onSelectInAppTone
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                            }
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Show Lockscreen Previews",
-                                subtitle = "Hide message content on lockscreen when OFF",
-                                checked = customization.notifyShowPreview,
-                                onCheckedChange = onToggleNotifyShowPreview
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Groups: @Mentions Only",
-                                subtitle = "Only alert for group messages mentioning you",
-                                checked = customization.notifyMentionsOnlyForGroups,
-                                onCheckedChange = onToggleNotifyMentionsOnly
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Quiet Hours (23:00–07:00)",
-                                subtitle = "Deliver overnight alerts silently",
-                                checked = customization.quietHoursEnabled,
-                                onCheckedChange = onToggleQuietHours
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Always-On Live Delivery",
-                                subtitle = "Keep persistent background notification sync running",
-                                checked = customization.backgroundLiveSyncEnabled,
-                                onCheckedChange = onToggleBackgroundLiveSync
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Daily Unread Digest (20:00)",
-                                subtitle = "Evening summary notification for unread chats",
-                                checked = customization.dailyDigestEnabled,
-                                onCheckedChange = onToggleDailyDigest
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Card 3: Stealth & Security
-            item {
-                Column {
-                    IosSectionLabel("Stealth & Security")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                    ) {
-                        Column {
-                            SettingsSwitchRow(
-                                title = "Ghost Mode (Stealth Read)",
-                                subtitle = "Hide read receipts & typing until you mark read",
-                                checked = customization.ghostReadMode,
-                                onCheckedChange = onToggleGhostReadMode
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Strip Link Trackers",
-                                subtitle = "Remove utm_*, fbclid, igshid & si tags from links",
-                                checked = customization.stripTrackingParams,
-                                onCheckedChange = onToggleStripTrackingParams
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsNavRow(
-                                icon = Icons.Rounded.Lock,
-                                iconColor = Color(0xFF0A84FF),
-                                title = "Passcode & Biometric Lock",
-                                trailingText = if (appLockEnabled) "Enabled" else "Off",
-                                onClick = onConfigureAppLock
-                            )
-                            if (appLockEnabled) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 56.dp),
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                                )
-                                val lockTimeoutLabel = when (customization.autoLockTimeoutSecs) {
-                                    1 -> "Immediate"
-                                    60 -> "1 min"
-                                    300 -> "5 min"
-                                    else -> "Off"
-                                }
-                                SettingsNavRow(
-                                    icon = Icons.Rounded.DateRange,
-                                    iconColor = Color(0xFF5856D6),
-                                    title = "Auto-Lock Timeout",
-                                    trailingText = lockTimeoutLabel,
-                                    onClick = {
-                                        val next = when (customization.autoLockTimeoutSecs) {
-                                            0 -> 1
-                                            1 -> 60
-                                            60 -> 300
-                                            else -> 0
-                                        }
-                                        onSelectAutoLockTimeout(next)
-                                    }
-                                )
-                            }
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Block Screenshots (FLAG_SECURE)",
-                                subtitle = "Protect chats in system switcher & screenshots",
-                                checked = customization.flagSecureEnabled,
-                                onCheckedChange = onToggleFlagSecure
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Card 4: Storage & Data
-            item {
-                Column {
-                    IosSectionLabel("Storage & Data")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                    ) {
-                        Column {
-                            SettingsSwitchRow(
-                                title = "Data & Battery Saver",
-                                subtitle = "Pause background GIF & media auto-prefetch",
-                                checked = customization.dataSaverMode,
-                                onCheckedChange = onToggleDataSaverMode
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Save Straight to Device Storage",
-                                subtitle = "Export directly to Downloads/Telegram without duplicates",
-                                checked = customization.saveDownloadsDirectToStorage,
-                                onCheckedChange = onToggleDirectDownloadStorage
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            val storageSubtitle = storageSummary?.let {
-                                val totalBytes = it.filesSizeBytes + it.databaseSizeBytes + it.logSizeBytes
-                                val sizeStr = formatFileSize(totalBytes).ifBlank { "0 B" }
-                                "$sizeStr across ${it.fileCount} cached files"
-                            } ?: "Inspect & trim cached TDLib media"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .springClickable(pressedScale = 0.985f, onClick = onOptimizeStorage)
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                IosIconBadge(
-                                    icon = Icons.Rounded.Delete,
-                                    tint = Color(0xFF32ADE6)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "TDLib Cache Inspector",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = storageSubtitle,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = "Optimize",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .springClickable(pressedScale = 0.985f) { confirmEraseDialog = true }
-                                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                IosIconBadge(
-                                    icon = Icons.Rounded.Warning,
-                                    tint = LumaTheme.tokens.statusDestructive
-                                )
+                            } else {
                                 Text(
-                                    text = "Erase All Local Cache",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(18.dp)
+                                    text = buildAvatarInitials(resolvedName),
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.onAccentContent
                                 )
                             }
                         }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = resolvedName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$telegramAccountLabel • $telegramStatusLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open Profile",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    SettingsDivider(startPaddingDp = 82)
+                    SettingsNavRow(
+                        icon = Icons.Rounded.AccountCircle,
+                        iconColor = MaterialTheme.colorScheme.primary,
+                        title = "Telegram Session & Keys",
+                        trailingText = telegramStatusLabel,
+                        onClick = onOpenTelegramConnect,
+                        customBadge = {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LumaBrandMark(size = 18.dp)
+                            }
+                        }
+                    )
+                    SettingsDivider(startPaddingDp = 56)
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Refresh,
+                        iconColor = tokens.statusInfo,
+                        title = "Sync Chats Now",
+                        subtitle = "Refresh folders, drafts, and recent threads",
+                        trailingBadge = "Sync",
+                        onClick = onSyncTelegramNow
+                    )
+                }
+            }
+
+            // Card 2: Workspace & Knowledge
+            item {
+                Column {
+                    IosSectionLabel("Workspace & Knowledge")
+                    IosGroupedCard {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Star,
+                            iconColor = Color(0xFFFF9F0A),
+                            title = "Saved Memories",
+                            trailingText = savedCount.toString(),
+                            onClick = onOpenSavedMessages
+                        )
+                        SettingsDivider(startPaddingDp = 56)
+                        SettingsNavRow(
+                            icon = Icons.Rounded.DateRange,
+                            iconColor = Color(0xFFFF6B35),
+                            title = "Follow-Up Reminders",
+                            trailingText = activeRemindersCount.toString(),
+                            onClick = onOpenReminders
+                        )
+                        SettingsDivider(startPaddingDp = 56)
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Email,
+                            iconColor = Color(0xFF5E5CE6),
+                            title = "Archived Chats",
+                            trailingText = archivedCount.toString(),
+                            onClick = onOpenArchived
+                        )
+                        SettingsDivider(startPaddingDp = 56)
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Info,
+                            iconColor = tokens.statusInfo,
+                            title = "Downloads",
+                            trailingText = downloadsCount.toString(),
+                            onClick = onOpenDownloads,
+                            customBadge = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(tokens.statusInfo),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    IosDownloadIcon(tint = Color.White, size = 16.dp)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Card 3: Appearance & Customize Studio
+            item {
+                Column {
+                    IosSectionLabel("Appearance")
+                    IosGroupedCard {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Star,
+                            iconColor = Color(0xFFFF375F),
+                            title = "Customize Studio",
+                            trailingText = "${customization.themePreset.label} • ${customization.accent.label}",
+                            onClick = onOpenCustomize,
+                            customBadge = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color(0xFFFF375F),
+                                                    MaterialTheme.colorScheme.primary,
+                                                    Color(0xFF30D158)
+                                                )
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.92f))
+                                    )
+                                }
+                            }
+                        )
+                        SettingsDivider()
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Theme Appearance",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Ios18SegmentedControl(
+                                items = LumaThemeMode.entries,
+                                selectedItem = customization.themeMode,
+                                labelOf = { it.label },
+                                onItemSelected = onSelectThemeMode
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Card 4: Preferences & Controls
+            item {
+                Column {
+                    IosSectionLabel("Preferences")
+                    IosGroupedCard {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Notifications,
+                            iconColor = Color(0xFFFF3B30),
+                            title = "Notifications & Sounds",
+                            trailingText = notificationsSummary,
+                            onClick = { onOpenNotifications?.invoke() }
+                        )
+                        SettingsDivider(startPaddingDp = 56)
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Lock,
+                            iconColor = MaterialTheme.colorScheme.primary,
+                            title = "Privacy & Stealth",
+                            trailingText = privacySummary,
+                            onClick = { onOpenPrivacy?.invoke() }
+                        )
+                        SettingsDivider(startPaddingDp = 56)
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Delete,
+                            iconColor = Color(0xFF30D158),
+                            title = "Storage & Data",
+                            trailingText = storageSummaryLabel,
+                            onClick = { onOpenStorage?.invoke() },
+                            customBadge = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF30D158)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(15.dp)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(Color.White)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .width(11.dp)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(Color.White.copy(alpha = 0.85f))
+                                        )
+                                    }
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -1647,12 +1531,13 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsNavRow(
+internal fun SettingsNavRow(
     icon: ImageVector,
     iconColor: Color,
     title: String,
     trailingText: String? = null,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    customBadge: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -1662,7 +1547,11 @@ private fun SettingsNavRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        IosIconBadge(icon = icon, tint = iconColor)
+        if (customBadge != null) {
+            customBadge()
+        } else {
+            IosIconBadge(icon = icon, tint = iconColor)
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
@@ -1690,7 +1579,58 @@ private fun SettingsNavRow(
 }
 
 @Composable
-private fun SettingsSwitchRow(
+internal fun SettingsActionRow(
+    icon: ImageVector,
+    iconColor: Color,
+    title: String,
+    subtitle: String? = null,
+    trailingBadge: String? = null,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .springClickable(pressedScale = 0.985f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        IosIconBadge(icon = icon, tint = iconColor)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (!trailingBadge.isNullOrBlank()) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = trailingBadge,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,

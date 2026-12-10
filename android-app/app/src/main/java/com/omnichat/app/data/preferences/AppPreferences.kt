@@ -25,9 +25,66 @@ enum class LumaAccent(
 
 enum class LumaChatWallpaper(val label: String) {
     CLASSIC("Classic"),
-    AURA("Aura"),
+    AURORA_MESH("Aurora"),
+    AURA("Glow"),
     MIDNIGHT("Dusk"),
+    TOPOGRAPHIC("Topo"),
     DOTTED("Micro Grid")
+}
+
+enum class LumaThemePreset(
+    val label: String,
+    val subtitle: String,
+    val darkBg: Long,
+    val darkSurface: Long,
+    val darkSurfaceVar: Long,
+    val lightBg: Long,
+    val lightSurface: Long,
+    val lightSurfaceVar: Long,
+    val suggestedAccent: LumaAccent,
+    val suggestedWallpaper: LumaChatWallpaper
+) {
+    CLASSIC("Classic", "True OLED & crisp iOS", 0xFF000000, 0xFF1C1C1E, 0xFF2C2C2E, 0xFFF2F2F7, 0xFFFFFFFF, 0xFFE5E5EA, LumaAccent.BLUE, LumaChatWallpaper.CLASSIC),
+    MIDNIGHT_SLATE("Midnight", "Titanium cool slate", 0xFF0B0E14, 0xFF141923, 0xFF1F2735, 0xFFF0F4FA, 0xFFFFFFFF, 0xFFE2E8F0, LumaAccent.CYAN, LumaChatWallpaper.AURORA_MESH),
+    OBSIDIAN_GLASS("Obsidian", "Velvet indigo depth", 0xFF0F0D18, 0xFF191627, 0xFF26223A, 0xFFF5F3FF, 0xFFFFFFFF, 0xFFE9E5F8, LumaAccent.INDIGO, LumaChatWallpaper.AURA),
+    WARM_CREAM("Editorial", "Warm ink & parchment", 0xFF12100E, 0xFF1D1A17, 0xFF2B2723, 0xFFFAF7F2, 0xFFFFFEFA, 0xFFEDE7DC, LumaAccent.AMBER, LumaChatWallpaper.TOPOGRAPHIC),
+    FOREST_NOIR("Botanical", "Pine shadow & sage", 0xFF09120E, 0xFF12211A, 0xFF1C3027, 0xFFF1F7F4, 0xFFFFFFFF, 0xFFDCEBE3, LumaAccent.EMERALD, LumaChatWallpaper.AURORA_MESH)
+}
+
+enum class LumaFontFamily(val label: String, val previewSample: String) {
+    SYSTEM("Luma Sans", "Clean modern geometry"),
+    EDITORIAL("Editorial", "Crisp literary serif"),
+    MONO("Mono Studio", "Precision monospace")
+}
+
+enum class LumaAvatarShape(val label: String, val cornerPercent: Int) {
+    CIRCLE("Circle", 50),
+    SQUIRCLE("Squircle", 32),
+    ROUNDED("Rounded", 22)
+}
+
+enum class LumaBubbleFill(val label: String) {
+    GRADIENT("Gradient"),
+    SOLID("Solid"),
+    GLASS_TINT("Tinted")
+}
+
+enum class LumaTimestampStyle(val label: String) {
+    INLINE("Inline"),
+    BELOW("Below"),
+    HIDDEN("Minimal")
+}
+
+enum class LumaChatHeaderStyle(val label: String) {
+    DYNAMIC("Dynamic"),
+    COMPACT("Compact"),
+    MINIMAL("Minimal")
+}
+
+enum class LumaTabBarStyle(val label: String) {
+    FLOATING_PILL("Floating Pill"),
+    DOCKED_BAR("Docked Bar"),
+    COMPACT_ICONS("Compact Icons")
 }
 
 enum class LumaBubbleStyle(val label: String) {
@@ -61,7 +118,7 @@ enum class LumaCornerStyle(val label: String, val cornerScale: Float) {
 }
 
 enum class LumaInAppTone(val label: String) {
-    WHATSAPP_POP("WhatsApp Pop"),
+    WHATSAPP_POP("Luma Pop"),
     SOFT_CHIME("Soft Chime"),
     CRYSTAL_DROP("Crystal Drop"),
     OFF("Silent")
@@ -133,7 +190,14 @@ data class LumaCustomization(
     val leftSwipeAction: InboxSwipeAction = InboxSwipeAction.ARCHIVE,
     val rightSwipeAction: InboxSwipeAction = InboxSwipeAction.TOGGLE_READ,
     val dailyDigestEnabled: Boolean = false,
-    val dailyDigestHour: Int = 20
+    val dailyDigestHour: Int = 20,
+    val themePreset: LumaThemePreset = LumaThemePreset.CLASSIC,
+    val fontFamily: LumaFontFamily = LumaFontFamily.SYSTEM,
+    val avatarShape: LumaAvatarShape = LumaAvatarShape.CIRCLE,
+    val bubbleFill: LumaBubbleFill = LumaBubbleFill.GRADIENT,
+    val timestampStyle: LumaTimestampStyle = LumaTimestampStyle.INLINE,
+    val chatHeaderStyle: LumaChatHeaderStyle = LumaChatHeaderStyle.DYNAMIC,
+    val tabBarStyle: LumaTabBarStyle = LumaTabBarStyle.FLOATING_PILL
 )
 
 enum class PasscodeVerifyOutcome {
@@ -244,7 +308,42 @@ class AppPreferences(context: Context) {
                 it.name == prefs.getString(KEY_RIGHT_SWIPE_ACTION, InboxSwipeAction.TOGGLE_READ.name)
             } ?: InboxSwipeAction.TOGGLE_READ,
             dailyDigestEnabled = prefs.getBoolean(KEY_DAILY_DIGEST_ENABLED, false),
-            dailyDigestHour = prefs.getInt(KEY_DAILY_DIGEST_HOUR, 20).coerceIn(0, 23)
+            dailyDigestHour = prefs.getInt(KEY_DAILY_DIGEST_HOUR, 20).coerceIn(0, 23),
+            themePreset = LumaThemePreset.entries.firstOrNull {
+                it.name == prefs.getString(KEY_THEME_PRESET, LumaThemePreset.CLASSIC.name)
+            } ?: LumaThemePreset.CLASSIC,
+            fontFamily = LumaFontFamily.entries.firstOrNull {
+                it.name == prefs.getString(KEY_FONT_FAMILY, LumaFontFamily.SYSTEM.name)
+            } ?: LumaFontFamily.SYSTEM,
+            avatarShape = LumaAvatarShape.entries.firstOrNull {
+                it.name == prefs.getString(KEY_AVATAR_SHAPE, LumaAvatarShape.CIRCLE.name)
+            } ?: LumaAvatarShape.CIRCLE,
+            bubbleFill = LumaBubbleFill.entries.firstOrNull {
+                it.name == prefs.getString(KEY_BUBBLE_FILL, LumaBubbleFill.GRADIENT.name)
+            } ?: LumaBubbleFill.GRADIENT,
+            timestampStyle = LumaTimestampStyle.entries.firstOrNull {
+                it.name == prefs.getString(
+                    KEY_TIMESTAMP_STYLE,
+                    if (prefs.getBoolean(KEY_SHOW_TIME_IN_BUBBLES, true)) {
+                        LumaTimestampStyle.INLINE.name
+                    } else {
+                        LumaTimestampStyle.HIDDEN.name
+                    }
+                )
+            } ?: LumaTimestampStyle.INLINE,
+            chatHeaderStyle = LumaChatHeaderStyle.entries.firstOrNull {
+                it.name == prefs.getString(
+                    KEY_CHAT_HEADER_STYLE,
+                    if (prefs.getBoolean(KEY_ANIMATE_DP_ON_SCROLL, true)) {
+                        LumaChatHeaderStyle.DYNAMIC.name
+                    } else {
+                        LumaChatHeaderStyle.COMPACT.name
+                    }
+                )
+            } ?: LumaChatHeaderStyle.DYNAMIC,
+            tabBarStyle = LumaTabBarStyle.entries.firstOrNull {
+                it.name == prefs.getString(KEY_TAB_BAR_STYLE, LumaTabBarStyle.FLOATING_PILL.name)
+            } ?: LumaTabBarStyle.FLOATING_PILL
         )
     }
 
@@ -295,6 +394,13 @@ class AppPreferences(context: Context) {
             .putString(KEY_RIGHT_SWIPE_ACTION, next.rightSwipeAction.name)
             .putBoolean(KEY_DAILY_DIGEST_ENABLED, next.dailyDigestEnabled)
             .putInt(KEY_DAILY_DIGEST_HOUR, next.dailyDigestHour)
+            .putString(KEY_THEME_PRESET, next.themePreset.name)
+            .putString(KEY_FONT_FAMILY, next.fontFamily.name)
+            .putString(KEY_AVATAR_SHAPE, next.avatarShape.name)
+            .putString(KEY_BUBBLE_FILL, next.bubbleFill.name)
+            .putString(KEY_TIMESTAMP_STYLE, next.timestampStyle.name)
+            .putString(KEY_CHAT_HEADER_STYLE, next.chatHeaderStyle.name)
+            .putString(KEY_TAB_BAR_STYLE, next.tabBarStyle.name)
             .apply()
         _customization.value = next
         _isDarkTheme.value = next.isDarkTheme
@@ -337,7 +443,39 @@ class AppPreferences(context: Context) {
     fun setSwipeToReply(enabled: Boolean) = updateCustomization { it.copy(swipeToReply = enabled) }
     fun setShowGroupAvatars(enabled: Boolean) = updateCustomization { it.copy(showGroupAvatars = enabled) }
     fun setHapticsEnabled(enabled: Boolean) = updateCustomization { it.copy(hapticsEnabled = enabled) }
-    fun setShowTimeInBubbles(enabled: Boolean) = updateCustomization { it.copy(showTimeInBubbles = enabled) }
+    fun setShowTimeInBubbles(enabled: Boolean) = updateCustomization {
+        it.copy(
+            showTimeInBubbles = enabled,
+            timestampStyle = if (enabled) {
+                if (it.timestampStyle == LumaTimestampStyle.HIDDEN) LumaTimestampStyle.INLINE else it.timestampStyle
+            } else {
+                LumaTimestampStyle.HIDDEN
+            }
+        )
+    }
+    fun setThemePreset(preset: LumaThemePreset) = updateCustomization {
+        it.copy(
+            themePreset = preset,
+            accent = preset.suggestedAccent,
+            wallpaper = preset.suggestedWallpaper
+        )
+    }
+    fun setFontFamily(family: LumaFontFamily) = updateCustomization { it.copy(fontFamily = family) }
+    fun setAvatarShape(shape: LumaAvatarShape) = updateCustomization { it.copy(avatarShape = shape) }
+    fun setBubbleFill(fill: LumaBubbleFill) = updateCustomization { it.copy(bubbleFill = fill) }
+    fun setTimestampStyle(style: LumaTimestampStyle) = updateCustomization {
+        it.copy(
+            timestampStyle = style,
+            showTimeInBubbles = style != LumaTimestampStyle.HIDDEN
+        )
+    }
+    fun setChatHeaderStyle(style: LumaChatHeaderStyle) = updateCustomization {
+        it.copy(
+            chatHeaderStyle = style,
+            animateDpOnChatScroll = style == LumaChatHeaderStyle.DYNAMIC
+        )
+    }
+    fun setTabBarStyle(style: LumaTabBarStyle) = updateCustomization { it.copy(tabBarStyle = style) }
     fun setSeparateGroupsChannelsTab(enabled: Boolean) =
         updateCustomization { it.copy(separateGroupsChannelsTab = enabled) }
     fun setShowDownloadsTab(enabled: Boolean) =
@@ -467,7 +605,31 @@ class AppPreferences(context: Context) {
         updateCustomization { it.copy(stripTrackingParams = enabled) }
     fun setQuickReplyBarEnabled(enabled: Boolean) =
         updateCustomization { it.copy(quickReplyBarEnabled = enabled) }
-    fun resetCustomization() = updateCustomization { LumaCustomization(isDarkTheme = it.isDarkTheme) }
+    fun resetCustomization() = updateCustomization {
+        LumaCustomization(
+            isDarkTheme = it.isDarkTheme,
+            themeMode = it.themeMode,
+            notifyPersonal = it.notifyPersonal,
+            notifyGroups = it.notifyGroups,
+            notifyChannels = it.notifyChannels,
+            inAppNotificationSound = it.inAppNotificationSound,
+            inAppTone = it.inAppTone,
+            notifyShowPreview = it.notifyShowPreview,
+            notifyMentionsOnlyForGroups = it.notifyMentionsOnlyForGroups,
+            quietHoursEnabled = it.quietHoursEnabled,
+            quietHoursStartHour = it.quietHoursStartHour,
+            quietHoursEndHour = it.quietHoursEndHour,
+            backgroundLiveSyncEnabled = it.backgroundLiveSyncEnabled,
+            dailyDigestEnabled = it.dailyDigestEnabled,
+            dailyDigestHour = it.dailyDigestHour,
+            autoLockTimeoutSecs = it.autoLockTimeoutSecs,
+            flagSecureEnabled = it.flagSecureEnabled,
+            ghostReadMode = it.ghostReadMode,
+            dataSaverMode = it.dataSaverMode,
+            stripTrackingParams = it.stripTrackingParams,
+            saveDownloadsDirectToStorage = it.saveDownloadsDirectToStorage
+        )
+    }
 
     fun addRecentSearchQuery(query: String) {
         val next = mergeRecentSearchQueries(_recentSearchQueries.value, query, MAX_RECENT_SEARCHES)
@@ -614,6 +776,13 @@ class AppPreferences(context: Context) {
         private const val KEY_PER_CHAT_WALLPAPERS = "luma_per_chat_wallpapers_v1"
         private const val KEY_CHAT_MACROS = "luma_chat_macros_v1"
         private const val KEY_RECENT_SEARCH_QUERIES = "luma_recent_search_queries_v1"
+        private const val KEY_THEME_PRESET = "luma_theme_preset_v1"
+        private const val KEY_FONT_FAMILY = "luma_font_family_v1"
+        private const val KEY_AVATAR_SHAPE = "luma_avatar_shape_v1"
+        private const val KEY_BUBBLE_FILL = "luma_bubble_fill_v1"
+        private const val KEY_TIMESTAMP_STYLE = "luma_timestamp_style_v1"
+        private const val KEY_CHAT_HEADER_STYLE = "luma_chat_header_style_v1"
+        private const val KEY_TAB_BAR_STYLE = "luma_tab_bar_style_v1"
         private const val KEY_CLEANED_LEGACY_MULTI_PLATFORM = "cleaned_legacy_multi_platform_v1"
         private const val MAX_RECENT_SEARCHES = 6
 

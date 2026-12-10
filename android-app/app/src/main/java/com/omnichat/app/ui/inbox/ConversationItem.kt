@@ -27,7 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.omnichat.app.data.preferences.InboxSwipeAction
+import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
 import com.omnichat.app.ui.theme.LocalLumaCustomization
 import com.omnichat.app.ui.theme.LumaTheme
@@ -107,9 +108,10 @@ fun ConversationCard(
     val tokens = LumaTheme.tokens
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val basePad = if (customization.compactRows) 7f else 11f
+    val isCompact = customization.compactRows || customization.uiDensity == LumaUiDensity.COMPACT
+    val basePad = if (isCompact) 7f else 11f
     val verticalPad = (basePad * tokens.spacingScale).dp
-    val avatarSize = if (customization.compactRows) 44.dp else 54.dp
+    val avatarSize = if (isCompact) 44.dp else 54.dp
 
     val maxSwipePx = remember(density) { with(density) { 104.dp.toPx() } }
     val triggerPx = remember(density) { with(density) { 68.dp.toPx() } }
@@ -120,11 +122,12 @@ fun ConversationCard(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "inboxSwipeOffset"
     )
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = tokens.isDark
     val surfaceBg = if (isDark) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface
     val rowBg = when {
         isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
         abs(animatedSwipePx) > 1f -> surfaceBg
+        conversation.isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.045f else 0.03f)
         else -> Color.Transparent
     }
 
@@ -169,15 +172,21 @@ fun ConversationCard(
         if (abs(animatedSwipePx) > 4f) {
             val swipingRight = animatedSwipePx > 0f
             val chosenAction = if (swipingRight) rightSwipeAction else leftSwipeAction
+            val swipeProgress = (abs(animatedSwipePx) / triggerPx).coerceIn(0f, 1f)
             val bgColor = when (chosenAction) {
                 InboxSwipeAction.TOGGLE_READ -> MaterialTheme.colorScheme.primary
-                InboxSwipeAction.ARCHIVE -> Color(0xFFFF9500)
-                InboxSwipeAction.PIN -> Color(0xFF5856D6)
-                InboxSwipeAction.MUTE -> Color(0xFF8E8E93)
+                InboxSwipeAction.ARCHIVE -> tokens.statusWarning
+                InboxSwipeAction.PIN -> tokens.stealthAccent
+                InboxSwipeAction.MUTE -> MaterialTheme.colorScheme.surfaceVariant
+            }
+            val fgTint = when (chosenAction) {
+                InboxSwipeAction.TOGGLE_READ -> tokens.onAccentContent
+                InboxSwipeAction.MUTE -> MaterialTheme.colorScheme.onSurface
+                else -> Color.White
             }
             val actionIcon = when (chosenAction) {
                 InboxSwipeAction.TOGGLE_READ -> if (hasUnread) Icons.Rounded.Check else Icons.Rounded.Notifications
-                InboxSwipeAction.ARCHIVE -> if (conversation.isArchived) Icons.Rounded.Refresh else Icons.Rounded.Info
+                InboxSwipeAction.ARCHIVE -> if (conversation.isArchived) Icons.Rounded.Refresh else Icons.Rounded.Email
                 InboxSwipeAction.PIN -> Icons.Rounded.Star
                 InboxSwipeAction.MUTE -> Icons.Rounded.Notifications
             }
@@ -190,7 +199,7 @@ fun ConversationCard(
             Row(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(bgColor.copy(alpha = 0.92f))
+                    .background(bgColor.copy(alpha = 0.65f + (0.3f * swipeProgress)))
                     .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (swipingRight) Arrangement.Start else Arrangement.End
@@ -199,15 +208,15 @@ fun ConversationCard(
                     Icon(
                         imageVector = actionIcon,
                         contentDescription = actionLabel,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        tint = fgTint,
+                        modifier = Modifier.size((17f + (4f * swipeProgress)).dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = actionLabel,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = fgTint
                     )
                 }
             }
@@ -262,7 +271,7 @@ fun ConversationCard(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Selected",
-                                tint = Color.White,
+                                tint = tokens.onAccentContent,
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -286,7 +295,7 @@ fun ConversationCard(
                 .then(
                     if (onAvatarClick != null) {
                         Modifier
-                            .clip(CircleShape)
+                            .clip(tokens.avatarShape)
                             .clickable(onClick = onAvatarClick)
                     } else {
                         Modifier
@@ -313,15 +322,16 @@ fun ConversationCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isVip) {
+                        val vipInk = if (isDark) tokens.statusWarning else Color(0xFF9A5700)
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFFF9F0A).copy(alpha = 0.18f)
+                            color = tokens.statusWarning.copy(alpha = 0.16f)
                         ) {
                             Text(
                                 text = "VIP",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFF9F0A),
+                                color = vipInk,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
@@ -347,8 +357,32 @@ fun ConversationCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (isMuted) {
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                        ) {
+                            Text(
+                                text = "Muted",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                            )
+                        }
+                    }
+                    if (conversation.isPinned) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Pinned",
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clickable(onClick = onTogglePin)
+                        )
+                    }
                     ConversationTimestamp(
                         timestamp = conversation.timestamp,
                         hasUnread = hasUnread
@@ -401,7 +435,7 @@ fun ConversationCard(
                     MessagePreviewText(
                         message = conversation.lastMessage,
                         hasUnread = hasUnread,
-                        maxLines = if (customization.compactRows) 1 else 2,
+                        maxLines = if (isCompact) 1 else 2,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -412,38 +446,6 @@ fun ConversationCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isMuted) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                        ) {
-                            Text(
-                                text = "Muted",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                    if (conversation.isPinned) {
-                        Surface(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(onClick = onTogglePin),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = "Pinned",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .padding(4.dp)
-                                    .size(11.dp)
-                            )
-                        }
-                    }
                     if (conversation.unreadMentionCount > 0) {
                         Box(
                             modifier = Modifier
@@ -479,6 +481,7 @@ fun ContactAvatar(
     avatarLocalPath: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val tokens = LumaTheme.tokens
     val avatarBitmap = rememberTelegramBitmap(avatarLocalPath, maxDimPx = 160)
     val monogramBrush = remember(initials) {
         val hash = initials.hashCode() and 0x7FFFFFFF
@@ -488,7 +491,7 @@ fun ContactAvatar(
     Box(
         modifier = modifier
             .size(50.dp)
-            .clip(CircleShape)
+            .clip(tokens.avatarShape)
             .background(monogramBrush),
         contentAlignment = Alignment.Center
     ) {
@@ -575,6 +578,7 @@ fun UnreadBadge(
     modifier: Modifier = Modifier
 ) {
     val badgeText = formatUnreadCount(count) ?: return
+    val tokens = LumaTheme.tokens
 
     Surface(
         modifier = modifier.semantics {
@@ -587,7 +591,7 @@ fun UnreadBadge(
             text = badgeText,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = tokens.onAccentContent,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
         )
     }

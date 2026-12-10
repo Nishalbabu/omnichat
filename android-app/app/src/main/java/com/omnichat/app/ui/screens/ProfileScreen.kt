@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,10 +73,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.omnichat.app.integration.telegram.MyTelegramProfile
 import com.omnichat.app.integration.telegram.TelegramAuthStep
 import com.omnichat.app.integration.telegram.TelegramUiState
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
+import com.omnichat.app.ui.theme.Ios18CollapsingHeader
 import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 import java.text.DateFormatSymbols
@@ -103,13 +106,22 @@ fun ProfileScreen(
     onOpenSavedMessages: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenTelegramAuth: () -> Unit,
-    onDismissFeedback: () -> Unit
+    onDismissFeedback: () -> Unit,
+    onOpenChats: (() -> Unit)? = null,
+    onBackClick: (() -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val tokens = LumaTheme.tokens
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val isReady = telegramState.authStep is TelegramAuthStep.Ready
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listState = rememberLazyListState()
+    val isCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 32
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -144,70 +156,74 @@ fun ProfileScreen(
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(cs.background)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = navBottom + 104.dp)
     ) {
-        item {
+        val statusAction: @Composable () -> Unit = {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Profile",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    color = cs.onBackground
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                if (profileBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = cs.primary
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.surface,
+                    border = BorderStroke(0.5.dp, tokens.cardBorder),
+                    modifier = Modifier.springClickable { onRefreshProfile() }
                 ) {
-                    if (profileBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = cs.primary
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = cs.surface,
-                        border = BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.65f)),
-                        modifier = Modifier.springClickable { onRefreshProfile() }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh profile",
-                                tint = cs.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = telegramState.connectionLabel,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh profile",
+                            tint = cs.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = telegramState.connectionLabel,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onSurfaceVariant
+                        )
                     }
                 }
             }
         }
+        if (onBackClick != null) {
+            IosPushTopBar(
+                title = "Profile",
+                subtitle = telegramState.connectionLabel,
+                backLabel = "Settings",
+                onBackClick = onBackClick
+            )
+        } else {
+            Ios18CollapsingHeader(
+                title = "Profile",
+                isCollapsed = isCollapsed,
+                trailingContent = statusAction
+            )
+        }
 
-        item {
-            AnimatedVisibility(visible = !profileFeedback.isNullOrBlank() || localCopiedBanner) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(cs.background),
+            contentPadding = PaddingValues(top = 6.dp, bottom = navBottom + 104.dp)
+        ) {
+            item {
+                AnimatedVisibility(visible = !profileFeedback.isNullOrBlank() || localCopiedBanner) {
                 val msg = if (localCopiedBanner) "Profile link copied to clipboard" else profileFeedback.orEmpty()
                 Surface(
                     modifier = Modifier
@@ -285,7 +301,7 @@ fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .size(104.dp)
-                                .clip(CircleShape)
+                                .clip(tokens.avatarShape)
                                 .background(
                                     Brush.linearGradient(
                                         listOf(cs.primary, Color(0xFF5E5CE6))
@@ -394,7 +410,7 @@ fun ProfileScreen(
                         ProfileStatTile(
                             label = "Chats",
                             value = syncedChatCount.toString(),
-                            onClick = {},
+                            onClick = { onOpenChats?.invoke() },
                             modifier = Modifier.weight(1f)
                         )
                         ProfileStatTile(
@@ -564,12 +580,17 @@ fun ProfileScreen(
     if (editingName) {
         var first by remember(myProfile) { mutableStateOf(myProfile?.firstName.orEmpty()) }
         var last by remember(myProfile) { mutableStateOf(myProfile?.lastName.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { editingName = false },
-            containerColor = cs.surface,
-            title = { Text("Edit Name", color = cs.onSurface, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Dialog(onDismissRequest = { editingName = false }) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = tokens.dialogBg,
+                border = BorderStroke(0.6.dp, tokens.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Edit Name", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                     OutlinedTextField(
                         value = first,
                         onValueChange = { first = it },
@@ -584,35 +605,39 @@ fun ProfileScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateName(first, last)
-                        editingName = false
-                    },
-                    enabled = first.isNotBlank()
-                ) {
-                    Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingName = false }) {
-                    Text("Cancel", color = cs.onSurfaceVariant)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { editingName = false }) {
+                            Text("Cancel", color = cs.onSurfaceVariant)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        TextButton(
+                            onClick = {
+                                onUpdateName(first, last)
+                                editingName = false
+                            },
+                            enabled = first.isNotBlank()
+                        ) {
+                            Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     if (editingBio) {
         var bioText by remember(myProfile) { mutableStateOf(myProfile?.bio.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { editingBio = false },
-            containerColor = cs.surface,
-            title = { Text("Edit Bio", color = cs.onSurface, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Dialog(onDismissRequest = { editingBio = false }) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = tokens.dialogBg,
+                border = BorderStroke(0.6.dp, tokens.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Edit Bio", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                     OutlinedTextField(
                         value = bioText,
                         onValueChange = { if (it.length <= 70) bioText = it },
@@ -626,34 +651,38 @@ fun ProfileScreen(
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.End)
                     )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateBio(bioText)
-                        editingBio = false
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { editingBio = false }) {
+                            Text("Cancel", color = cs.onSurfaceVariant)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        TextButton(
+                            onClick = {
+                                onUpdateBio(bioText)
+                                editingBio = false
+                            }
+                        ) {
+                            Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                ) {
-                    Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingBio = false }) {
-                    Text("Cancel", color = cs.onSurfaceVariant)
                 }
             }
-        )
+        }
     }
 
     if (editingUsername) {
         var uname by remember(myProfile) { mutableStateOf(myProfile?.username.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { editingUsername = false },
-            containerColor = cs.surface,
-            title = { Text("Edit Username", color = cs.onSurface, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Dialog(onDismissRequest = { editingUsername = false }) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = tokens.dialogBg,
+                border = BorderStroke(0.6.dp, tokens.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Edit Username", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                     OutlinedTextField(
                         value = uname,
                         onValueChange = { uname = it.removePrefix("@").replace(" ", "") },
@@ -667,24 +696,24 @@ fun ProfileScreen(
                         fontSize = 11.5.sp,
                         color = cs.onSurfaceVariant
                     )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateUsername(uname)
-                        editingUsername = false
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { editingUsername = false }) {
+                            Text("Cancel", color = cs.onSurfaceVariant)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        TextButton(
+                            onClick = {
+                                onUpdateUsername(uname)
+                                editingUsername = false
+                            }
+                        ) {
+                            Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                ) {
-                    Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingUsername = false }) {
-                    Text("Cancel", color = cs.onSurfaceVariant)
                 }
             }
-        )
+        }
+    }
     }
 }
 

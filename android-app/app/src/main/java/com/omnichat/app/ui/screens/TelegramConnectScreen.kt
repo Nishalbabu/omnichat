@@ -109,53 +109,11 @@ fun TelegramConnectScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (!isOnboarding) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = headerBg,
-                    tonalElevation = 0.dp
-                ) {
-                    Column {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 6.dp, vertical = 10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .clip(CircleShape)
-                                    .springClickable(pressedScale = 0.92f, onClick = onBackClick)
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                    contentDescription = "Back",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                                Text(
-                                    text = "Settings",
-                                    fontSize = 16.5.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Text(
-                                text = "Telegram Session",
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.align(Alignment.Center)
-                            )
-                        }
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                }
+                IosPushTopBar(
+                    title = "Telegram Session",
+                    backLabel = "Back",
+                    onBackClick = onBackClick
+                )
             }
         }
     ) { innerPadding ->

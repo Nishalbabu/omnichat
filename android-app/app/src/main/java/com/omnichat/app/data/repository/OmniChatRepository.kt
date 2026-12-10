@@ -15,13 +15,20 @@ import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.preferences.AppPreferences
 import com.omnichat.app.data.preferences.InboxSwipeAction
 import com.omnichat.app.data.preferences.LumaAccent
+import com.omnichat.app.data.preferences.LumaAvatarShape
+import com.omnichat.app.data.preferences.LumaBubbleFill
 import com.omnichat.app.data.preferences.LumaBubbleStyle
+import com.omnichat.app.data.preferences.LumaChatHeaderStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
 import com.omnichat.app.data.preferences.LumaCornerStyle
 import com.omnichat.app.data.preferences.LumaFocusSpace
+import com.omnichat.app.data.preferences.LumaFontFamily
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
+import com.omnichat.app.data.preferences.LumaTabBarStyle
 import com.omnichat.app.data.preferences.LumaThemeMode
+import com.omnichat.app.data.preferences.LumaThemePreset
+import com.omnichat.app.data.preferences.LumaTimestampStyle
 import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.integration.telegram.TelegramMapper
 import com.omnichat.app.integration.telegram.TelegramMediaDecoder
@@ -81,6 +88,13 @@ class OmniChatRepository(
     fun setShowGroupAvatars(enabled: Boolean) = prefs.setShowGroupAvatars(enabled)
     fun setHapticsEnabled(enabled: Boolean) = prefs.setHapticsEnabled(enabled)
     fun setShowTimeInBubbles(enabled: Boolean) = prefs.setShowTimeInBubbles(enabled)
+    fun setThemePreset(preset: LumaThemePreset) = prefs.setThemePreset(preset)
+    fun setFontFamily(family: LumaFontFamily) = prefs.setFontFamily(family)
+    fun setAvatarShape(shape: LumaAvatarShape) = prefs.setAvatarShape(shape)
+    fun setBubbleFill(fill: LumaBubbleFill) = prefs.setBubbleFill(fill)
+    fun setTimestampStyle(style: LumaTimestampStyle) = prefs.setTimestampStyle(style)
+    fun setChatHeaderStyle(style: LumaChatHeaderStyle) = prefs.setChatHeaderStyle(style)
+    fun setTabBarStyle(style: LumaTabBarStyle) = prefs.setTabBarStyle(style)
     fun setSeparateGroupsChannelsTab(enabled: Boolean) = prefs.setSeparateGroupsChannelsTab(enabled)
     fun setShowProfileTab(enabled: Boolean) = prefs.setShowProfileTab(enabled)
     fun setShowDownloadsTab(enabled: Boolean) = prefs.setShowDownloadsTab(enabled)

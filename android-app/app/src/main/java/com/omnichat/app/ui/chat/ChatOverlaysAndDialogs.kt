@@ -24,13 +24,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Create
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -279,19 +287,155 @@ fun AttachmentPlaceholderSheet(
     onDismiss: () -> Unit,
     onOptionSelected: (AttachmentPlaceholderOption) -> Unit = {}
 ) {
-    Ios18ActionSheet(
-        title = "Share Media",
-        subtitle = "Send directly over Telegram",
-        actions = AttachmentPlaceholderOption.entries.map { option ->
-            Ios18SheetAction(
-                label = option.title,
-                subtitle = option.subtitle,
-                isPrimary = option == AttachmentPlaceholderOption.IMAGE,
-                onClick = { onOptionSelected(option) }
-            )
-        },
-        onDismiss = onDismiss
-    )
+    val tokens = LumaTheme.tokens
+    val options = remember(capabilities) {
+        AttachmentPlaceholderOption.entries.filter { opt ->
+            capabilities.canUploadAttachments || opt == AttachmentPlaceholderOption.STICKER_GIF
+        }
+    }
+    val styleForOption: (AttachmentPlaceholderOption) -> Pair<androidx.compose.ui.graphics.vector.ImageVector, Color> = { opt ->
+        when (opt) {
+            AttachmentPlaceholderOption.IMAGE -> Icons.Rounded.Star to Color(0xFF0A84FF)
+            AttachmentPlaceholderOption.ALBUM -> Icons.Rounded.Add to Color(0xFF5E5CE6)
+            AttachmentPlaceholderOption.DOCUMENT -> Icons.Rounded.Email to Color(0xFF30D158)
+            AttachmentPlaceholderOption.STICKER_GIF -> Icons.Rounded.Face to Color(0xFFFF9F0A)
+            AttachmentPlaceholderOption.LOCATION -> Icons.Rounded.LocationOn to Color(0xFFFF375F)
+            AttachmentPlaceholderOption.CONTACT -> Icons.Rounded.Person to Color(0xFF32ADE6)
+            AttachmentPlaceholderOption.POLL -> Icons.Rounded.Create to Color(0xFFBF5AF2)
+        }
+    }
+    val shortLabel: (AttachmentPlaceholderOption) -> String = { opt ->
+        when (opt) {
+            AttachmentPlaceholderOption.IMAGE -> "Photo Editor"
+            AttachmentPlaceholderOption.ALBUM -> "Media Album"
+            AttachmentPlaceholderOption.DOCUMENT -> "File"
+            AttachmentPlaceholderOption.STICKER_GIF -> "Stickers"
+            AttachmentPlaceholderOption.LOCATION -> "Location"
+            AttachmentPlaceholderOption.CONTACT -> "Contact"
+            AttachmentPlaceholderOption.POLL -> "Poll"
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.scrimBg)
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(24.dp),
+                color = tokens.sheetBg,
+                border = BorderStroke(0.6.dp, tokens.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Share Content",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Choose a rich attachment or quick creator",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .springClickable(onClick = onDismiss)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    options.chunked(4).forEach { rowOptions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowOptions.forEach { opt ->
+                                val (vec, bgColor) = styleForOption(opt)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .springClickable {
+                                            onDismiss()
+                                            onOptionSelected(opt)
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(tokens.avatarShape)
+                                            .background(bgColor.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = vec,
+                                            contentDescription = shortLabel(opt),
+                                            tint = bgColor,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = shortLabel(opt),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            repeat(4 - rowOptions.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

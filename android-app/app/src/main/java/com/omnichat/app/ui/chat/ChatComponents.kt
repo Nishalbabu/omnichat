@@ -2,9 +2,14 @@ package com.omnichat.app.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -14,6 +19,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -28,10 +34,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,6 +73,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
@@ -149,6 +158,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.omnichat.app.data.preferences.LumaBubbleStyle
+import com.omnichat.app.data.preferences.LumaChatHeaderStyle
 import com.omnichat.app.integration.ThreadCapabilities
 import com.omnichat.app.integration.telegram.MessageViewerItem
 import com.omnichat.app.integration.telegram.TelegramFileState
@@ -201,8 +211,9 @@ fun ChatTopBar(
 ) {
     var showMoreSheet by remember { mutableStateOf(false) }
     val customization = LocalLumaCustomization.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val headerBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+    val tokens = LumaTheme.tokens
+    val headerBg = tokens.glassHeaderBg
+    val headerStyle = tokens.chatHeaderStyle
     val baseSubtitle = buildString {
         append(
             when (conversation.category) {
@@ -222,7 +233,10 @@ fun ChatTopBar(
             it.contains("sending", ignoreCase = true)
     } == true
 
-    val compactTarget = customization.animateDpOnChatScroll && isChatScrolled
+    val compactTarget = when (headerStyle) {
+        LumaChatHeaderStyle.DYNAMIC -> customization.animateDpOnChatScroll && isChatScrolled
+        LumaChatHeaderStyle.COMPACT, LumaChatHeaderStyle.MINIMAL -> true
+    }
     val morphProgress by animateFloatAsState(
         targetValue = if (compactTarget) 1f else 0f,
         animationSpec = spring(
@@ -238,8 +252,9 @@ fun ChatTopBar(
         color = headerBg
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Fixed height prevents Scaffold innerPadding / LazyColumn viewport feedback loops at bottom of chat
-            val barHeight = 74.dp
+            val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.25f)
+            val baseHeight = if (headerStyle == LumaChatHeaderStyle.MINIMAL) 58f else 72f
+            val barHeight = (baseHeight * scale).dp
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -247,7 +262,6 @@ fun ChatTopBar(
                     .height(barHeight)
                     .padding(horizontal = 6.dp)
             ) {
-                // Left back navigation button (arrow only by default; optional "Chats" label via Settings)
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
@@ -272,42 +286,60 @@ fun ChatTopBar(
                     }
                 }
 
-                // Animated DP moving smoothly to the left when scrolling in chat
-                val avatarSize = lerp(30.dp, 36.dp, morphProgress)
-                val restAvatarX = (maxWidth - avatarSize) / 2f
                 val scrolledAvatarX = 40.dp
-                val avatarX = lerp(restAvatarX, scrolledAvatarX, morphProgress)
-                val avatarY = lerp(4.dp, (barHeight - avatarSize) / 2f, morphProgress)
+                if (headerStyle != LumaChatHeaderStyle.MINIMAL) {
+                    val avatarSize = lerp(30.dp, 36.dp, morphProgress)
+                    val restAvatarX = (maxWidth - avatarSize) / 2f
+                    val avatarX = lerp(restAvatarX, scrolledAvatarX, morphProgress)
+                    val avatarY = lerp(4.dp, (barHeight - avatarSize) / 2f, morphProgress)
 
-                val avatarClickableMod = if (onAvatarClick != null && customization.highQualityProfilePreview) {
-                    Modifier.clickable(onClick = onAvatarClick)
-                } else {
-                    Modifier
+                    val avatarClickableMod = if (onAvatarClick != null && customization.highQualityProfilePreview) {
+                        Modifier.clickable(onClick = onAvatarClick)
+                    } else {
+                        Modifier
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(avatarX.roundToPx(), avatarY.roundToPx()) }
+                            .size(avatarSize)
+                            .then(avatarClickableMod)
+                    ) {
+                        ContactAvatar(
+                            initials = conversation.avatarInitials,
+                            platform = conversation.platform,
+                            avatarLocalPath = conversation.avatarLocalPath,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(tokens.avatarShape)
+                        )
+                        if (presenceOrTypingLabel.equals("Online", ignoreCase = true)) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(headerBg)
+                                    .padding(1.5.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.statusSuccess)
+                            )
+                        }
+                    }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(avatarX.roundToPx(), avatarY.roundToPx()) }
-                        .size(avatarSize)
-                        .clip(CircleShape)
-                        .then(avatarClickableMod)
-                ) {
-                    ContactAvatar(
-                        initials = conversation.avatarInitials,
-                        platform = conversation.platform,
-                        avatarLocalPath = conversation.avatarLocalPath,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // Contact/group/channel name + subtitle interpolating smoothly to straight-aligned beside DP
+                val rightActionsSpace = if (onSearchInChatClick != null) 82.dp else 46.dp
                 val restTextX = if (customization.showChatBackLabel) 88.dp else 60.dp
-                val scrolledTextX = scrolledAvatarX + 36.dp + 10.dp // 86.dp straight right of scrolled DP
+                val scrolledTextX = if (headerStyle == LumaChatHeaderStyle.MINIMAL) {
+                    44.dp
+                } else {
+                    scrolledAvatarX + 36.dp + 10.dp
+                }
                 val textStartX = lerp(restTextX, scrolledTextX, morphProgress)
-                val restTextWidth = (maxWidth - restTextX * 2f).coerceAtLeast(110.dp)
-                val scrolledTextWidth = (maxWidth - scrolledTextX - 46.dp).coerceAtLeast(120.dp)
+                val restTextWidth = (maxWidth - restTextX - maxOf(restTextX, rightActionsSpace)).coerceAtLeast(110.dp)
+                val scrolledTextWidth = (maxWidth - scrolledTextX - rightActionsSpace).coerceAtLeast(110.dp)
                 val textBlockWidth = lerp(restTextWidth, scrolledTextWidth, morphProgress)
-                val textY = lerp(36.dp, 18.dp, morphProgress)
+                val textY = lerp((barHeight - 36.dp).coerceAtLeast(32.dp), ((barHeight - 36.dp) / 2f).coerceAtLeast(14.dp), morphProgress)
 
                 Column(
                     modifier = Modifier
@@ -328,34 +360,58 @@ fun ChatTopBar(
                         text = chatTypeSubtitle,
                         fontSize = 10.5.sp,
                         fontWeight = if (isLiveStatusGreen) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isLiveStatusGreen) Color(0xFF34C759) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isLiveStatusGreen) tokens.statusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Surface(
+                Row(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 6.dp)
-                        .size(32.dp)
-                        .springClickable(pressedScale = 0.88f) { showMoreSheet = true },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                        .padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Chat actions",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (onSearchInChatClick != null) {
+                        Surface(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .springClickable(pressedScale = 0.88f, onClick = onSearchInChatClick),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search in chat",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .springClickable(pressedScale = 0.88f) { showMoreSheet = true },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Chat actions",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
             HorizontalDivider(
                 thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                color = tokens.cardBorder
             )
         }
     }
@@ -474,18 +530,26 @@ fun ChatDateSeparator(
     label: String,
     modifier: Modifier = Modifier
 ) {
+    val tokens = LumaTheme.tokens
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Surface(
+            shape = CircleShape,
+            color = tokens.glassBarBg.copy(alpha = 0.80f),
+            border = BorderStroke(0.5.dp, tokens.cardBorder)
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
     }
 }
 
@@ -647,19 +711,33 @@ fun MessageBubble(
         derivedStateOf { (dragOffsetAnim.value / swipeThresholdPx) > 0.08f }
     }
 
-    val outgoingBrush = remember(tokens.outgoingBubbleStart, tokens.outgoingBubbleEnd) {
-        Brush.linearGradient(listOf(tokens.outgoingBubbleStart, tokens.outgoingBubbleEnd))
+    val outgoingBrush = remember(tokens.outgoingBubbleStart, tokens.outgoingBubbleEnd, tokens.bubbleFill, tokens.isDark) {
+        when (tokens.bubbleFill) {
+            com.omnichat.app.data.preferences.LumaBubbleFill.GRADIENT -> Brush.linearGradient(
+                listOf(tokens.outgoingBubbleStart, tokens.outgoingBubbleEnd)
+            )
+            com.omnichat.app.data.preferences.LumaBubbleFill.SOLID -> Brush.linearGradient(
+                listOf(tokens.outgoingBubbleStart, tokens.outgoingBubbleStart)
+            )
+            com.omnichat.app.data.preferences.LumaBubbleFill.GLASS_TINT -> {
+                val tintBg = tokens.outgoingBubbleStart.copy(alpha = if (tokens.isDark) 0.24f else 0.16f)
+                Brush.linearGradient(listOf(tintBg, tintBg))
+            }
+        }
     }
     val incomingColor = tokens.incomingBubble
+    val isGlassOutgoing = message.isOutgoing && tokens.bubbleFill == com.omnichat.app.data.preferences.LumaBubbleFill.GLASS_TINT
 
     val textColor = when {
         isFailed -> MaterialTheme.colorScheme.onErrorContainer
-        message.isOutgoing -> Color.White
+        isGlassOutgoing -> MaterialTheme.colorScheme.onSurface
+        message.isOutgoing -> tokens.onAccentContent
         else -> MaterialTheme.colorScheme.onSurface
     }
     val metaColor = when {
         isFailed -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
-        message.isOutgoing -> Color.White.copy(alpha = 0.76f)
+        isGlassOutgoing -> MaterialTheme.colorScheme.onSurfaceVariant
+        message.isOutgoing -> tokens.onAccentContent.copy(alpha = 0.76f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -836,6 +914,22 @@ fun MessageBubble(
                     }
                 )
                 .then(
+                    when {
+                        isStickerOnly || isFailed -> Modifier
+                        isGlassOutgoing -> Modifier.border(
+                            0.7.dp,
+                            tokens.outgoingBubbleStart.copy(alpha = 0.45f),
+                            bubbleShape
+                        )
+                        !message.isOutgoing -> Modifier.border(
+                            0.6.dp,
+                            tokens.incomingBubbleBorder,
+                            bubbleShape
+                        )
+                        else -> Modifier
+                    }
+                )
+                .then(
                     if (isHighlighted) {
                         Modifier.background(Color(0x33FFD60A), bubbleShape)
                     } else {
@@ -891,7 +985,11 @@ fun MessageBubble(
                             text = "↳ Forwarded from ${message.forwardFromName}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (message.isOutgoing) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary,
+                            color = if (message.isOutgoing && !isGlassOutgoing) {
+                                tokens.onAccentContent.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(bottom = 4.dp)
@@ -901,7 +999,11 @@ fun MessageBubble(
                     if (message.replyToMessageId > 0L && !message.replyPreviewText.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(9.dp),
-                            color = if (message.isOutgoing) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            color = if (message.isOutgoing && !isGlassOutgoing) {
+                                tokens.onAccentContent.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 6.dp)
@@ -910,16 +1012,24 @@ fun MessageBubble(
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier
+                                    .height(IntrinsicSize.Min)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .width(2.5.dp)
-                                        .height(22.dp)
+                                        .fillMaxHeight()
                                         .clip(CircleShape)
-                                        .background(if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary)
+                                        .background(
+                                            if (message.isOutgoing && !isGlassOutgoing) {
+                                                tokens.onAccentContent
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
+                                        )
                                 )
                                 Text(
                                     text = message.replyPreviewText,
@@ -1064,8 +1174,8 @@ fun MessageBubble(
                                     btnRow.forEach { btn ->
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (message.isOutgoing) {
-                                                Color.White.copy(alpha = 0.2f)
+                                            color = if (message.isOutgoing && !isGlassOutgoing) {
+                                                tokens.onAccentContent.copy(alpha = 0.18f)
                                             } else {
                                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                                             },
@@ -1073,22 +1183,35 @@ fun MessageBubble(
                                                 .weight(1f)
                                                 .springClickable { onBotButtonClick(btn) }
                                         ) {
-                                            Text(
-                                                text = btn.text,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (message.isOutgoing) Color.White else MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (!btn.url.isNullOrBlank()) "${btn.text} ↗" else btn.text,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (message.isOutgoing && !isGlassOutgoing) {
+                                                        tokens.onAccentContent
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    if (customization.showTimeInBubbles || isSaved || message.deliveryStatus != MessageDeliveryStatus.NONE) {
+                    val showTime = tokens.timestampStyle != com.omnichat.app.data.preferences.LumaTimestampStyle.HIDDEN &&
+                        customization.showTimeInBubbles
+                    if (showTime || isSaved || message.deliveryStatus != MessageDeliveryStatus.NONE) {
                         Spacer(modifier = Modifier.height(3.dp))
                         Row(
                             modifier = Modifier.align(Alignment.End),
@@ -1103,7 +1226,7 @@ fun MessageBubble(
                                     modifier = Modifier.size(11.dp)
                                 )
                             }
-                            if (customization.showTimeInBubbles) {
+                            if (showTime) {
                                 val timeText = if (message.isEdited) "edited • ${message.timestamp}" else message.timestamp
                                 Text(
                                     text = timeText,
@@ -1115,7 +1238,7 @@ fun MessageBubble(
                                 DeliveryStatusBadge(
                                     status = message.deliveryStatus,
                                     tintColor = metaColor,
-                                    isOutgoing = message.isOutgoing
+                                    isOutgoing = message.isOutgoing && !isGlassOutgoing
                                 )
                             }
                         }
@@ -1299,7 +1422,12 @@ private fun DeliveryStatusBadge(
                 )
             }
             MessageDeliveryStatus.READ -> {
-                val readTint = if (isOutgoing) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.tertiary
+                val tokens = LumaTheme.tokens
+                val readTint = when {
+                    isOutgoing && tokens.onAccentContent == Color.White -> Color(0xFFA7F3D0)
+                    isOutgoing -> tokens.onAccentContent
+                    else -> tokens.statusSuccess
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy((-5).dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
@@ -2201,15 +2329,20 @@ fun MessageComposer(
     onSendQuietClick: (() -> Unit)? = null,
     onScheduleSendClick: ((Int) -> Unit)? = null,
     showQuickReplies: Boolean = false,
+    lastIncomingText: String? = null,
     onQuickReplyClick: ((String) -> Unit)? = null,
+    onStickerGifClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val canSend = draftText.trim().isNotEmpty() || isRecordingVoice
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val barBg = if (isDark) Color(0xEB121214) else Color(0xF5F9F9FB)
+    val tokens = LumaTheme.tokens
+    val barBg = tokens.glassBarBg
     val haptic = LocalHapticFeedback.current
     var showSendOptions by remember { mutableStateOf(false) }
     var showFormattingBar by remember { mutableStateOf(false) }
+    val contextualReplies = remember(lastIncomingText) {
+        buildContextualQuickReplies(lastIncomingText)
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -2218,7 +2351,7 @@ fun MessageComposer(
         Column {
             HorizontalDivider(
                 thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                color = tokens.cardBorder
             )
             if (showFormattingBar && !isRecordingVoice) {
                 Row(
@@ -2263,7 +2396,7 @@ fun MessageComposer(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("Got it 👍", "On my way", "Sounds good", "Call in a bit").forEach { reply ->
+                    contextualReplies.forEach { reply ->
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
@@ -2318,7 +2451,7 @@ fun MessageComposer(
                 Surface(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(20.dp),
-                    color = if (isDark) Color(0xFF1C1C1E) else Color.White,
+                    color = if (tokens.isDark) Color(0xFF1C1C1E) else Color.White,
                     border = BorderStroke(
                         0.6.dp,
                         if (isRecordingVoice) Color(0xFFFF3B30).copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
@@ -2334,6 +2467,25 @@ fun MessageComposer(
                             val mins = recordingElapsedSecs / 60
                             val secs = recordingElapsedSecs % 60
                             val timerStr = String.format(java.util.Locale.US, "%d:%02d", mins, secs)
+                            val pulseTransition = rememberInfiniteTransition(label = "voicePulse")
+                            val pulseAlpha by pulseTransition.animateFloat(
+                                initialValue = 0.35f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(550),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "voiceDotAlpha"
+                            )
+                            val wavePhase by pulseTransition.animateFloat(
+                                initialValue = 0.25f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(420),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "voiceWave"
+                            )
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
@@ -2344,14 +2496,38 @@ fun MessageComposer(
                                 Box(
                                     modifier = Modifier
                                         .size(9.dp)
+                                        .graphicsLayer { alpha = pulseAlpha }
                                         .clip(CircleShape)
-                                        .background(Color(0xFFFF3B30))
+                                        .background(tokens.statusDestructive)
                                 )
                                 Text(
-                                    text = "Recording voice  $timerStr",
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFFFF3B30)
+                                    text = timerStr,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.statusDestructive
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(0.5f, 0.9f, 0.4f, 1f, 0.7f, 0.45f, 0.85f).forEachIndexed { idx, baseAmp ->
+                                        val frac = if (idx % 2 == 0) baseAmp * wavePhase else baseAmp * (1.25f - wavePhase)
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.5.dp)
+                                                .height((6f + 12f * frac.coerceIn(0.2f, 1f)).dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.statusDestructive.copy(alpha = 0.78f))
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Tap ↑ to send",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         } else {
@@ -2386,6 +2562,22 @@ fun MessageComposer(
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                            }
+                            if (onStickerGifClick != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .springClickable(pressedScale = 0.90f, onClick = onStickerGifClick),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Face,
+                                        contentDescription = "Emoji, Stickers and GIFs",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             Surface(
                                 shape = CircleShape,
@@ -2435,13 +2627,13 @@ fun MessageComposer(
                                     )
                                     .clip(CircleShape),
                                 shape = CircleShape,
-                                color = if (isRecordingVoice) Color(0xFF34C759) else MaterialTheme.colorScheme.primary
+                                color = if (isRecordingVoice) tokens.statusSuccess else MaterialTheme.colorScheme.primary
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowUp,
                                         contentDescription = if (isRecordingVoice) "Send voice note" else "Send message",
-                                        tint = Color.White,
+                                        tint = if (isRecordingVoice) Color.White else tokens.onAccentContent,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -3187,10 +3379,10 @@ fun ChatFilterChipBar(
     onSelectFilter: (ChatFilterKind) -> Unit,
     onClose: () -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tokens = LumaTheme.tokens
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = if (isDark) Color(0xEB18181B) else Color(0xF7FFFFFF)
+        color = tokens.glassBarBg
     ) {
         Column {
             Row(
@@ -3216,7 +3408,7 @@ fun ChatFilterChipBar(
                             text = kind.label,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            color = if (selected) tokens.onAccentContent else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                         )
                     }
@@ -3231,7 +3423,31 @@ fun ChatFilterChipBar(
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(thickness = 0.5.dp, color = tokens.cardBorder)
         }
+    }
+}
+
+/**
+ * Generates contextual quick-reply chips based on the latest incoming message text.
+ */
+internal fun buildContextualQuickReplies(lastIncomingText: String?): List<String> {
+    val normalized = lastIncomingText?.trim()?.lowercase().orEmpty()
+    if (normalized.isEmpty()) {
+        return listOf("Got it 👍", "On my way", "Sounds good", "Call in a bit")
+    }
+    return when {
+        normalized.endsWith("?") || normalized.contains("when ") || normalized.contains("where ") ||
+            normalized.contains("are you") || normalized.contains("can you") ->
+            listOf("Yes, works!", "Let me check", "Give me 5 mins", "Call in a bit")
+        normalized.contains("thank") || normalized.contains("thx") || normalized.contains("awesome") ->
+            listOf("You're welcome!", "Anytime 👍", "Glad to help!", "🎉")
+        normalized.contains("http://") || normalized.contains("https://") ||
+            normalized.contains("review") || normalized.contains("check") ->
+            listOf("Got it, checking!", "Looks great 👍", "On it", "Thanks for sharing")
+        normalized.startsWith("hey") || normalized.startsWith("hi") ||
+            normalized.startsWith("hello") || normalized.contains("good morning") ->
+            listOf("Hey there!", "Doing great, you?", "What's up?", "On my way")
+        else -> listOf("Got it 👍", "Sounds good", "On my way", "I'll reply soon")
     }
 }

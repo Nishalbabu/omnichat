@@ -87,9 +87,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import kotlin.math.abs
 import com.omnichat.app.integration.ThreadCapabilityResolver
 import com.omnichat.app.integration.telegram.MessageViewerItem
@@ -104,6 +106,7 @@ import com.omnichat.app.ui.theme.Ios18ActionSheet
 import com.omnichat.app.ui.theme.Ios18AlertDialog
 import com.omnichat.app.ui.theme.Ios18SheetAction
 import com.omnichat.app.ui.theme.LocalLumaCustomization
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.OmniChatTheme
 import com.omnichat.app.ui.theme.springClickable
 import com.omnichat.app.ui.screens.LumaChatWallpaperLayer
@@ -882,26 +885,48 @@ fun ChatScreen(
                         AppPreferences.matchingMacros(draftText, macros)
                     }
                     if (matchingMacros.isNotEmpty()) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            shape = MaterialTheme.shapes.medium,
+                            color = LumaTheme.tokens.sheetBg,
+                            border = BorderStroke(0.6.dp, LumaTheme.tokens.cardBorder)
                         ) {
-                            items(matchingMacros, key = { it.trigger }) { macro ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                    modifier = Modifier.springClickable {
-                                        draftText = macro.expansion
-                                        onDraftActivity(true)
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                matchingMacros.forEachIndexed { idx, macro ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .springClickable {
+                                                draftText = macro.expansion
+                                                onDraftActivity(true)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = macro.trigger,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = macro.expansion,
+                                            fontSize = 12.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
-                                ) {
-                                    Text(
-                                        text = "${macro.trigger} · ${macro.expansion.take(26)}",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
+                                    if (idx < matchingMacros.lastIndex) {
+                                        androidx.compose.material3.HorizontalDivider(
+                                            thickness = 0.5.dp,
+                                            color = LumaTheme.tokens.cardBorder
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -996,11 +1021,15 @@ fun ChatScreen(
                         showQuickReplies = customization.quickReplyBarEnabled &&
                             editingTarget == null &&
                             conversation.category != ConversationCategory.WORK,
+                        lastIncomingText = remember(resolvedRows) {
+                            resolvedRows.lastOrNull { !it.message.isOutgoing }?.message?.text
+                        },
                         onQuickReplyClick = { quickReply ->
                             val replyId = replyingToMessage?.let { TelegramMapper.extractMessageId(it.id) }
                             onSendMessage(quickReply, replyId)
                             replyingToMessage = null
-                        }
+                        },
+                        onStickerGifClick = { showStickerGifDialog = true }
                     )
                 }
             }
@@ -1093,7 +1122,8 @@ fun ChatScreen(
                         if (row.dateHeaderLabel != null) {
                             ChatDateSeparator(label = row.dateHeaderLabel)
                         } else {
-                            Spacer(modifier = Modifier.height(if (row.isGroupedWithPrev) 3.dp else 10.dp))
+                            val scale = LumaTheme.tokens.spacingScale
+                            Spacer(modifier = Modifier.height(((if (row.isGroupedWithPrev) 3f else 10f) * scale).dp))
                         }
                         if (row.isFirstUnread) {
                             Box(
@@ -1245,9 +1275,10 @@ fun ChatScreen(
                     enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
                     exit = scaleOut() + fadeOut()
                 ) {
+                    val mentionCount = maxOf(pendingUnreadMentions.size, conversation.unreadMentionCount)
                     Surface(
                         modifier = Modifier
-                            .size(40.dp)
+                            .height(40.dp)
                             .springClickable(pressedScale = 0.88f) {
                                 val nextMention = pendingUnreadMentions.firstOrNull()
                                 if (nextMention != null) {
@@ -1267,12 +1298,15 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.primary,
                         shadowElevation = 6.dp
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = if (mentionCount > 1) 12.dp else 14.dp)
+                        ) {
                             Text(
-                                text = "@",
-                                fontSize = 16.sp,
+                                text = if (mentionCount > 1) "@ $mentionCount" else "@",
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = LumaTheme.tokens.onAccentContent
                             )
                         }
                     }
@@ -1288,22 +1322,33 @@ fun ChatScreen(
                             .springClickable(pressedScale = 0.88f) {
                                 if (resolvedRows.isNotEmpty()) {
                                     coroutineScope.launch {
-                                        listState.scrollToItem(resolvedRows.size + 1)
+                                        listState.animateScrollToItem(resolvedRows.size + 1)
                                     }
                                 }
                             }
                             .clip(CircleShape),
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                        color = LumaTheme.tokens.sheetBg,
+                        border = BorderStroke(0.6.dp, LumaTheme.tokens.cardBorder),
                         shadowElevation = 6.dp
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Jump to latest",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
                             )
+                            if (conversation.unreadCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(LumaTheme.tokens.statusDestructive)
+                                )
+                            }
                         }
                     }
                 }
@@ -1670,11 +1715,22 @@ fun ChatScreen(
             CatchUpEngine.summarizeThread(conversation.contactName, threadMessages)
         }
         val tasks = remember(threadMessages) { CatchUpEngine.extractTasks(threadMessages) }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showThreadSummaryDialog = false },
-            title = { Text("On-Device Summary & Tasks") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val tokens = LumaTheme.tokens
+        Dialog(onDismissRequest = { showThreadSummaryDialog = false }) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = tokens.dialogBg,
+                border = BorderStroke(0.6.dp, tokens.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "On-Device Summary & Tasks",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Text(
                         text = summaryText,
                         style = MaterialTheme.typography.bodyMedium,
@@ -1683,7 +1739,7 @@ fun ChatScreen(
                     if (tasks.isNotEmpty()) {
                         tasks.take(3).forEach { task ->
                             Surface(
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1705,14 +1761,14 @@ fun ChatScreen(
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showThreadSummaryDialog = false }) {
-                    Text("Close")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        androidx.compose.material3.TextButton(onClick = { showThreadSummaryDialog = false }) {
+                            Text("Close", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     if (showWallpaperPickerDialog && onSelectWallpaperOverride != null) {

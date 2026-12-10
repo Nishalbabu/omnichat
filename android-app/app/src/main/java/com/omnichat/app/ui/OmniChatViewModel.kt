@@ -18,14 +18,21 @@ import com.omnichat.app.data.local.entity.SavedMessageEntity
 import com.omnichat.app.data.local.toUiModel
 import com.omnichat.app.data.preferences.InboxSwipeAction
 import com.omnichat.app.data.preferences.LumaAccent
+import com.omnichat.app.data.preferences.LumaAvatarShape
+import com.omnichat.app.data.preferences.LumaBubbleFill
 import com.omnichat.app.data.preferences.LumaBubbleStyle
+import com.omnichat.app.data.preferences.LumaChatHeaderStyle
 import com.omnichat.app.data.preferences.LumaChatWallpaper
 import com.omnichat.app.data.preferences.LumaCornerStyle
 import com.omnichat.app.data.preferences.LumaCustomization
 import com.omnichat.app.data.preferences.LumaFocusSpace
+import com.omnichat.app.data.preferences.LumaFontFamily
 import com.omnichat.app.data.preferences.LumaInAppTone
 import com.omnichat.app.data.preferences.LumaMessageTextSize
+import com.omnichat.app.data.preferences.LumaTabBarStyle
 import com.omnichat.app.data.preferences.LumaThemeMode
+import com.omnichat.app.data.preferences.LumaThemePreset
+import com.omnichat.app.data.preferences.LumaTimestampStyle
 import com.omnichat.app.data.preferences.LumaUiDensity
 import com.omnichat.app.data.preferences.PasscodeVerifyOutcome
 import com.omnichat.app.data.repository.OmniChatRepository
@@ -1155,6 +1162,16 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
     fun setShowGroupAvatars(enabled: Boolean) = repository.setShowGroupAvatars(enabled)
     fun setHapticsEnabled(enabled: Boolean) = repository.setHapticsEnabled(enabled)
     fun setShowTimeInBubbles(enabled: Boolean) = repository.setShowTimeInBubbles(enabled)
+    fun setThemePreset(preset: LumaThemePreset) {
+        repository.setThemePreset(preset)
+        _statusBanner.value = "Applied ${preset.label} preset"
+    }
+    fun setFontFamily(family: LumaFontFamily) = repository.setFontFamily(family)
+    fun setAvatarShape(shape: LumaAvatarShape) = repository.setAvatarShape(shape)
+    fun setBubbleFill(fill: LumaBubbleFill) = repository.setBubbleFill(fill)
+    fun setTimestampStyle(style: LumaTimestampStyle) = repository.setTimestampStyle(style)
+    fun setChatHeaderStyle(style: LumaChatHeaderStyle) = repository.setChatHeaderStyle(style)
+    fun setTabBarStyle(style: LumaTabBarStyle) = repository.setTabBarStyle(style)
     fun setSeparateGroupsChannelsTab(enabled: Boolean) = repository.setSeparateGroupsChannelsTab(enabled)
     fun setShowProfileTab(enabled: Boolean) = repository.setShowProfileTab(enabled)
     fun setShowDownloadsTab(enabled: Boolean) = repository.setShowDownloadsTab(enabled)
@@ -1176,7 +1193,14 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
             "Quiet Hours disabled"
         }
     }
-    fun setQuietHoursRange(startHour: Int, endHour: Int) = repository.setQuietHoursRange(startHour, endHour)
+    fun setQuietHoursRange(startHour: Int, endHour: Int) {
+        repository.setQuietHoursRange(startHour, endHour)
+        if (uiState.value.customization.quietHoursEnabled) {
+            val s = startHour.coerceIn(0, 23).toString().padStart(2, '0')
+            val e = endHour.coerceIn(0, 23).toString().padStart(2, '0')
+            _statusBanner.value = "Quiet Hours set to $s:00–$e:00"
+        }
+    }
     fun setBackgroundLiveSyncEnabled(enabled: Boolean) {
         repository.setBackgroundLiveSyncEnabled(enabled)
         LumaLiveSyncService.syncWithPreference(appContext, enabled)
@@ -1203,6 +1227,15 @@ class OmniChatViewModel(application: Application) : AndroidViewModel(application
         } else {
             "Daily Digest disabled"
         }
+    }
+    fun setDailyDigestHour(hour24: Int) {
+        val clean = hour24.coerceIn(0, 23)
+        val enabled = uiState.value.customization.dailyDigestEnabled
+        repository.setDailyDigest(enabled, clean)
+        if (enabled) {
+            com.omnichat.app.notifications.ReminderScheduler.syncDailyDigestAlarm(appContext, true, clean)
+        }
+        _statusBanner.value = "Daily Digest time set to ${clean.toString().padStart(2, '0')}:00"
     }
     fun toggleVipConversation(conversationId: String) {
         val added = repository.toggleVipConversation(conversationId)

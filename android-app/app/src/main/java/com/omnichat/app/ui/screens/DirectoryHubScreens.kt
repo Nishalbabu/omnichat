@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,11 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -58,8 +58,12 @@ import com.omnichat.app.integration.telegram.CallLogItem
 import com.omnichat.app.integration.telegram.StorySlideData
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.integration.telegram.rememberTelegramBitmap
+import com.omnichat.app.ui.inbox.ContactAvatar
+import com.omnichat.app.ui.inbox.MessagingPlatform
+import com.omnichat.app.ui.inbox.buildAvatarInitials
 import com.omnichat.app.ui.theme.Ios18SearchField
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
+import com.omnichat.app.ui.theme.LumaTheme
 import com.omnichat.app.ui.theme.springClickable
 
 /**
@@ -112,45 +116,49 @@ fun ContactsScreen(
                 )
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + navBottom),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + navBottom)
                 ) {
-                    items(filtered, key = { it.id }) { contact ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .springClickable { onContactClick(contact) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                IosIconBadge(icon = Icons.Rounded.Person, tint = MaterialTheme.colorScheme.primary)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = contact.displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                    item(key = "contacts_group") {
+                        IosGroupedCard {
+                            filtered.forEachIndexed { idx, contact ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .springClickable(pressedScale = 0.985f) { onContactClick(contact) }
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    ContactAvatar(
+                                        initials = buildAvatarInitials(contact.displayName),
+                                        platform = MessagingPlatform.TELEGRAM,
+                                        modifier = Modifier.size(44.dp)
                                     )
-                                    val sub = listOfNotNull(
-                                        contact.handleOrIdentifier.takeIf { it.isNotBlank() },
-                                        contact.notes.takeIf { it.isNotBlank() }
-                                    ).joinToString(" · ")
-                                    if (sub.isNotBlank()) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = sub,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = contact.displayName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val sub = listOfNotNull(
+                                            contact.handleOrIdentifier.takeIf { it.isNotBlank() },
+                                            contact.notes.takeIf { it.isNotBlank() }
+                                        ).joinToString(" · ")
+                                        if (sub.isNotBlank()) {
+                                            Text(
+                                                text = sub,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
+                                }
+                                if (idx < filtered.lastIndex) {
+                                    SettingsDivider(startPaddingDp = 70)
                                 }
                             }
                         }
@@ -189,7 +197,7 @@ fun CallsScreen(
             IosPushTopBar(
                 title = "Call History",
                 subtitle = "${calls.size} calls",
-                backLabel = "Settings",
+                backLabel = "Chats",
                 onBackClick = onBackClick
             )
         }
@@ -232,15 +240,16 @@ fun CallsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                val tokens = LumaTheme.tokens
                                 IosIconBadge(
                                     icon = Icons.Rounded.Phone,
-                                    tint = if (item.isMissed) Color(0xFFFF3B30) else Color(0xFF34C759)
+                                    tint = if (item.isMissed) tokens.statusDestructive else tokens.statusSuccess
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = item.contactName,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (item.isMissed) Color(0xFFFF3B30) else MaterialTheme.colorScheme.onSurface
+                                        color = if (item.isMissed) tokens.statusDestructive else MaterialTheme.colorScheme.onSurface
                                     )
                                     val dir = if (item.isOutgoing) "Outgoing" else if (item.isMissed) "Missed" else "Incoming"
                                     val kind = if (item.isVideo) "Video" else "Voice"
@@ -330,41 +339,55 @@ fun StoryViewerDialog(
                 )
             }
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
+                LinearProgressIndicator(
+                    progress = { 1f },
                     modifier = Modifier
-                        .weight(1f)
-                        .springClickable { onOpenChat(slide.chatId) }
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(CircleShape),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.25f)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = slide.posterTitle,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = slide.timestampLabel,
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.72f)
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .springClickable(onClick = onDismiss)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close story", tint = Color.White)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .springClickable { onOpenChat(slide.chatId) }
+                    ) {
+                        Text(
+                            text = slide.posterTitle,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = slide.timestampLabel,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .springClickable(onClick = onDismiss)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close story", tint = Color.White)
+                        }
                     }
                 }
             }
@@ -375,6 +398,7 @@ fun StoryViewerDialog(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                 ) {
                     Text(
                         text = slide.caption,

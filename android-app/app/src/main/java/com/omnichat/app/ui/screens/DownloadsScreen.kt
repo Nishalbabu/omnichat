@@ -26,17 +26,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +70,8 @@ import com.omnichat.app.integration.telegram.DownloadedDeviceFile
 import com.omnichat.app.integration.telegram.TelegramFileState
 import com.omnichat.app.ui.chat.LumaTimeFormatter
 import com.omnichat.app.ui.chat.MessageMediaType
+import com.omnichat.app.ui.theme.Ios18AlertDialog
+import com.omnichat.app.ui.theme.Ios18CollapsingHeader
 import com.omnichat.app.ui.theme.Ios18SearchField
 import com.omnichat.app.ui.theme.Ios18SegmentedControl
 import com.omnichat.app.ui.theme.IosDownloadIcon
@@ -130,8 +132,15 @@ fun DownloadsScreen(
     var hubTab by rememberSaveable { mutableStateOf(DownloadsHubTab.SAVED) }
     var pendingDelete by remember { mutableStateOf<DownloadedDeviceFile?>(null) }
     val cs = MaterialTheme.colorScheme
+    val tokens = LumaTheme.tokens
     val context = LocalContext.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listState = rememberLazyListState()
+    val isCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 32
+        }
+    }
 
     LaunchedEffect(Unit) {
         onRefresh()
@@ -205,79 +214,62 @@ fun DownloadsScreen(
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(cs.background)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = navBottom + 104.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        val scanAction: @Composable () -> Unit = {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = cs.surface,
+                border = BorderStroke(0.5.dp, tokens.cardBorder),
+                modifier = Modifier.springClickable { onRefresh() }
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (onBackClick != null) {
-                        IconButton(onClick = onBackClick) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = cs.primary
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Downloads",
-                            fontSize = 34.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.8).sp,
-                            color = cs.onBackground
-                        )
-                        Text(
-                            text = "Saved directly to Downloads/Telegram",
-                            fontSize = 13.sp,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = cs.surface,
-                    border = BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.65f)),
-                    modifier = Modifier.springClickable { onRefresh() }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh downloads",
-                            tint = cs.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Scan",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = cs.primary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh downloads",
+                        tint = cs.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Scan",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.primary
+                    )
                 }
             }
         }
+        if (onBackClick != null) {
+            IosPushTopBar(
+                title = "Downloads",
+                subtitle = "Offline & device storage",
+                backLabel = "Back",
+                onBackClick = onBackClick
+            )
+        } else {
+            Ios18CollapsingHeader(
+                title = "Downloads",
+                subtitle = "Device library",
+                isCollapsed = isCollapsed,
+                trailingContent = scanAction
+            )
+        }
 
-        // Live Active Downloads Strip
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(cs.background),
+            contentPadding = PaddingValues(top = 6.dp, bottom = navBottom + 104.dp)
+        ) {
+            // Live Active Downloads Strip
         item {
             AnimatedVisibility(visible = activeTransfers.isNotEmpty()) {
                 Column(
@@ -471,32 +463,18 @@ fun DownloadsScreen(
             }
         }
     }
+    }
 
     pendingDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            containerColor = cs.surface,
-            title = { Text("Delete File?", fontWeight = FontWeight.SemiBold, color = cs.onSurface) },
-            text = {
-                Text(
-                    "Remove \"${target.displayName}\" from Downloads/Telegram on device storage?",
-                    color = cs.onSurfaceVariant
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteFile(target)
-                        pendingDelete = null
-                    }
-                ) {
-                    Text("Delete", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text("Cancel", color = cs.primary)
-                }
+        Ios18AlertDialog(
+            title = "Delete File?",
+            message = "Remove \"${target.displayName}\" from device storage?",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onDismiss = { pendingDelete = null },
+            onConfirm = {
+                onDeleteFile(target)
+                pendingDelete = null
             }
         )
     }

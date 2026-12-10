@@ -51,7 +51,8 @@ private val CURATED_EMOJIS = listOf(
     "😀", "😂", "🥹", "😍", "🤩", "😎", "🥳", "🤔",
     "🙏", "🔥", "❤️", "💯", "✨", "🎉", "👏", "🙌",
     "🤝", "👍", "👎", "👀", "🚀", "⚡", "💡", "📌",
-    "☕", "🍕", "🎵", "🎮", "💼", "📅", "✅", "❗"
+    "☕", "🍕", "🎵", "🎮", "💼", "📅", "✅", "❗",
+    "😅", "🫠", "🫶", "💬", "🫡", "🤗", "🌟", "☕"
 )
 
 /**
@@ -115,13 +116,16 @@ fun EmojiStickerGifDialog(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
-                            .size(32.dp)
                             .clip(CircleShape)
                             .springClickable(onClick = onDismiss)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
-                        }
+                        Text(
+                            text = "Done",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
                 }
 
@@ -142,7 +146,6 @@ fun EmojiStickerGifDialog(
                                         .clip(RoundedCornerShape(10.dp))
                                         .springClickable {
                                             onInsertEmoji(emoji)
-                                            onDismiss()
                                         }
                                         .padding(6.dp),
                                     contentAlignment = Alignment.Center
